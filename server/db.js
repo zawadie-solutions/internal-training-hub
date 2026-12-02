@@ -17,6 +17,27 @@ export function createDb(dbConfig, poolOptions = {}) {
       const [result] = await pool.execute(sql, params);
       return result;
     },
+    /** Runs work(tx) in one transaction. tx.query works like db.query. */
+    async transaction(work) {
+      const connection = await pool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const tx = {
+          async query(sql, params = []) {
+            const [result] = await connection.execute(sql, params);
+            return result;
+          },
+        };
+        const value = await work(tx);
+        await connection.commit();
+        return value;
+      } catch (err) {
+        await connection.rollback();
+        throw err;
+      } finally {
+        connection.release();
+      }
+    },
     close: () => pool.end(),
   };
 }

@@ -10,6 +10,7 @@ const good = {
   DB_NAME: 'training',
   DB_USER: 'root',
   UPLOAD_DIR: path.resolve(os.tmpdir(), 'ith-uploads'),
+  SESSION_SECRET: 'x'.repeat(40),
 };
 const load = (over = {}) => loadConfig({ ...good, ...over }, appRoot);
 
@@ -21,19 +22,41 @@ describe('configuration (spec section 13)', () => {
       appUrl: 'http://localhost:3000',
       db: { host: '127.0.0.1', port: 3306, user: 'root', password: '', database: 'training' },
       uploadDir: good.UPLOAD_DIR,
+      sessionSecret: good.SESSION_SECRET,
+      bootstrapAdminEmail: null,
+      allowedEmailDomains: [],
+      smtp: null,
+      allowedOrigins: ['http://localhost:3000', 'http://localhost:5173'],
     });
   });
 
   test('names every missing value', () => {
     expect(() => loadConfig({}, appRoot)).toThrow(ConfigError);
-    expect(() => loadConfig({}, appRoot)).toThrow(/APP_URL, DB_HOST, DB_NAME, DB_USER, UPLOAD_DIR/);
+    expect(() => loadConfig({}, appRoot)).toThrow(/APP_URL, DB_HOST, DB_NAME, DB_USER, UPLOAD_DIR, SESSION_SECRET/);
   });
 
-  test('production needs a database password and https', () => {
-    expect(() => load({ NODE_ENV: 'production' })).toThrow(/DB_PASSWORD/);
-    expect(() => load({ NODE_ENV: 'production', DB_PASSWORD: 'x' })).toThrow(/https/);
+  test('production needs a database password, https and a mailbox', () => {
+    expect(() => load({ NODE_ENV: 'production' })).toThrow(/DB_PASSWORD, SMTP_HOST, SMTP_USER, SMTP_PASSWORD, MAIL_FROM/);
+    const mail = { DB_PASSWORD: 'x', SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASSWORD: 'p', MAIL_FROM: 'Hub <hub@example.com>' };
+    expect(() => load({ NODE_ENV: 'production', ...mail })).toThrow(/https/);
+    const prod = load({ NODE_ENV: 'production', APP_URL: 'https://training.example.com', ...mail });
+    expect(prod.allowedOrigins).toEqual(['https://training.example.com']);
+    expect(prod.smtp).toEqual({ host: 'smtp.example.com', port: 587, user: 'u', password: 'p', from: 'Hub <hub@example.com>' });
   });
 
+  test('the session secret must be long enough to be a secret', () => {
+    expect(() => load({ SESSION_SECRET: 'short' })).toThrow(/SESSION_SECRET must be at least 32/);
+  });
+
+  test('reads the bootstrap admin and the allowed email domains', () => {
+    const config = load({ BOOTSTRAP_ADMIN_EMAIL: ' Admin@Zawadie.com ', ALLOWED_EMAIL_DOMAINS: 'zawadie.com, @Example.org ,' });
+    expect(config.bootstrapAdminEmail).toBe('admin@zawadie.com');
+    expect(config.allowedEmailDomains).toEqual(['zawadie.com', 'example.org']);
+  });
+
+  test('SMTP_HOST without MAIL_FROM is refused', () => {
+    expect(() => load({ SMTP_HOST: 'smtp.example.com' })).toThrow(/MAIL_FROM/);
+  });
   test.each([
     ['a relative path', 'uploads', /absolute/],
     ['inside the app folder', path.join(appRoot, 'uploads'), /outside/],

@@ -11,7 +11,7 @@ afterAll(async () => { await scratch?.drop(); });
 
 describe('migrations (spec sections 10 and 13)', () => {
   test('apply once and are safe to run again', async () => {
-    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql']);
+    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql', '002_accounts.sql']);
     expect(await migrate(scratch.db)).toEqual([]);
   });
 
@@ -20,7 +20,10 @@ describe('migrations (spec sections 10 and 13)', () => {
       `SELECT TABLE_NAME AS table_name, ENGINE AS engine_name, TABLE_COLLATION AS collation_name
        FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY TABLE_NAME`,
     );
-    expect(rows.map((r) => r.table_name)).toEqual(['jobs', 'schema_migrations', 'worker_runs']);
+    expect(rows.map((r) => r.table_name).sort()).toEqual([
+      'audit_log', 'auth_tokens', 'jobs', 'rate_limits', 'schema_migrations', 'sessions',
+      'team_members', 'teams', 'users', 'worker_runs',
+    ]);
     for (const row of rows) {
       expect(row.engine_name).toBe('InnoDB');
       expect(row.collation_name).toMatch(/^utf8mb4/);

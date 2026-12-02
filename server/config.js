@@ -14,11 +14,18 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
   const value = (name) => String(env[name] ?? '').trim();
   const production = value('NODE_ENV') === 'production';
 
-  const required = ['APP_URL', 'DB_HOST', 'DB_NAME', 'DB_USER', 'UPLOAD_DIR'];
-  if (production) required.push('DB_PASSWORD');
+  const required = ['APP_URL', 'DB_HOST', 'DB_NAME', 'DB_USER', 'UPLOAD_DIR', 'SESSION_SECRET'];
+  if (production) required.push('DB_PASSWORD', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM');
   const missing = required.filter((name) => !value(name));
   if (missing.length) {
     throw new ConfigError(`Missing required environment variable(s): ${missing.join(', ')}. See .env.example.`);
+  }
+
+  const sessionSecret = value('SESSION_SECRET');
+  if (sessionSecret.length < 32) {
+    throw new ConfigError(
+      'SESSION_SECRET must be at least 32 characters. Make one with: node -e "console.log(require(\'node:crypto\').randomBytes(48).toString(\'base64url\'))"',
+    );
   }
 
   const appUrl = value('APP_URL').replace(/\/+$/, '');
@@ -30,6 +37,8 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
   if (isInside(appRoot, uploadDir)) throw new ConfigError('UPLOAD_DIR must be outside the app folder, or a redeploy deletes the files.');
   const replaced = path.resolve(uploadDir).split(path.sep).find((part) => part === 'hbuilds' || part === 'public_html');
   if (replaced) throw new ConfigError(`UPLOAD_DIR must not be inside ${replaced}: Hostinger overwrites it on every deploy.`);
+
+  if (value('SMTP_HOST') && !value('MAIL_FROM')) throw new ConfigError('MAIL_FROM is required when SMTP_HOST is set.');
 
   return {
     production,
@@ -43,5 +52,22 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
       database: value('DB_NAME'),
     },
     uploadDir: path.resolve(uploadDir),
+    sessionSecret,
+    bootstrapAdminEmail: value('BOOTSTRAP_ADMIN_EMAIL').toLowerCase() || null,
+    allowedEmailDomains: value('ALLOWED_EMAIL_DOMAINS')
+      .split(',')
+      .map((domain) => domain.trim().toLowerCase().replace(/^@/, ''))
+      .filter(Boolean),
+    smtp: value('SMTP_HOST')
+      ? {
+          host: value('SMTP_HOST'),
+          port: Number(value('SMTP_PORT') || 587),
+          user: value('SMTP_USER'),
+          password: String(env.SMTP_PASSWORD ?? ''),
+          from: value('MAIL_FROM'),
+        }
+      : null,
+    // The browser addresses allowed to send changes. Vite's dev server is allowed only outside production.
+    allowedOrigins: [new URL(appUrl).origin, ...(production ? [] : ['http://localhost:5173'])],
   };
 }
