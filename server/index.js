@@ -1,0 +1,22 @@
+import path from 'node:path';
+import { createApp } from './app.js';
+import { APP_ROOT, loadConfig } from './config.js';
+import { createDb } from './db.js';
+import { migrate } from './migrate.js';
+import { checkUploadDir } from './storage.js';
+
+try {
+  const config = loadConfig();
+  const db = createDb(config.db);
+  const applied = await migrate(db);
+  if (applied.length) console.log(`[start] applied ${applied.join(', ')}`);
+  const storage = await checkUploadDir(config.uploadDir);
+  const clientDir = path.join(APP_ROOT, 'client', 'dist');
+  createApp({ db, config, storage, clientDir }).listen(config.port, (err) => {
+    if (err) throw err;
+    console.log(`[start] listening on port ${config.port}`);
+  });
+} catch (err) {
+  console.error(`[start] could not start: ${err.message}`);
+  process.exit(1);
+}
