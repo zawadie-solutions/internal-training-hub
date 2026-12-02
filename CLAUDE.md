@@ -6,7 +6,11 @@ Internal Training Hub: a private web app for Zawadie Solutions where new employe
 
 ## Current state
 
-**Milestone: M1 Foundation, in progress** on branch `m1-foundation`. Code and tests for plan tasks 1 to 8 are done and pass locally. Task 9 (first deployment in hPanel: health check live, cron running, uploads surviving a redeploy) is the developer's, and it is the exit check. Do not start M2 until the developer has reviewed M1 and says so. D1 is decided (this folder is the repository, remote `zawadie-solutions/internal-training-hub`); D2 to D7 are unconfirmed.
+**Milestone: M1 Foundation, built and merged into `main`.** Code and tests for plan tasks 1 to 8 are done and pass locally. Do not start M2 until the developer has reviewed M1 and says so.
+
+**Deployment (developer decision, 2 December):** the app is developed and run on localhost (`npm run dev:api`, http://localhost:3000) and uploaded to Hostinger only after the whole app is complete. M1 plan task 9 (the hPanel checks: health live, cron running, uploads surviving a redeploy) is therefore postponed to that upload. Until then the Hostinger limits in the spec (120 second requests, 120 processes, cron rules, redeploy overwriting `hbuilds/`) are assumptions, not proven, so keep following them. Do not push or deploy unless the developer asks.
+
+D1 is decided (this folder is the repository, private, remote `zawadie-solutions/internal-training-hub`); D2 to D7 are unconfirmed.
 
 ## Documents and precedence
 

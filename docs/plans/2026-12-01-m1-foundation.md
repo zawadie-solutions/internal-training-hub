@@ -1370,6 +1370,8 @@ git commit -m "M1: documents"
 
 ### Task 9: First deployment
 
+**Postponed (developer decision, 2 December, roadmap D8):** the app is built and run on localhost first, and this task is done when the finished app is uploaded to Hostinger. The M1 exit checks "live health check", "cron runs" and "uploads survive redeploy" are proven then.
+
 This task is done by the developer in hPanel. Secrets are typed into hPanel, never into a chat or the repository.
 
 - [ ] **Step 1:** On GitHub, check that `zawadie-solutions/internal-training-hub` is private, then push `main` (confirm before pushing).
