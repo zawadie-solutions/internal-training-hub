@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
+import { loadSession, verifyCsrf, verifyOrigin } from './middleware/auth.js';
 import { healthRouter } from './routes/health.js';
+import { createSessions } from './services/sessions.js';
 
 export function createApp({ db, config, storage, clientDir }) {
   const app = express();
@@ -18,7 +20,11 @@ export function createApp({ db, config, storage, clientDir }) {
     },
   }));
 
+  const sessions = createSessions({ db, secret: config.sessionSecret });
+
   app.use('/api/health', healthRouter({ db, storage }));
+  app.use('/api', express.json({ limit: '100kb' }), loadSession({ sessions }), verifyOrigin(config), verifyCsrf);
+  // Route groups are added here as they are built: /api/auth, /api/users, /api/teams.
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {
@@ -27,9 +33,12 @@ export function createApp({ db, config, storage, clientDir }) {
   }
 
   app.use((err, _req, res, next) => {
-    console.error('[app] request failed:', err.message);
     if (res.headersSent) return next(err);
-    res.status(err.status || 500).json({ error: 'Something went wrong. Try again shortly.' });
+    const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+    if (status === 500) console.error('[app] request failed:', err.message);
+    res.status(status).json({
+      error: status === 500 ? 'Something went wrong. Try again shortly.' : 'The request could not be read.',
+    });
   });
   return app;
 }

@@ -5,10 +5,11 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { createApp } from '../server/app.js';
 import { migrate } from '../server/migrate.js';
+import { testConfig } from './helpers/config.js';
 import { createScratchDb } from './helpers/db.js';
 
 let scratch, clientDir, app;
-const config = { production: false };
+const config = testConfig();
 const storage = { createdAt: '2026-12-01T00:00:00.000Z' };
 
 beforeAll(async () => {
@@ -48,6 +49,12 @@ describe('health check (spec section 11)', () => {
 });
 
 describe('web app', () => {
+  test('answers a malformed JSON body with 400, not a crash', async () => {
+    const res = await request(app).post('/api/anything').set('Content-Type', 'application/json').send('{bad');
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'The request could not be read.' });
+  });
+
   test('serves the React app on any page address', async () => {
     for (const url of ['/', '/courses', '/lessons/5']) {
       const res = await request(app).get(url);
