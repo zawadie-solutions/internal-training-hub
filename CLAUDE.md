@@ -6,7 +6,7 @@ Internal Training Hub: a private web app for Zawadie Solutions where new employe
 
 ## Current state
 
-**Milestone: M1 Foundation, built and merged into `main`.** Code and tests for plan tasks 1 to 8 are done and pass locally. Do not start M2 until the developer has reviewed M1 and says so.
+**Milestone: M2 Accounts, built on branch `m2-accounts`, waiting for developer review.** M1 (plan tasks 1 to 8) is merged into `main`. Change this to "merged into `main`" only after the developer says so. Do not start M3 until the developer has reviewed M2 and says so.
 
 **Deployment (developer decision, 2 December):** the app is developed and run on localhost (`npm run dev:api`, http://localhost:3000) and uploaded to Hostinger only after the whole app is complete. M1 plan task 9 (the hPanel checks: health live, cron running, uploads surviving a redeploy) is therefore postponed to that upload. Until then the Hostinger limits in the spec (120 second requests, 120 processes, cron rules, redeploy overwriting `hbuilds/`) are assumptions, not proven, so keep following them. Do not push or deploy unless the developer asks.
 
@@ -63,6 +63,7 @@ npm run worker      # one cron run
 - One database holds the data, sessions, rate limits and the job queue. hPanel cron runs `scripts/worker.js`, which claims jobs atomically, works for at most 4 minutes, retries up to 5 times with increasing delay, recovers stale locks and exits. Cron runs in UTC and does not receive the site's environment variables, so the cron command loads an env file.
 - Video never passes through the server. The browser uploads straight to Mux using a server-created direct upload; webhooks at `POST /api/webhooks/mux` (signature checked on the raw body, event IDs stored, slow work queued) update status, and a reconcile job covers missed events. Playback is signed only, with tokens issued after a permission check.
 - Documents and screenshots live in `UPLOAD_DIR`, shared by app and worker, outside `hbuilds/` and `public_html/` because every push redeploys and overwrites them. They are served only through authenticated routes.
+- Sessions are a random cookie value whose keyed hash is the key in the `sessions` table (8 hour idle expiry, extended on use). Signed-in changes must carry the CSRF token returned by login and `GET /api/auth/me`, and any `Origin` header must be one of `allowedOrigins`. Invite and reset tokens are keyed hashes, single use, and the emailed link keeps the token after `#`. Emails are `send_email` jobs (`server/handlers/`); with no SMTP settings, development writes them to `UPLOAD_DIR/dev-mail`. `SESSION_SECRET` is the hashing key.
 - Mux and OpenAI each sit behind one module (`server/video/`, `server/ai/`).
 - Configuration comes only from environment variables; startup fails with a clear message if a required one is missing. `.env.example` is committed with empty secrets.
 
@@ -73,6 +74,8 @@ client/            React and Tailwind source, built to client/dist
 server/            app, config, db, migrate, jobs, worker, storage
 server/routes/     one file per endpoint group (spec section 11)
 server/services/   permissions, auth, publishing, progress
+server/middleware/ session, CSRF, roles
+server/handlers/   job handlers (send_email)
 server/video/      Mux adapter
 server/ai/         V2 only
 scripts/           worker.js (cron), migrate.js
@@ -92,6 +95,7 @@ MySQL cannot roll back table changes, so write migration statements that are saf
 - The server merges watched ranges, caps them to video length and rejects growth faster than twice real time.
 - Invite and reset links are secrets: store tokens only as hashes, keep links out of logs and clear job payloads after sending.
 - Escape all user, document and AI text. Audit invites, role changes, deactivations, assignments, publishing and deletions.
+- A role change or deactivation applies at once because the user is read on every request. Admins cannot change their own role or deactivate themselves. A team is locked unless the viewer is an admin or leads it, until M4 changes `isTeamLocked`.
 - Phases: V1 is the training platform; the AI coach is V2 (hidden entirely in V1); V3 is later improvements. Do not build ahead.
 
 ## Design
@@ -99,7 +103,7 @@ MySQL cannot roll back table changes, so write migration statements that are saf
 - Follow the exported screens for layout and components, but never ship the exported HTML: it loads Tailwind, fonts and images from external hosts. Write React components and self-host the font and icons.
 - The roadmap (section 4) lists design elements to drop because the spec does not have them. All screens share one app shell, using the grouped sidebar from the People screen.
 - Colours come from the exported design file, `docs/design/internal_training_hub/DESIGN.md`, not from `docs/DESIGN.md` (the earlier Stitch input). Radii are 8px controls, 12px cards, 20px dialogs (the export's front matter disagrees with its text).
-- Exception, decided by the developer: build the sign-in screens (`auth_*`) exactly as exported, with their wording and slate colours, even where the wording differs from the spec (for example "Access is granted via team lead invitation"). The 12 character password minimum is still enforced by the server. Open at M2: the exported demo controls (the "State:" switcher, "System Online • v2.4.1").
+- Exception, decided by the developer: build the sign-in screens (`auth_*`) as exported, with their wording and slate colours, even where the wording differs from the spec (for example "Access is granted via team lead invitation"). Deviations, also decided by the developer: the demo controls (the "State:" switcher, "System Online • v2.4.1") are left out (P8); three hints the server does not enforce are left out ("Contains letters, numbers, and special symbols", "Differs from your previous 3 passwords", "Must be a valid @zawadie.internal corporate address"), while the live "at least 12 characters" hint stays and the server enforces that minimum; factual wording follows the spec where the export is wrong (invite link 72 hours, reset link 1 hour); grey text is darkened for contrast; controls use an 8px radius.
 - Warning colour is Tailwind amber: `amber-50` background, `amber-200` border, `amber-800` text (`amber-900` for headings, `amber-600` for icons only).
 - The logo is `docs/Zawadie Logo.png` (copied to `client/public/logo.png`). It is taller than wide, so keep its proportions.
 - `media_hub/screen.png` is black and `admin_dashboard/` has only `code.html`.
