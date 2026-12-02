@@ -1,0 +1,153 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Set New Password - Zawadie Internal Training Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background-color: #F8FAFC;
+      color: #1E293B;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between items-center p-6 bg-[#F8FAFC]">
+
+  <!-- Top bar state toggle for Set New Password vs Expired Link Version -->
+  <div class="w-full flex justify-between items-center max-w-4xl">
+    <div class="flex items-center gap-2 bg-slate-100 p-1 rounded-lg border border-slate-200">
+      <button onclick="document.getElementById('state-set-pwd').classList.remove('hidden'); document.getElementById('state-expired-pwd').classList.add('hidden'); this.className='text-xs font-semibold px-3 py-1.5 bg-white text-slate-900 rounded-md shadow-sm'; document.getElementById('btn-pwd-exp').className='text-xs font-medium px-3 py-1.5 text-slate-600 hover:text-slate-900';" id="btn-pwd-set" class="text-xs font-semibold px-3 py-1.5 bg-white text-slate-900 rounded-md shadow-sm transition-all">
+        State: Set New Password
+      </button>
+      <button onclick="document.getElementById('state-set-pwd').classList.add('hidden'); document.getElementById('state-expired-pwd').classList.remove('hidden'); this.className='text-xs font-semibold px-3 py-1.5 bg-white text-slate-900 rounded-md shadow-sm'; document.getElementById('btn-pwd-set').className='text-xs font-medium px-3 py-1.5 text-slate-600 hover:text-slate-900';" id="btn-pwd-exp" class="text-xs font-medium px-3 py-1.5 text-slate-600 hover:text-slate-900 transition-all">
+        State: Expired / Invalid Link
+      </button>
+    </div>
+
+    <div class="inline-flex items-center gap-2 text-xs font-medium text-slate-500 bg-white border border-slate-200 px-3 py-1.5 rounded-full shadow-sm">
+      <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+      System Online • v2.4.1
+    </div>
+  </div>
+
+  <!-- State 1: Set New Password Form -->
+  <main id="state-set-pwd" class="w-full max-w-[440px] my-auto">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 md:p-10">
+      
+      <!-- Brand Logo & Header -->
+      <div class="flex flex-col items-center text-center mb-6">
+        <div class="w-14 h-14 mb-4 flex items-center justify-center">
+          <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuBOxewJQe8f6pbjOobxwZbKco_Jj3NI0WnzB416GV5M6KMXWW3UjDsXqursgf33J1KdKh2-UPE_urd2nfi1hnpsUvXpJYroxXsvehYHlwRGkehhQQdpwt9GJYuhdHe80tn_hurtj0xXOVUELzPaynGbelRXQG1NNlL8aTMNZgx0RMjt9C4c8PEWBggt5dnBu_AwXwQYa6Wk7ZZsAFIH3SnYYjhUdE2GuZk-1D10HIxeEylEKblQ_Mmr" alt="Zawadie Logo" class="h-12 w-auto object-contain">
+        </div>
+        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Set a new password</h1>
+        <p class="text-sm text-slate-500 mt-1">Create a new password for your account</p>
+      </div>
+
+      <div class="mb-5 p-2.5 bg-slate-50 rounded-lg border border-slate-200 flex items-center gap-2 text-xs text-slate-600">
+        <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path>
+        </svg>
+        <span>Resetting password for: <strong class="text-slate-800 font-mono">elena.rostova@zawadie.internal</strong></span>
+      </div>
+
+      <form class="space-y-4" onsubmit="event.preventDefault();">
+        <div>
+          <div class="flex justify-between items-center mb-2">
+            <label for="new-password" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider">New Password</label>
+            <span class="text-xs text-slate-500">Min. 12 characters</span>
+          </div>
+          <div class="relative">
+            <input type="password" id="new-password" value="NewZ@wadiePassw0rd!" placeholder="Enter new password" class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E51A5A] focus:border-transparent pr-11 transition-all" required="">
+            <button type="button" aria-label="Show password" class="absolute inset-y-0 right-0 px-3.5 flex items-center text-slate-400 hover:text-slate-600 transition-colors" onclick="const pwd = document.getElementById('new-password'); const isPwd = pwd.type === 'password'; pwd.type = isPwd ? 'text' : 'password'; this.querySelector('span').textContent = isPwd ? 'Hide' : 'Show';">
+              <span class="text-xs font-semibold uppercase tracking-wider">Show</span>
+            </button>
+          </div>
+
+          <!-- Password requirements indicator -->
+          <div class="mt-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+            <div class="flex items-center gap-2 text-xs text-emerald-700 font-medium">
+              <svg class="w-4 h-4 text-emerald-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path>
+              </svg>
+              <span>At least 12 characters (19 entered)</span>
+            </div>
+            <div class="flex items-center gap-2 text-xs text-emerald-700 font-medium">
+              <svg class="w-4 h-4 text-emerald-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path>
+              </svg>
+              <span>Differs from your previous 3 passwords</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label for="confirm-new-password" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">Confirm New Password</label>
+          <input type="password" id="confirm-new-password" value="NewZ@wadiePassw0rd!" placeholder="Re-enter new password" class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#E51A5A] focus:border-transparent transition-all" required="">
+        </div>
+
+        <div class="pt-2">
+          <button type="submit" class="w-full py-3 px-4 bg-[#E51A5A] hover:bg-[#C8134C] text-white text-sm font-semibold rounded-lg shadow-sm hover:shadow transition-all flex items-center justify-center gap-2">
+            <span>Reset password &amp; log in</span>
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
+            </svg>
+          </button>
+        </div>
+      </form>
+
+    </div>
+  </main>
+
+  <!-- State 2: Expired Reset Link Version -->
+  <main id="state-expired-pwd" class="w-full max-w-[440px] my-auto hidden">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 md:p-10 text-center">
+      
+      <!-- Brand Logo -->
+      <div class="w-14 h-14 mx-auto mb-6 flex items-center justify-center">
+        <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuBOxewJQe8f6pbjOobxwZbKco_Jj3NI0WnzB416GV5M6KMXWW3UjDsXqursgf33J1KdKh2-UPE_urd2nfi1hnpsUvXpJYroxXsvehYHlwRGkehhQQdpwt9GJYuhdHe80tn_hurtj0xXOVUELzPaynGbelRXQG1NNlL8aTMNZgx0RMjt9C4c8PEWBggt5dnBu_AwXwQYa6Wk7ZZsAFIH3SnYYjhUdE2GuZk-1D10HIxeEylEKblQ_Mmr" alt="Zawadie Logo" class="h-12 w-auto object-contain">
+      </div>
+
+      <!-- Warning Icon -->
+      <div class="w-12 h-12 rounded-full bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center mx-auto mb-4">
+        <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+        </svg>
+      </div>
+
+      <h1 class="text-xl font-bold text-slate-900 tracking-tight mb-2">Reset link expired</h1>
+      
+      <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 mb-6 text-left">
+        <p class="text-sm font-semibold text-slate-800">
+          This password reset link is invalid or has expired.
+        </p>
+        <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">
+          Reset links expire after 30 minutes to protect company data. If you still need to reset your password, please request a new link below.
+        </p>
+      </div>
+
+      <div class="space-y-3">
+        <a href="#forgot-password" onclick="document.getElementById('state-set-pwd').classList.remove('hidden'); document.getElementById('state-expired-pwd').classList.add('hidden');" class="w-full py-2.5 px-4 bg-[#E51A5A] hover:bg-[#C8134C] text-white text-sm font-semibold rounded-lg shadow-sm hover:shadow transition-all inline-block">
+          Request new reset link
+        </a>
+        <a href="#login" class="w-full py-2.5 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold rounded-lg transition-all inline-block">
+          Back to Log in
+        </a>
+      </div>
+
+    </div>
+  </main>
+
+  <footer class="w-full text-center py-4">
+    <p class="text-xs text-slate-400">
+      © Zawadie Solutions Hub • Internal Training Portal • Confidential &amp; Proprietary
+    </p>
+  </footer>
+
+
+
+
+
+</body></html>

@@ -1,0 +1,499 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><meta content="web_dashboard" name="shell-type"><link href="https://fonts.googleapis.com" rel="preconnect"><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"on-tertiary-container":"#ffffff","secondary-fixed":"#e2e2e2","surface-tint":"#bd0046","on-background":"#281719","tertiary-fixed-dim":"#70db9c","on-tertiary-fixed":"#002110","surface-dim":"#f2d3d5","inverse-primary":"#ffb2bc","on-primary-fixed":"#400012","surface-bright":"#fff8f7","secondary-fixed-dim":"#c6c6c7","surface":"#fff8f7","surface-container-highest":"#fadbde","on-primary":"#ffffff","surface-container-lowest":"#ffffff","surface-container-low":"#fff0f1","on-secondary":"#ffffff","secondary-container":"#dfe0e0","surface-container":"#ffe9ea","surface-container-high":"#ffe1e3","on-secondary-container":"#616363","error":"#ba1a1a","on-surface-variant":"#5c3f43","secondary":"#5d5f5f","primary":"#bb0045","on-secondary-fixed":"#1a1c1c","on-primary-container":"#ffffff","inverse-on-surface":"#ffeced","surface-variant":"#fadbde","on-tertiary":"#ffffff","inverse-surface":"#3f2b2e","on-tertiary-fixed-variant":"#00522f","background":"#fff8f7","primary-fixed":"#ffd9dd","on-error":"#ffffff","outline":"#906f72","primary-container":"#e51a5a","error-container":"#ffdad6","on-surface":"#281719","on-secondary-fixed-variant":"#454747","outline-variant":"#e4bdc1","tertiary-fixed":"#8cf8b6","tertiary":"#006c3f","tertiary-container":"#008851","on-primary-fixed-variant":"#910034","primary-fixed-dim":"#ffb2bc","on-error-container":"#93000a"},borderRadius:{"DEFAULT":"0.125rem","lg":"0.25rem","xl":"0.5rem","full":"0.75rem"},spacing:{"space-md":"16px","space-sm":"8px","space-xl":"40px","space-lg":"24px","space-xs":"4px","gutter":"24px","margin":"24px"},fontFamily:{"caption":["Plus Jakarta Sans"],"headline-md":["Plus Jakarta Sans"],"headline-sm":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"label":["Plus Jakarta Sans"],"body":["Plus Jakarta Sans"]},fontSize:{"caption":["12px",{"lineHeight":"1.4","fontWeight":"500"}],"headline-md":["20px",{"lineHeight":"1.3","letterSpacing":"-0.01em","fontWeight":"700"}],"headline-sm":["16px",{"lineHeight":"1.4","fontWeight":"700"}],"headline-lg":["28px",{"lineHeight":"1.25","letterSpacing":"-0.01em","fontWeight":"700"}],"label":["13px",{"lineHeight":"1.4","fontWeight":"600"}],"body":["14px",{"lineHeight":"1.55","fontWeight":"400"}]}}}}</script></head><body class="bg-surface font-body text-body text-on-surface" style="background-color: rgb(248, 250, 252);"><aside class="fixed left-0 top-0 h-full w-64 z-50 flex flex-col justify-between shadow-[0_1px_8px_rgba(0,0,0,0.04)] bg-surface-container-lowest"><div class="flex flex-col"><div class="h-16 px-space-lg flex items-center gap-space-sm"><img alt="Zawadie Logo.png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrC3VYsUnqS06znZ7UxCWtWYsxYMG06-Vm--V9hHLS9R8xLaeIara4ZuV1-BCjo6k0SZ7RD-BxS7gD-F4o5UhFFyepz12wV9-KR_xNrA_kNMIuFYzNx7yht-8DuKwj7DtppT27qB-6tV8TlKZCZPGQtCWAliNNKotzbOHWkuNlW4H1El9VhkJrJKnAhQkAlXTP8LGLl4rhV-uAb6ggmU9pIWZJXXc-9UqtDURDEr5DnZLgWbRxkqQ7bjOVE"><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-on-surface leading-none">Zawadie</span><span class="font-caption text-caption text-on-surface-variant leading-none mt-space-xs">Training Hub</span></div></div><nav class="flex flex-col gap-space-xs px-space-md mt-space-md" data-active-classes="bg-primary text-on-primary font-label rounded-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><a class="flex items-center gap-space-sm px-space-md py-space-sm rounded-xl text-on-surface-variant font-label text-label hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="dashboard" href="#"><span class="material-symbols-outlined text-[20px]">grid_view</span><span>Dashboard</span></a><a aria-current="page" class="flex items-center gap-space-sm px-space-md py-space-sm transition-all bg-primary text-on-primary font-label rounded-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]" data-path="media-hub" href="#"><span class="material-symbols-outlined text-[20px]">video_library</span><span>Media Hub</span></a><a class="flex items-center gap-space-sm px-space-md py-space-sm rounded-xl text-on-surface-variant font-label text-label hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="my-team" href="#"><span class="material-symbols-outlined text-[20px]">groups</span><span>My Team</span></a><a class="flex items-center gap-space-sm px-space-md py-space-sm rounded-xl text-on-surface-variant font-label text-label hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="analytics" href="#"><span class="material-symbols-outlined text-[20px]">monitoring</span><span>Analytics</span></a></nav></div><div class="p-space-lg flex flex-col gap-space-xs"><div class="flex items-center justify-between text-on-surface-variant font-caption text-caption"><span class="uppercase tracking-wider font-semibold">Engine Version</span><span class="bg-surface-container-high px-space-sm py-space-xs rounded-full font-medium">v2.4.12</span></div></div></aside><div class="pl-64"><header class="fixed top-0 left-64 right-0 h-16 bg-surface/80 backdrop-blur-xl z-40 shadow-[0_1px_8px_rgba(0,0,0,0.04)] flex items-center justify-between px-space-lg" style="background-color: rgba(248, 250, 252, 0.85); border-bottom: 1px solid rgb(226, 232, 240);"><div class="flex items-center gap-space-md"><img alt="Zawadie Logo.png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrC3VYsUnqS06znZ7UxCWtWYsxYMG06-Vm--V9hHLS9R8xLaeIara4ZuV1-BCjo6k0SZ7RD-BxS7gD-F4o5UhFFyepz12wV9-KR_xNrA_kNMIuFYzNx7yht-8DuKwj7DtppT27qB-6tV8TlKZCZPGQtCWAliNNKotzbOHWkuNlW4H1El9VhkJrJKnAhQkAlXTP8LGLl4rhV-uAb6ggmU9pIWZJXXc-9UqtDURDEr5DnZLgWbRxkqQ7bjOVE"><nav aria-label="Breadcrumb" class="flex items-center gap-space-xs text-on-surface-variant font-caption text-caption"><a class="hover:text-on-surface transition-colors" data-path="media-hub" href="#">Media Hub</a><span class="material-symbols-outlined text-[14px]">chevron_right</span><span>Courses</span><span class="material-symbols-outlined text-[14px]">chevron_right</span><span>Customer Intake SOP</span><span class="material-symbols-outlined text-[14px]">chevron_right</span><span class="text-on-surface font-semibold">Edit Lesson 3</span></nav></div><div class="flex items-center gap-space-md"><div class="flex flex-col items-end"><span class="font-label text-label text-on-surface leading-tight">Marcus Chen</span><span class="inline-flex items-center px-space-sm py-space-xs rounded-full bg-surface-container-high text-on-surface-variant font-caption text-caption leading-none mt-space-xs">Pre-Setup Team Lead</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><main class="w-full pt-16 bg-surface px-space-lg min-h-screen" style="background-color: rgb(248, 250, 252);"><div class="flex flex-col w-full pb-16">
+<!-- Top Navigation & Header Area -->
+<div class="flex flex-col gap-space-sm mb-space-lg">
+<div class="flex items-center gap-space-xs">
+<a class="inline-flex items-center gap-1.5 text-on-surface-variant hover:text-primary font-label text-label transition-colors" href="#">
+<span class="material-symbols-outlined text-[18px]">arrow_back</span>
+<span>Back to Customer Intake &amp; Account Initialization SOP</span>
+</a>
+</div>
+<div class="flex flex-wrap items-center justify-between gap-space-md mt-space-xs">
+<div class="flex flex-col gap-1">
+<div class="flex flex-wrap items-center gap-2.5">
+<h1 class="font-headline-lg text-headline-lg text-on-surface tracking-tight">Edit Lesson: Verifying Document Identity &amp; Account Flags</h1>
+</div>
+<div class="flex flex-wrap items-center gap-2 mt-1">
+<span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-caption text-caption font-semibold" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">Lesson 3 of 5</span>
+<span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-caption text-caption font-semibold" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">Pre-Setup Team</span>
+<span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-fixed font-caption text-caption font-semibold">Draft (v2.5 revision)</span>
+</div>
+</div>
+</div>
+<!-- Alert notice banner -->
+<div class="mt-space-sm flex items-start gap-space-sm p-space-md rounded-xl bg-surface-container-high text-on-surface shadow-sm" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-primary text-[22px] shrink-0 mt-0.5" style="font-variation-settings: &quot;FILL&quot; 1;">info</span>
+<div class="flex flex-col text-body text-on-surface">
+<span class="font-label text-label font-bold text-on-surface">Live Revision Notice</span>
+<p class="font-body text-body text-on-surface-variant text-[13px] leading-relaxed mt-0.5">
+          Note: Editing a published lesson creates a new working draft. The live published version (v2.4) remains accessible to learners until this revision is approved.
+        </p>
+</div>
+</div>
+</div>
+<!-- Two-Column Layout Grid -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-space-lg items-start">
+<!-- Main Left Column (~70% -> 8 of 12 cols on desktop) -->
+<div class="lg:col-span-8 flex flex-col gap-space-lg min-w-0">
+<!-- 1. Basic Details Card -->
+<section class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<span class="material-symbols-outlined text-primary text-[20px]">assignment</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Basic Details</h2>
+</div>
+<span class="font-caption text-caption text-on-surface-variant bg-surface-container px-2 py-0.5 rounded-full font-semibold" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">Core Metadata</span>
+</div>
+<div class="flex flex-col gap-space-md">
+<div class="flex flex-col gap-1.5">
+<label class="font-label text-label text-on-surface" for="lesson-title">Lesson Title</label>
+<input class="w-full bg-surface-container-low text-on-surface px-space-md py-2.5 rounded-lg font-body text-body focus:bg-surface-container-lowest focus:outline-none shadow-inner" id="lesson-title" type="text" value="3. Verifying Document Identity &amp; Account Flags" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+</div>
+<div class="flex flex-col gap-1.5">
+<label class="font-label text-label text-on-surface" for="lesson-summary">Lesson Summary</label>
+<textarea class="w-full bg-surface-container-low text-on-surface px-space-md py-2.5 rounded-lg font-body text-body focus:bg-surface-container-lowest focus:outline-none resize-none leading-relaxed shadow-inner" id="lesson-summary" rows="3" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">Detailed procedures for cross-referencing intake credentials against CRM profiles, identifying visual forgery signals, and routing automated discrepancy flags.</textarea>
+</div>
+<div class="flex items-center justify-between pt-1">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-on-surface-variant text-[18px]">schedule</span>
+<span class="font-label text-label text-on-surface-variant">Target completion time estimate:</span>
+<span class="font-label text-label text-on-surface font-bold bg-surface-container px-2 py-0.5 rounded" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">14 minutes</span>
+</div>
+<span class="font-caption text-caption text-on-surface-variant">Auto-calculated from video &amp; reading duration</span>
+</div>
+</div>
+</section>
+<!-- 2. Step 1: Video Card -->
+<section class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-sm">
+<span class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-caption text-caption font-bold" style="background-color: rgb(241, 245, 249); color: rgb(30, 41, 59); border: 1px solid rgb(226, 232, 240);">Step 1: Video</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Instructional Media</h2>
+</div>
+<span class="inline-flex items-center gap-1 text-tertiary font-label text-label font-medium bg-surface-container-low px-2 py-0.5 rounded-full" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-[16px]">check_circle</span> 1080p Encoded
+          </span>
+</div>
+<!-- Current Encoded File Status Preview -->
+<div class="p-space-md bg-surface-container-low rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-md" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center gap-space-md min-w-0">
+<div class="relative w-28 sm:w-36 h-20 rounded-lg overflow-hidden shrink-0 bg-surface-container shadow-sm group">
+<img alt="Video preview thumbnail" class="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida/ALJJyrBQDEhmWPK8vdKFHgKfefKzUM9YycCghCsMWZ5Hzu6xMyWzlBuBDlBN6j5KLHQoHHEGlBgEbEsXnkKQxfaGYqe-YTsMt1zq6XRPpVFYEFnHGc_BMg93zEiY-mBvYRE_GvbBvWChfWfRYp2c7KDSho8XM2klZky_gQeUQt8WgxSDjpUKH-7eu9nDQLPQqHQo5tnF_wvTPwj0JDdUuugo_nZCL7CoT-DgP3VfUohlb3c">
+<div class="absolute inset-0 bg-on-background/20 flex items-center justify-center">
+<div class="w-8 h-8 rounded-full bg-primary/90 flex items-center justify-center text-on-primary shadow-md">
+<span class="material-symbols-outlined text-[18px]" style="font-variation-settings: &quot;FILL&quot; 1;">play_arrow</span>
+</div>
+</div>
+<span class="absolute bottom-1 right-1 bg-inverse-surface/80 text-inverse-on-surface text-[10px] font-bold px-1.5 py-0.5 rounded">14:20</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label text-label text-on-surface truncate font-semibold">sop_verification_walkthrough_v3.mp4</span>
+<span class="font-caption text-caption text-on-surface-variant mt-0.5">245 MB • Video processed • 1080p H.264 Ready</span>
+<div class="flex items-center gap-2 mt-2">
+<span class="inline-flex items-center gap-1 font-caption text-caption text-tertiary">
+<span class="material-symbols-outlined text-[14px]">done_all</span> Standard Audio Track (AAC)
+                </span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 shrink-0">
+<button class="px-space-md py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label text-label transition-colors" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+              Replace file
+            </button>
+</div>
+</div>
+<!-- Interrupted Upload Showcase State -->
+<div class="p-space-md rounded-xl bg-surface-container-high flex flex-col gap-space-sm" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2 text-primary font-label text-label">
+<span class="material-symbols-outlined text-[20px] text-primary">warning</span>
+<span class="font-bold">Upload interrupted at 78%</span>
+</div>
+<span class="font-caption text-caption text-on-surface-variant font-medium">sop_verification_walkthrough_v3_revB.mp4 (191 MB / 245 MB)</span>
+</div>
+<!-- Progress bar -->
+<div class="w-full bg-surface-container-lowest h-2 rounded-full overflow-hidden" style="background-color: rgb(226, 232, 240);">
+<div class="bg-primary h-full rounded-full" style="width: 78%;"></div>
+</div>
+<div class="flex items-center justify-between pt-1">
+<span class="font-caption text-caption text-on-surface-variant">Network socket closed prematurely during chunk #64</span>
+<div class="flex items-center gap-2">
+<button class="px-space-md py-1 rounded-lg bg-surface-container text-on-surface font-label text-label hover:bg-surface-container-lowest transition-colors" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+                Cancel
+              </button>
+<button class="px-space-md py-1 rounded-lg bg-primary text-on-primary font-label text-label hover:bg-primary-container transition-colors inline-flex items-center gap-1.5 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px]">sync</span>
+                Resume upload
+              </button>
+</div>
+</div>
+</div>
+</section>
+<!-- 3. Step 2: SOPs Card -->
+<section class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-sm">
+<span class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-caption text-caption font-bold" style="background-color: rgb(241, 245, 249); color: rgb(30, 41, 59); border: 1px solid rgb(226, 232, 240);">Step 2: SOPs</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Standard Operating Document</h2>
+</div>
+<span class="font-caption text-caption text-on-surface-variant">Supported formats: PDF, DOCX, TXT or MD (up to 20 MB)</span>
+</div>
+<!-- Uploaded Document Card -->
+<div class="p-space-md bg-surface-container-low rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-space-md" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center gap-space-md min-w-0">
+<div class="w-12 h-12 rounded-lg bg-primary-fixed flex items-center justify-center text-primary shrink-0" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-[24px]">picture_as_pdf</span>
+</div>
+<div class="flex flex-col min-w-0">
+<span class="font-label text-label text-on-surface truncate font-semibold">SOP-PRE-03_Identity_Verification_v2.pdf</span>
+<span class="font-caption text-caption text-on-surface-variant mt-0.5">4.2 MB • Uploaded Oct 24, 2024 at 16:45</span>
+</div>
+</div>
+<div class="flex items-center gap-2">
+<button class="px-space-sm py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label text-label transition-colors inline-flex items-center gap-1" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-[16px]">download</span> Download original
+            </button>
+<button class="px-space-sm py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface font-label text-label transition-colors" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+              Replace document
+            </button>
+</div>
+</div>
+<!-- Text Extraction Status Panel -->
+<div class="rounded-xl p-space-md bg-surface-container flex flex-col gap-space-sm" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-tertiary text-[20px]" style="font-variation-settings: &quot;FILL&quot; 1;">check_circle</span>
+<span class="font-label text-label text-on-surface font-bold">Text extraction completed (1,840 words extracted)</span>
+</div>
+<button class="text-primary hover:text-primary-container font-label text-label inline-flex items-center gap-1 transition-colors" id="toggle-extract-btn" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span>Preview extracted text</span>
+<span class="material-symbols-outlined text-[16px]">expand_more</span>
+</button>
+</div>
+<!-- Collapsible text extraction preview -->
+<div class="p-space-md bg-surface-container-lowest rounded-lg text-on-surface-variant font-body text-body text-[13px] leading-relaxed max-h-36 overflow-y-auto hidden" id="extract-preview-box">
+<p class="font-mono text-[12px] text-on-surface">§ 1.0 Document Validation Protocols<br>
+            1.1 When intake agents receive identity files, all national identification, passport scans, and corporate authority certifications must be submitted to the Level 1 verification queue. Check the hologram edge-gradient markers against the ISO 7810 dimensional index. Flag any expired expiration records with Risk Flag #4102 immediately.</p>
+</div>
+<div class="flex items-center justify-between pt-1">
+<span class="font-caption text-caption text-on-surface-variant">Last indexed 4 hours ago via OCR engine v4</span>
+<button class="px-space-md py-1 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-on-surface font-label text-label transition-colors inline-flex items-center gap-1" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-[16px]">refresh</span> Retry extraction
+            </button>
+</div>
+</div>
+<!-- Scanned PDF warning box -->
+<div class="p-space-md rounded-xl bg-surface-container-high flex items-start gap-space-sm" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-outline text-[20px] shrink-0 mt-0.5">info</span>
+<p class="font-caption text-caption text-on-surface-variant leading-relaxed">
+<strong class="text-on-surface font-semibold">Warning:</strong> Scanned PDFs with no selectable text or OCR layer cannot be auto-indexed for search or learner highlighting. Ensure your document contains machine-readable text.
+          </p>
+</div>
+</section>
+<!-- 4. Step 3: Screenshots Card -->
+<section class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-sm">
+<span class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-caption text-caption font-bold" style="background-color: rgb(241, 245, 249); color: rgb(30, 41, 59); border: 1px solid rgb(226, 232, 240);">Step 3: Screenshots</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Interactive Visual Exhibits</h2>
+</div>
+<span class="font-caption text-caption text-on-surface-variant">PNG, JPEG or WebP, up to 5 MB per image. Drag to reorder steps.</span>
+</div>
+<!-- Ordered gallery of 3 screenshots -->
+<div class="flex flex-col gap-space-md">
+<!-- Screenshot 1 -->
+<div class="p-space-md rounded-xl bg-surface-container-low flex flex-col md:flex-row items-start gap-space-md transition-all hover:bg-surface-container" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center gap-space-sm w-full md:w-auto shrink-0">
+<button aria-label="Drag to reorder" class="cursor-grab text-on-surface-variant hover:text-on-surface p-1" type="button">
+<span class="material-symbols-outlined text-[20px]">drag_indicator</span>
+</button>
+<div class="relative w-full md:w-36 h-24 rounded-lg bg-surface-container overflow-hidden shrink-0 flex items-center justify-center">
+<div class="w-full h-full bg-gradient-to-br from-surface-container to-surface-container-high flex flex-col items-center justify-center p-2 text-center" style="background: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-outline text-[24px]">table_rows</span>
+<span class="font-caption text-[11px] text-on-surface-variant mt-1">CRM Queue View</span>
+</div>
+<span class="absolute top-1 left-1 bg-on-background/80 text-on-primary text-[10px] font-bold px-1.5 py-0.2 rounded">#1</span>
+</div>
+</div>
+<div class="flex-1 w-full flex flex-col gap-1.5">
+<label class="font-label text-label text-on-surface">Caption &amp; Learner Context</label>
+<input class="w-full bg-surface-container-lowest text-on-surface px-space-md py-2 rounded-lg font-body text-body text-[13px] focus:outline-none shadow-inner" type="text" value="CRM Intake Queue: Highlighting expired ID badge flag in amber" style="background-color: rgb(255, 255, 255); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption mt-1">
+<span>Display order position 1 of 3</span>
+<button class="text-error hover:text-on-error-container text-[12px] font-label transition-colors" type="button">Remove image</button>
+</div>
+</div>
+</div>
+<!-- Screenshot 2 -->
+<div class="p-space-md rounded-xl bg-surface-container-low flex flex-col md:flex-row items-start gap-space-md transition-all hover:bg-surface-container" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center gap-space-sm w-full md:w-auto shrink-0">
+<button aria-label="Drag to reorder" class="cursor-grab text-on-surface-variant hover:text-on-surface p-1" type="button">
+<span class="material-symbols-outlined text-[20px]">drag_indicator</span>
+</button>
+<div class="relative w-full md:w-36 h-24 rounded-lg bg-surface-container overflow-hidden shrink-0 flex items-center justify-center">
+<div class="w-full h-full bg-gradient-to-br from-surface-container to-surface-container-high flex flex-col items-center justify-center p-2 text-center" style="background: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-outline text-[24px]">badge</span>
+<span class="font-caption text-[11px] text-on-surface-variant mt-1">Verification Modal</span>
+</div>
+<span class="absolute top-1 left-1 bg-on-background/80 text-on-primary text-[10px] font-bold px-1.5 py-0.2 rounded">#2</span>
+</div>
+</div>
+<div class="flex-1 w-full flex flex-col gap-1.5">
+<label class="font-label text-label text-on-surface">Caption &amp; Learner Context</label>
+<input class="w-full bg-surface-container-lowest text-on-surface px-space-md py-2 rounded-lg font-body text-body text-[13px] focus:outline-none shadow-inner" type="text" value="Tax ID matching modal with cross-system discrepancies" style="background-color: rgb(255, 255, 255); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption mt-1">
+<span>Display order position 2 of 3</span>
+<button class="text-error hover:text-on-error-container text-[12px] font-label transition-colors" type="button">Remove image</button>
+</div>
+</div>
+</div>
+<!-- Screenshot 3 -->
+<div class="p-space-md rounded-xl bg-surface-container-low flex flex-col md:flex-row items-start gap-space-md transition-all hover:bg-surface-container" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center gap-space-sm w-full md:w-auto shrink-0">
+<button aria-label="Drag to reorder" class="cursor-grab text-on-surface-variant hover:text-on-surface p-1" type="button">
+<span class="material-symbols-outlined text-[20px]">drag_indicator</span>
+</button>
+<div class="relative w-full md:w-36 h-24 rounded-lg bg-surface-container overflow-hidden shrink-0 flex items-center justify-center">
+<div class="w-full h-full bg-gradient-to-br from-surface-container to-surface-container-high flex flex-col items-center justify-center p-2 text-center" style="background: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-outline text-[24px]">flag</span>
+<span class="font-caption text-[11px] text-on-surface-variant mt-1">Escalation Prompt</span>
+</div>
+<span class="absolute top-1 left-1 bg-on-background/80 text-on-primary text-[10px] font-bold px-1.5 py-0.2 rounded">#3</span>
+</div>
+</div>
+<div class="flex-1 w-full flex flex-col gap-1.5">
+<label class="font-label text-label text-on-surface">Caption &amp; Learner Context</label>
+<input class="w-full bg-surface-container-lowest text-on-surface px-space-md py-2 rounded-lg font-body text-body text-[13px] focus:outline-none shadow-inner" type="text" value="One-click escalation form to Fraud &amp; AML queue" style="background-color: rgb(255, 255, 255); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between text-on-surface-variant font-caption text-caption mt-1">
+<span>Display order position 3 of 3</span>
+<button class="text-error hover:text-on-error-container text-[12px] font-label transition-colors" type="button">Remove image</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Mandatory compliance confirmation checkbox (Prominently styled) -->
+<div class="mt-space-xs p-space-md rounded-xl bg-surface-container-high flex items-start gap-space-md shadow-sm" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<input checked="" class="mt-1 h-4 w-4 rounded accent-primary text-primary focus:ring-0 cursor-pointer" id="pii-confirm" type="checkbox">
+<label class="font-caption text-caption text-on-surface leading-normal select-none cursor-pointer" for="pii-confirm">
+<strong class="font-semibold text-on-surface">Mandatory Compliance Statement:</strong> I confirm customer and personal data is hidden (all PII, tax IDs, and real customer addresses have been masked or redacted in accordance with data protection SOP-SEC-01).
+          </label>
+</div>
+</section>
+<!-- 5. Step 4: Transcript Card -->
+<section class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex flex-wrap items-center justify-between gap-space-sm">
+<div class="flex items-center gap-space-sm">
+<span class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-caption text-caption font-bold" style="background-color: rgb(241, 245, 249); color: rgb(30, 41, 59); border: 1px solid rgb(226, 232, 240);">Step 4: Transcript</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">Synchronized Captions</h2>
+</div>
+<div class="flex items-center gap-2">
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-tertiary-container/15 text-tertiary font-label text-label">
+<span class="material-symbols-outlined text-[16px]" style="font-variation-settings: &quot;FILL&quot; 1;">verified</span>
+              Transcript verified by Marcus Chen • Oct 25
+            </span>
+</div>
+</div>
+<!-- Two-pane alignment layout -->
+<div class="grid grid-cols-1 md:grid-cols-12 gap-space-md items-start">
+<!-- Left mini video player preview -->
+<div class="md:col-span-5 bg-surface-container-low p-space-sm rounded-xl flex flex-col gap-2 shadow-sm" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="relative w-full aspect-video rounded-lg overflow-hidden bg-on-background flex items-center justify-center">
+<img alt="Mini player frame" class="w-full h-full object-cover opacity-85" src="https://lh3.googleusercontent.com/aida/ALJJyrBQDEhmWPK8vdKFHgKfefKzUM9YycCghCsMWZ5Hzu6xMyWzlBuBDlBN6j5KLHQoHHEGlBgEbEsXnkKQxfaGYqe-YTsMt1zq6XRPpVFYEFnHGc_BMg93zEiY-mBvYRE_GvbBvWChfWfRYp2c7KDSho8XM2klZky_gQeUQt8WgxSDjpUKH-7eu9nDQLPQqHQo5tnF_wvTPwj0JDdUuugo_nZCL7CoT-DgP3VfUohlb3c">
+<div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-between p-2.5">
+<span class="self-end bg-black/60 text-white font-mono text-[10px] px-1.5 py-0.5 rounded">Preview Sync</span>
+<div class="flex items-center justify-center w-full">
+<button aria-label="Play or pause" class="w-9 h-9 rounded-full bg-primary/95 text-on-primary flex items-center justify-center hover:scale-105 transition-transform shadow-md" type="button">
+<span class="material-symbols-outlined text-[20px]" style="font-variation-settings: &quot;FILL&quot; 1;">play_arrow</span>
+</button>
+</div>
+<div class="flex flex-col gap-1 w-full">
+<div class="w-full bg-white/30 h-1 rounded-full overflow-hidden">
+<div class="bg-primary h-full rounded-full" style="width: 29.5%;"></div>
+</div>
+<div class="flex items-center justify-between text-white font-caption text-[11px]">
+<span class="font-mono">04:12</span>
+<div class="flex items-center gap-1">
+<span class="material-symbols-outlined text-[16px] text-white/80">volume_up</span>
+<span class="font-mono">14:20</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="px-1 py-0.5 flex items-center justify-between text-on-surface-variant font-caption text-caption">
+<span>Synced with cursor timeline</span>
+<button class="text-primary hover:text-primary-container font-label text-label" type="button">Auto-scroll: ON</button>
+</div>
+</div>
+<!-- Right: Timed transcript lines editor -->
+<div class="md:col-span-7 flex flex-col gap-space-sm max-h-[300px] overflow-y-auto pr-1">
+<!-- Line 1 -->
+<div class="p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors flex flex-col gap-1" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between">
+<span class="font-mono font-bold text-caption text-primary bg-primary-fixed px-1.5 py-0.2 rounded" style="background-color: rgb(241, 245, 249); color: rgb(30, 41, 59); border: 1px solid rgb(226, 232, 240);">00:00</span>
+<button aria-label="Play from this timestamp" class="text-on-surface-variant hover:text-primary text-[14px]" type="button">
+<span class="material-symbols-outlined text-[16px]">play_circle</span>
+</button>
+</div>
+<textarea class="w-full bg-surface-container-lowest text-on-surface p-1.5 rounded font-body text-body text-[13px] resize-none focus:outline-none" rows="2" style="border: 1px solid rgb(226, 232, 240);">Welcome to module three covering account verification procedures and safety checklists.</textarea>
+</div>
+<!-- Line 2 -->
+<div class="p-space-sm rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors flex flex-col gap-1" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between">
+<span class="font-mono font-bold text-caption text-primary bg-primary-fixed px-1.5 py-0.2 rounded" style="background-color: rgb(241, 245, 249); color: rgb(30, 41, 59); border: 1px solid rgb(226, 232, 240);">01:15</span>
+<button aria-label="Play from this timestamp" class="text-on-surface-variant hover:text-primary text-[14px]" type="button">
+<span class="material-symbols-outlined text-[16px]">play_circle</span>
+</button>
+</div>
+<textarea class="w-full bg-surface-container-lowest text-on-surface p-1.5 rounded font-body text-body text-[13px] resize-none focus:outline-none" rows="2" style="border: 1px solid rgb(226, 232, 240);">Open the CRM queue and check the expiration date on both primary and secondary credentials.</textarea>
+</div>
+<!-- Line 3 (Active) -->
+<div class="p-space-sm rounded-lg bg-surface-container flex flex-col gap-1 shadow-sm" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-1.5">
+<span class="font-mono font-bold text-caption text-on-primary bg-primary px-1.5 py-0.2 rounded">04:12</span>
+<span class="font-caption text-[11px] text-primary font-bold">Active Playhead</span>
+</div>
+<button aria-label="Pause playback" class="text-primary hover:text-on-surface text-[14px]" type="button">
+<span class="material-symbols-outlined text-[16px]">pause_circle</span>
+</button>
+</div>
+<textarea class="w-full bg-surface-container-lowest text-on-surface p-1.5 rounded font-body text-body text-[13px] resize-none focus:outline-none" rows="2" style="border: 1px solid rgb(226, 232, 240);">Look for the amber warning badge under identity verification before proceeding to final onboarding stage.</textarea>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-end pt-space-xs">
+<button class="px-space-md py-1.5 rounded-lg bg-surface-container-low hover:bg-surface-container-high text-on-surface font-label text-label transition-colors inline-flex items-center gap-1.5" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-[18px]">done</span> Mark transcript as checked
+          </button>
+</div>
+</section>
+</div>
+<!-- Sticky Side Publishing Panel (~30% -> 4 of 12 cols on desktop) -->
+<aside class="lg:col-span-4 lg:sticky lg:top-20 flex flex-col gap-space-md">
+<!-- Status & Publishing Action Card -->
+<div class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<span class="font-label text-label text-on-surface font-semibold">Publish Status</span>
+<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-secondary-container text-on-secondary-fixed font-caption text-caption font-bold">
+<span class="w-2 h-2 rounded-full bg-secondary"></span> Status: Draft
+          </span>
+</div>
+<!-- Publish Validation Checklist -->
+<div class="flex flex-col gap-space-sm pt-1">
+<div class="flex items-center justify-between">
+<h3 class="font-label text-label text-on-surface font-bold uppercase tracking-wider text-[11px]">Publishing Checklist</h3>
+<span class="font-caption text-caption text-tertiary font-bold" id="checklist-counter">4 of 5 complete</span>
+</div>
+<ul class="flex flex-col gap-2 pt-1 font-body text-body text-[13px]">
+<li class="flex items-center gap-2.5 text-on-surface">
+<span class="material-symbols-outlined text-tertiary text-[18px]" style="font-variation-settings: &quot;FILL&quot; 1;">check_box</span>
+<span>Title and summary added</span>
+</li>
+<li class="flex items-center gap-2.5 text-on-surface">
+<span class="material-symbols-outlined text-tertiary text-[18px]" style="font-variation-settings: &quot;FILL&quot; 1;">check_box</span>
+<span>Video ready &amp; encoded</span>
+</li>
+<li class="flex items-center gap-2.5 text-on-surface cursor-pointer select-none" id="sop-toggle-item">
+<input class="h-4 w-4 rounded accent-primary text-primary focus:ring-0 cursor-pointer" id="sop-verified-check" type="checkbox">
+<label class="cursor-pointer text-on-surface font-medium" for="sop-verified-check">Text extraction verified</label>
+</li>
+<li class="flex items-center gap-2.5 text-on-surface">
+<span class="material-symbols-outlined text-tertiary text-[18px]" style="font-variation-settings: &quot;FILL&quot; 1;">check_box</span>
+<span>PII redaction confirmed</span>
+</li>
+<li class="flex items-center gap-2.5 text-on-surface">
+<span class="material-symbols-outlined text-tertiary text-[18px]" style="font-variation-settings: &quot;FILL&quot; 1;">check_box</span>
+<span>Transcript checked</span>
+</li>
+</ul>
+<div class="p-space-sm rounded-lg bg-surface-container text-on-surface-variant font-caption text-caption mt-1" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+            All required criteria must be fulfilled before submitting for reviewer sign-off.
+          </div>
+</div>
+<!-- Action Buttons -->
+<div class="flex flex-col gap-2 pt-space-xs">
+<!-- Submit for review button with tooltip ready state -->
+<button class="w-full py-2.5 px-space-md rounded-lg bg-primary hover:bg-primary-container text-on-primary font-label text-label font-bold transition-all shadow-sm flex items-center justify-center gap-2 group relative" id="submit-review-btn" title="Ready for administrator QA review" type="button">
+<span class="material-symbols-outlined text-[18px]">send</span>
+<span>Submit for review</span>
+</button>
+<!-- Preview Lesson button -->
+<button class="w-full py-2.5 px-space-md rounded-lg bg-surface-container-high hover:bg-surface-container text-on-surface font-label text-label transition-colors flex items-center justify-center gap-2" type="button" style="background-color: rgb(241, 245, 249); border: 1px solid rgb(226, 232, 240);">
+<span class="material-symbols-outlined text-[18px]">visibility</span>
+<span>Preview Lesson</span>
+</button>
+<!-- Save draft action -->
+<button class="w-full py-2 px-space-md rounded-lg text-on-surface-variant hover:text-on-surface font-label text-label transition-colors text-center" type="button">
+            Save draft
+          </button>
+</div>
+</div>
+<!-- Version History Snapshot Card -->
+<div class="bg-surface-container-lowest rounded-xl p-space-md shadow-sm flex flex-col gap-2">
+<div class="flex items-center gap-2 text-on-surface font-label text-label font-bold">
+<span class="material-symbols-outlined text-[18px] text-outline">history</span>
+<span>Version Snapshot</span>
+</div>
+<p class="font-caption text-caption text-on-surface-variant leading-relaxed">
+          Current revision: <span class="font-semibold text-on-surface">Draft v2.5</span><br>
+          Last edited 12 minutes ago by <strong class="text-on-surface">Marcus Chen</strong>
+</p>
+<div class="flex items-center justify-between pt-1 font-caption text-caption text-on-surface-variant">
+<a class="text-primary hover:underline font-semibold" href="#">View diff against v2.4</a>
+<span>3 previous drafts</span>
+</div>
+</div>
+<!-- Course Context Quick Card -->
+<div class="bg-surface-container-low rounded-xl p-space-md flex flex-col gap-2" style="background-color: rgb(248, 250, 252); border: 1px solid rgb(226, 232, 240);">
+<span class="font-label text-[11px] text-on-surface-variant uppercase tracking-wider font-semibold">Course Hierarchy</span>
+<div class="flex flex-col gap-1 text-[13px] font-body">
+<span class="text-on-surface-variant font-medium">Customer Intake &amp; Account Initialization</span>
+<div class="flex items-center gap-1.5 text-primary font-semibold text-label">
+<span class="material-symbols-outlined text-[16px]">arrow_right</span>
+<span>Lesson 3: Document Verification</span>
+</div>
+</div>
+</div>
+</aside>
+</div>
+</div>
+<script>
+  // Simple interactive toggle for text extraction preview
+  const extractBtn = document.getElementById('toggle-extract-btn');
+  const extractBox = document.getElementById('extract-preview-box');
+
+  if (extractBtn && extractBox) {
+    extractBtn.addEventListener('click', () => {
+      const isHidden = extractBox.classList.contains('hidden');
+      if (isHidden) {
+        extractBox.classList.remove('hidden');
+        extractBtn.querySelector('span').textContent = 'Hide extracted text';
+        extractBtn.querySelector('.material-symbols-outlined').textContent = 'expand_less';
+      } else {
+        extractBox.classList.add('hidden');
+        extractBtn.querySelector('span').textContent = 'Preview extracted text';
+        extractBtn.querySelector('.material-symbols-outlined').textContent = 'expand_more';
+      }
+    });
+  }
+
+  // Interactive Checklist status updater
+  const sopCheckbox = document.getElementById('sop-verified-check');
+  const checklistCounter = document.getElementById('checklist-counter');
+  
+  if (sopCheckbox && checklistCounter) {
+    sopCheckbox.addEventListener('change', (e) => {
+      if (e.target.checked) {
+        checklistCounter.textContent = '5 of 5 complete';
+        checklistCounter.classList.add('text-tertiary');
+      } else {
+        checklistCounter.textContent = '4 of 5 complete';
+      }
+    });
+  }
+</script></main></div>
+
+
+
+</body></html>

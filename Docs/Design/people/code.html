@@ -1,0 +1,577 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta content="width=device-width, initial-scale=1.0" name="viewport"><meta content="web_dashboard" name="shell-type"><link href="https://fonts.googleapis.com" rel="preconnect"><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet"><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "on-error": "#ffffff", "inverse-primary": "#ffb2bc", "surface-variant": "#fadbde", "inverse-surface": "#3f2b2e", "surface-container-highest": "#fadbde", "on-tertiary": "#ffffff", "outline": "#906f72", "on-secondary-fixed": "#1a1c1c", "on-primary-fixed-variant": "#910034", "surface-container": "#ffe9ea", "surface-container-lowest": "#ffffff", "secondary-fixed-dim": "#c6c6c7", "on-secondary": "#ffffff", "secondary-container": "#dfe0e0", "on-surface-variant": "#5c3f43", "on-primary-container": "#ffffff", "primary-container": "#e51a5a", "error-container": "#ffdad6", "background": "#fff8f7", "surface": "#fff8f7", "on-primary": "#ffffff", "surface-dim": "#f2d3d5", "on-primary-fixed": "#400012", "error": "#ba1a1a", "surface-container-low": "#fff0f1", "on-background": "#281719", "on-secondary-container": "#616363", "primary": "#bb0045", "outline-variant": "#e4bdc1", "secondary": "#5d5f5f", "surface-tint": "#bd0046", "inverse-on-surface": "#ffeced", "on-tertiary-fixed": "#002110", "on-tertiary-container": "#ffffff", "surface-container-high": "#ffe1e3", "on-error-container": "#93000a", "tertiary-container": "#008851", "tertiary-fixed": "#8cf8b6", "tertiary": "#006c3f", "primary-fixed-dim": "#ffb2bc", "secondary-fixed": "#e2e2e2", "tertiary-fixed-dim": "#70db9c", "on-surface": "#281719", "on-tertiary-fixed-variant": "#00522f", "primary-fixed": "#ffd9dd", "on-secondary-fixed-variant": "#454747", "surface-bright": "#fff8f7" }, "borderRadius": { "DEFAULT": "0.125rem", "lg": "0.25rem", "xl": "0.5rem", "full": "0.75rem" }, "spacing": { "space-xl": "40px", "margin": "24px", "space-md": "16px", "space-sm": "8px", "gutter": "24px", "space-xs": "4px", "space-lg": "24px" }, "fontFamily": { "headline-lg": [ "Plus Jakarta Sans" ], "caption": [ "Plus Jakarta Sans" ], "label": [ "Plus Jakarta Sans" ], "headline-sm": [ "Plus Jakarta Sans" ], "headline-md": [ "Plus Jakarta Sans" ], "body": [ "Plus Jakarta Sans" ] }, "fontSize": { "headline-lg": [ "28px", { "lineHeight": "1.25", "letterSpacing": "-0.01em", "fontWeight": "700" } ], "caption": [ "12px", { "lineHeight": "1.4", "fontWeight": "500" } ], "label": [ "13px", { "lineHeight": "1.4", "fontWeight": "600" } ], "headline-sm": [ "16px", { "lineHeight": "1.4", "fontWeight": "700" } ], "headline-md": [ "20px", { "lineHeight": "1.3", "letterSpacing": "-0.01em", "fontWeight": "700" } ], "body": [ "14px", { "lineHeight": "1.55", "fontWeight": "400" } ] } } } };</script></head><body class="bg-background font-body text-body text-on-surface" style="background-color: rgb(248, 250, 252);"><aside class="fixed left-0 top-0 h-full w-[240px] bg-surface-container-lowest shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-50 flex flex-col justify-between"><div class="flex flex-col"><div class="h-16 px-space-md flex items-center gap-space-sm"><img alt="Zawadie Logo.png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrC3VYsUnqS06znZ7UxCWtWYsxYMG06-Vm--V9hHLS9R8xLaeIara4ZuV1-BCjo6k0SZ7RD-BxS7gD-F4o5UhFFyepz12wV9-KR_xNrA_kNMIuFYzNx7yht-8DuKwj7DtppT27qB-6tV8TlKZCZPGQtCWAliNNKotzbOHWkuNlW4H1El9VhkJrJKnAhQkAlXTP8LGLl4rhV-uAb6ggmU9pIWZJXXc-9UqtDURDEr5DnZLgWbRxkqQ7bjOVE"><div class="flex flex-col"><span class="font-headline-sm text-headline-sm text-on-surface leading-tight">Zawadie</span><span class="font-caption text-caption text-primary tracking-tight font-semibold">Internal Hub</span></div></div><div class="px-space-md py-space-sm"><div class="px-space-sm py-space-xs rounded-xl bg-secondary-container/40"><span class="font-caption text-caption text-on-surface-variant font-semibold">Enterprise Portal</span></div></div><nav class="px-space-sm flex flex-col gap-space-xs mt-space-sm" data-active-classes="bg-primary-container text-on-primary-container font-semibold rounded-xl"><div class="px-space-sm py-space-xs"><span class="font-caption text-caption text-on-surface-variant uppercase tracking-wider font-semibold">General</span></div><a class="flex items-center gap-space-sm px-space-md py-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="dashboard" href="#"><span class="material-symbols-outlined text-[20px]">grid_view</span><span class="font-label text-label">Dashboard</span></a><a class="flex items-center gap-space-sm px-space-md py-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="my-courses" href="#"><span class="material-symbols-outlined text-[20px]">auto_stories</span><span class="font-label text-label">My Courses</span></a><a class="flex items-center gap-space-sm px-space-md py-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="teams" href="#"><span class="material-symbols-outlined text-[20px]">groups</span><span class="font-label text-label">Teams</span></a><div class="px-space-sm pt-space-md pb-space-xs"><span class="font-caption text-caption text-on-surface-variant uppercase tracking-wider font-semibold">Leads &amp; Admins</span></div><a class="flex items-center gap-space-sm px-space-md py-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="media-hub" href="#"><span class="material-symbols-outlined text-[20px]">perm_media</span><span class="font-label text-label">Media Hub</span></a><a class="flex items-center gap-space-sm px-space-md py-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="analytics" href="#"><span class="material-symbols-outlined text-[20px]">monitoring</span><span class="font-label text-label">Analytics</span></a><div class="px-space-sm pt-space-md pb-space-xs"><span class="font-caption text-caption text-on-surface-variant uppercase tracking-wider font-semibold">Admin Only</span></div><a class="flex items-center gap-space-sm px-space-md py-2 rounded-xl bg-primary-container text-on-primary-container font-semibold transition-colors" data-path="people" href="#"><span class="material-symbols-outlined text-[20px]">badge</span><span class="font-label text-label">People</span></a><a class="flex items-center gap-space-sm px-space-md py-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" data-path="system-status" href="#"><span class="material-symbols-outlined text-[20px]">speed</span><span class="font-label text-label">System Status</span></a></nav></div><div class="p-space-md flex flex-col gap-space-xs"><div class="flex items-center justify-between px-space-sm py-2 rounded-xl bg-secondary-container/40"><div class="flex items-center gap-2"><span class="h-2 w-2 rounded-full bg-tertiary-container"></span><span class="font-caption text-caption text-on-surface font-semibold">System Online</span></div><span class="font-caption text-caption text-on-surface-variant">v2.4.1</span></div></div></aside><div class="pl-[240px]"><header class="fixed top-0 left-[240px] right-0 h-16 bg-surface-container-lowest shadow-[0_1px_8px_rgba(0,0,0,0.04)] z-40 flex items-center justify-between px-space-lg"><div class="flex items-center gap-space-sm"><img alt="Zawadie Logo.png" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida/ALJJyrC3VYsUnqS06znZ7UxCWtWYsxYMG06-Vm--V9hHLS9R8xLaeIara4ZuV1-BCjo6k0SZ7RD-BxS7gD-F4o5UhFFyepz12wV9-KR_xNrA_kNMIuFYzNx7yht-8DuKwj7DtppT27qB-6tV8TlKZCZPGQtCWAliNNKotzbOHWkuNlW4H1El9VhkJrJKnAhQkAlXTP8LGLl4rhV-uAb6ggmU9pIWZJXXc-9UqtDURDEr5DnZLgWbRxkqQ7bjOVE"><span class="font-headline-sm text-headline-sm text-on-surface">Zawadie Hub</span></div><div class="flex items-center gap-space-md"><div class="flex items-center gap-space-sm"><button class="p-2 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span></button></div><div class="flex items-center gap-space-sm pl-space-sm"><div class="flex flex-col text-right"><span class="font-label text-label text-on-surface">Amina Vance</span><span class="font-caption text-caption text-primary font-semibold">Administrator</span></div><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="relative pt-16 min-h-screen bg-background" style="background-color: rgb(248, 250, 252);"><div class="flex flex-col w-full">
+<div class="max-w-[1080px] mx-auto w-full px-space-lg py-space-lg flex flex-col gap-space-lg">
+<!-- Page Header -->
+<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-space-md">
+<div class="flex flex-col gap-space-xs">
+<h1 class="font-headline-lg text-headline-lg text-on-surface">People</h1>
+<p class="font-body text-body text-on-surface-variant">Manage team members, roles, training assignments, and course bundles</p>
+</div>
+<button class="bg-primary-container text-on-primary-container font-label text-label px-space-md py-2.5 rounded-xl shadow-sm hover:opacity-95 transition-opacity flex items-center gap-space-xs self-start sm:self-auto cursor-pointer" id="btn-open-invite" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>Invite person</span>
+</button>
+</div>
+<!-- Tabs -->
+<div class="flex items-center gap-space-sm bg-secondary-container/30 p-1 rounded-xl self-start"><button class="px-space-md py-2 rounded-xl font-label text-label bg-surface-container-lowest text-on-surface shadow-sm transition-all cursor-pointer" id="tab-btn-people" type="button">People</button><button class="px-space-md py-2 rounded-xl font-label text-label text-on-surface-variant hover:text-on-surface transition-all cursor-pointer" id="tab-btn-bundles" type="button">Bundles</button></div>
+<!-- Tab 1: People -->
+<div class="flex flex-col gap-space-md" id="tab-panel-people">
+<div class="bg-surface-container-lowest rounded-xl shadow-sm overflow-visible">
+<div class="overflow-x-auto overflow-y-visible">
+<table class="w-full text-left border-collapse">
+<thead>
+<tr class="bg-secondary-container/30"><th class="px-space-md py-3 font-label text-label text-on-surface-variant rounded-tl-xl">Name</th><th class="px-space-md py-3 font-label text-label text-on-surface-variant">Email</th><th class="px-space-md py-3 font-label text-label text-on-surface-variant">Role</th><th class="px-space-md py-3 font-label text-label text-on-surface-variant">Teams</th><th class="px-space-md py-3 font-label text-label text-on-surface-variant">Status</th><th class="px-space-md py-3 font-label text-label text-on-surface-variant text-right rounded-tr-xl">Actions</th></tr>
+</thead>
+<tbody class="font-body text-body text-on-surface">
+<!-- Row 1 -->
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-space-md py-3.5 font-label text-label text-on-surface whitespace-nowrap">Marcus Chen</td>
+<td class="px-space-md py-3.5 text-on-surface-variant whitespace-nowrap">m.chen@zawadie.internal</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">Admin</td>
+<td class="px-space-md py-3.5">
+<div class="flex flex-wrap gap-1.5"><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">Pre-Setup</span><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">BAM Review</span></div>
+</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-caption text-caption">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                    Active
+                  </span>
+</td>
+<td class="px-space-md py-3.5 text-right relative">
+<button aria-label="Row actions" class="row-menu-btn p-1.5 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+<div class="row-menu-dropdown hidden absolute right-4 top-12 w-44 bg-surface-container-lowest rounded-xl shadow-md py-1.5 z-30 text-left">
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">edit</span>
+<span>Edit</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">school</span>
+<span>Assign training</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">send</span>
+<span>Resend invite</span>
+</button>
+<button class="btn-trigger-deactivate w-full px-space-md py-2 font-label text-label text-error hover:bg-error-container/40 flex items-center gap-space-sm cursor-pointer" data-deactivate-name="Marcus Chen" type="button">
+<span class="material-symbols-outlined text-[18px]">person_off</span>
+<span>Deactivate</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 2 (Menu open by default) -->
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-space-md py-3.5 font-label text-label text-on-surface whitespace-nowrap">Elena Rostova</td>
+<td class="px-space-md py-3.5 text-on-surface-variant whitespace-nowrap">e.rostova@zawadie.internal</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">Team lead</td>
+<td class="px-space-md py-3.5">
+<div class="flex flex-wrap gap-1.5"><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">Dispute</span><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">P. Verification</span></div>
+</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-caption text-caption">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                    Active
+                  </span>
+</td>
+<td class="px-space-md py-3.5 text-right relative">
+<button aria-label="Row actions" class="row-menu-btn p-1.5 rounded-xl bg-secondary-container text-on-surface transition-colors cursor-pointer" type="button"><span class="material-symbols-outlined text-[20px]">more_vert</span></button>
+<div class="row-menu-dropdown absolute right-4 top-12 w-44 bg-surface-container-lowest rounded-xl shadow-md py-1.5 z-30 text-left">
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">edit</span>
+<span>Edit</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">school</span>
+<span>Assign training</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">send</span>
+<span>Resend invite</span>
+</button>
+<button class="btn-trigger-deactivate w-full px-space-md py-2 font-label text-label text-error hover:bg-error-container/40 flex items-center gap-space-sm cursor-pointer" data-deactivate-name="Elena Rostova" type="button">
+<span class="material-symbols-outlined text-[18px]">person_off</span>
+<span>Deactivate</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-space-md py-3.5 font-label text-label text-on-surface whitespace-nowrap">David Okafor</td>
+<td class="px-space-md py-3.5 text-on-surface-variant whitespace-nowrap">d.okafor@zawadie.internal</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">Learner</td>
+<td class="px-space-md py-3.5">
+<div class="flex flex-wrap gap-1.5"><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">Data Entry</span></div>
+</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-caption text-caption">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                    Invited
+                  </span>
+</td>
+<td class="px-space-md py-3.5 text-right relative">
+<button aria-label="Row actions" class="row-menu-btn p-1.5 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+<div class="row-menu-dropdown hidden absolute right-4 top-12 w-44 bg-surface-container-lowest rounded-xl shadow-md py-1.5 z-30 text-left">
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">edit</span>
+<span>Edit</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">school</span>
+<span>Assign training</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">send</span>
+<span>Resend invite</span>
+</button>
+<button class="btn-trigger-deactivate w-full px-space-md py-2 font-label text-label text-error hover:bg-error-container/40 flex items-center gap-space-sm cursor-pointer" data-deactivate-name="David Okafor" type="button">
+<span class="material-symbols-outlined text-[18px]">person_off</span>
+<span>Deactivate</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 4 -->
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-space-md py-3.5 font-label text-label text-on-surface whitespace-nowrap">Sarah Jenkins</td>
+<td class="px-space-md py-3.5 text-on-surface-variant whitespace-nowrap">s.jenkins@zawadie.internal</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">Team lead</td>
+<td class="px-space-md py-3.5">
+<div class="flex flex-wrap gap-1.5"><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">Mutual</span><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">Pre-Setup</span></div>
+</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-caption text-caption">
+<span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                    Active
+                  </span>
+</td>
+<td class="px-space-md py-3.5 text-right relative">
+<button aria-label="Row actions" class="row-menu-btn p-1.5 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+<div class="row-menu-dropdown hidden absolute right-4 top-12 w-44 bg-surface-container-lowest rounded-xl shadow-md py-1.5 z-30 text-left">
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">edit</span>
+<span>Edit</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">school</span>
+<span>Assign training</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">send</span>
+<span>Resend invite</span>
+</button>
+<button class="btn-trigger-deactivate w-full px-space-md py-2 font-label text-label text-error hover:bg-error-container/40 flex items-center gap-space-sm cursor-pointer" data-deactivate-name="Sarah Jenkins" type="button">
+<span class="material-symbols-outlined text-[18px]">person_off</span>
+<span>Deactivate</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 5 -->
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-space-md py-3.5 font-label text-label text-on-surface-variant whitespace-nowrap">Tariq Al-Mansoor</td>
+<td class="px-space-md py-3.5 text-on-surface-variant whitespace-nowrap">t.almansoor@zawadie.internal</td>
+<td class="px-space-md py-3.5 text-on-surface-variant whitespace-nowrap">Learner</td>
+<td class="px-space-md py-3.5">
+<div class="flex flex-wrap gap-1.5"><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">P. Verification</span><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">Dispute</span></div>
+</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-container font-caption text-caption">
+<span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
+                    Deactivated
+                  </span>
+</td>
+<td class="px-space-md py-3.5 text-right relative">
+<button aria-label="Row actions" class="row-menu-btn p-1.5 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+<div class="row-menu-dropdown hidden absolute right-4 top-12 w-44 bg-surface-container-lowest rounded-xl shadow-md py-1.5 z-30 text-left">
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">edit</span>
+<span>Edit</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">school</span>
+<span>Assign training</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">send</span>
+<span>Resend invite</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-tertiary hover:bg-tertiary-fixed/40 flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px]">person_check</span>
+<span>Reactivate</span>
+</button>
+</div>
+</td>
+</tr>
+<!-- Row 6 -->
+<tr class="hover:bg-surface-container-low/50 transition-colors">
+<td class="px-space-md py-3.5 font-label text-label text-on-surface whitespace-nowrap rounded-bl-xl">Mei-Ling Zhou</td>
+<td class="px-space-md py-3.5 text-on-surface-variant whitespace-nowrap">m.zhou@zawadie.internal</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">Learner</td>
+<td class="px-space-md py-3.5">
+<div class="flex flex-wrap gap-1.5"><span class="px-2 py-0.5 rounded-full bg-secondary-container/40 text-on-surface-variant font-caption text-caption">BAM Review</span></div>
+</td>
+<td class="px-space-md py-3.5 whitespace-nowrap">
+<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-caption text-caption">
+<span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                    Invited
+                  </span>
+</td>
+<td class="px-space-md py-3.5 text-right relative rounded-br-xl">
+<button aria-label="Row actions" class="row-menu-btn p-1.5 rounded-xl text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[20px]">more_vert</span>
+</button>
+<div class="row-menu-dropdown hidden absolute right-4 top-12 w-44 bg-surface-container-lowest rounded-xl shadow-md py-1.5 z-30 text-left">
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">edit</span>
+<span>Edit</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">school</span>
+<span>Assign training</span>
+</button>
+<button class="w-full px-space-md py-2 font-label text-label text-on-surface hover:bg-surface-container-low flex items-center gap-space-sm cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px] text-on-surface-variant">send</span>
+<span>Resend invite</span>
+</button>
+<button class="btn-trigger-deactivate w-full px-space-md py-2 font-label text-label text-error hover:bg-error-container/40 flex items-center gap-space-sm cursor-pointer" data-deactivate-name="Mei-Ling Zhou" type="button">
+<span class="material-symbols-outlined text-[18px]">person_off</span>
+<span>Deactivate</span>
+</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</div>
+<!-- Tab 2: Bundles -->
+<div class="hidden flex-col gap-space-lg" id="tab-panel-bundles">
+<div class="flex items-center justify-between">
+<div class="flex flex-col gap-space-xs">
+<h2 class="font-headline-md text-headline-md text-on-surface">Course Bundles</h2>
+<p class="font-body text-body text-on-surface-variant">Group required courses into reusable onboarding and compliance tracks.</p>
+</div>
+<button class="bg-primary-fixed text-on-primary-fixed-variant font-label text-label px-space-md py-2 rounded-xl hover:opacity-90 transition-opacity flex items-center gap-space-xs cursor-pointer" type="button">
+<span class="material-symbols-outlined text-[18px]">add</span>
+<span>Create bundle</span>
+</button>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-3 gap-space-lg">
+<!-- Bundle Card 1 -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg flex flex-col justify-between gap-space-md">
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="px-2.5 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-caption text-caption">4 courses</span>
+<span class="material-symbols-outlined text-primary text-[22px]">folder_special</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Pre-Setup Onboarding Bundle</h3>
+<ul class="flex flex-col gap-space-xs font-body text-body text-on-surface-variant mt-space-xs">
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Pre-Setup Workspace Basics</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">KYC Document Intake</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Internal Escalation Paths</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Data Hygiene Standards</span>
+</li>
+</ul>
+</div>
+<button class="w-full py-2 px-space-md rounded-xl bg-surface-container text-on-surface font-label text-label hover:bg-surface-container-high transition-colors cursor-pointer" type="button">
+            Apply to team
+          </button>
+</div>
+<!-- Bundle Card 2 -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg flex flex-col justify-between gap-space-md">
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="px-2.5 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-caption text-caption">3 courses</span>
+<span class="material-symbols-outlined text-primary text-[22px]">verified_user</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Compliance &amp; AML Core</h3>
+<ul class="flex flex-col gap-space-xs font-body text-body text-on-surface-variant mt-space-xs">
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">AML &amp; Sanctions Screening</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Suspicious Activity Reporting</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Annual Compliance Refresher</span>
+</li>
+</ul>
+</div>
+<button class="w-full py-2 px-space-md rounded-xl bg-surface-container text-on-surface font-label text-label hover:bg-surface-container-high transition-colors cursor-pointer" type="button">
+            Apply to team
+          </button>
+</div>
+<!-- Bundle Card 3 -->
+<div class="bg-surface-container-lowest rounded-xl shadow-sm p-space-lg flex flex-col justify-between gap-space-md">
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="px-2.5 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant font-caption text-caption">5 courses</span>
+<span class="material-symbols-outlined text-primary text-[22px]">gavel</span>
+</div>
+<h3 class="font-headline-sm text-headline-sm text-on-surface">Dispute Resolution Essentials</h3>
+<ul class="flex flex-col gap-space-xs font-body text-body text-on-surface-variant mt-space-xs">
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Chargeback Lifecycle</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Evidence Gathering</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">Mutual Settlement Flows</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">P. Verification Handoff</span>
+</li>
+<li class="flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-tertiary">check_circle</span>
+<span class="truncate">BAM Review Audit</span>
+</li>
+</ul>
+</div>
+<button class="w-full py-2 px-space-md rounded-xl bg-surface-container text-on-surface font-label text-label hover:bg-surface-container-high transition-colors cursor-pointer" type="button">
+            Apply to team
+          </button>
+</div>
+</div>
+</div>
+</div>
+<!-- Invite Person Slide-over Side Panel -->
+<div class="hidden fixed inset-0 bg-on-surface/30 z-40" id="invite-backdrop"></div>
+<aside class="hidden fixed inset-y-0 right-0 w-full max-w-md bg-surface-container-lowest shadow-xl z-50 flex flex-col justify-between" id="invite-panel">
+<div class="p-space-lg flex flex-col gap-space-lg overflow-y-auto">
+<div class="flex items-center justify-between">
+<div class="flex flex-col gap-space-xs">
+<h2 class="font-headline-md text-headline-md text-on-surface">Invite person</h2>
+<p class="font-caption text-caption text-on-surface-variant">Send an internal hub invitation and assign initial training.</p>
+</div>
+<button aria-label="Close panel" class="p-2 rounded-xl text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface transition-colors cursor-pointer" id="btn-close-invite" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<form class="flex flex-col gap-space-md" id="invite-form">
+<!-- Email -->
+<div class="flex flex-col gap-space-xs">
+<label class="font-label text-label text-on-surface" for="invite-email">Email address</label>
+<input class="w-full px-space-md py-2.5 rounded-xl bg-surface-container-low text-on-surface font-body text-body placeholder:text-on-surface-variant/60 focus:outline-none" id="invite-email" placeholder="colleague@zawadie.internal" required="" type="email">
+</div>
+<!-- Role -->
+<div class="flex flex-col gap-space-xs">
+<label class="font-label text-label text-on-surface" for="invite-role">Role</label>
+<select class="w-full px-space-md py-2.5 rounded-xl bg-surface-container-low text-on-surface font-body text-body focus:outline-none" id="invite-role">
+<option value="Learner">Learner</option>
+<option value="Team lead">Team lead</option>
+<option value="Admin">Admin</option>
+</select>
+</div>
+<!-- Teams Multi-select -->
+<div class="flex flex-col gap-space-xs">
+<span class="font-label text-label text-on-surface">Teams</span>
+<div class="flex flex-wrap gap-2">
+<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface font-caption text-caption cursor-pointer hover:bg-surface-container-high">
+<input class="accent-primary" name="teams" type="checkbox" value="Pre-Setup">
+<span>Pre-Setup</span>
+</label>
+<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface font-caption text-caption cursor-pointer hover:bg-surface-container-high">
+<input class="accent-primary" name="teams" type="checkbox" value="Dispute">
+<span>Dispute</span>
+</label>
+<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface font-caption text-caption cursor-pointer hover:bg-surface-container-high">
+<input class="accent-primary" name="teams" type="checkbox" value="Data Entry">
+<span>Data Entry</span>
+</label>
+<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface font-caption text-caption cursor-pointer hover:bg-surface-container-high">
+<input class="accent-primary" name="teams" type="checkbox" value="Mutual">
+<span>Mutual</span>
+</label>
+<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface font-caption text-caption cursor-pointer hover:bg-surface-container-high">
+<input class="accent-primary" name="teams" type="checkbox" value="P. Verification">
+<span>P. Verification</span>
+</label>
+<label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low text-on-surface font-caption text-caption cursor-pointer hover:bg-surface-container-high">
+<input class="accent-primary" name="teams" type="checkbox" value="BAM Review">
+<span>BAM Review</span>
+</label>
+</div>
+</div>
+<!-- Courses or bundles -->
+<div class="flex flex-col gap-space-xs">
+<label class="font-label text-label text-on-surface" for="invite-bundle">Courses or bundles to assign</label>
+<select class="w-full px-space-md py-2.5 rounded-xl bg-surface-container-low text-on-surface font-body text-body focus:outline-none" id="invite-bundle">
+<option value="">Select a bundle or course...</option>
+<option value="Pre-Setup Onboarding Bundle">Pre-Setup Onboarding Bundle (4 courses)</option>
+<option value="Compliance &amp; AML Core">Compliance &amp; AML Core (3 courses)</option>
+<option value="Dispute Resolution Essentials">Dispute Resolution Essentials (5 courses)</option>
+</select>
+</div>
+<!-- Optional due date -->
+<div class="flex flex-col gap-space-xs">
+<label class="font-label text-label text-on-surface" for="invite-due">Due date <span class="text-on-surface-variant font-body">(optional)</span></label>
+<input class="w-full px-space-md py-2.5 rounded-xl bg-surface-container-low text-on-surface font-body text-body focus:outline-none" id="invite-due" type="date">
+</div>
+</form>
+</div>
+<div class="p-space-lg bg-surface-container-low flex items-center justify-end gap-space-sm">
+<button class="px-space-md py-2.5 rounded-xl bg-secondary-container text-on-secondary-container font-label text-label hover:opacity-90 transition-opacity cursor-pointer" id="btn-cancel-invite" type="button">
+        Cancel
+      </button>
+<button class="px-space-md py-2.5 rounded-xl bg-primary-container text-on-primary-container font-label text-label shadow-sm hover:opacity-95 transition-opacity cursor-pointer" id="btn-send-invite" type="button">
+        Send invite
+      </button>
+</div>
+</aside>
+<!-- Deactivate Confirmation Dialog -->
+<div class="hidden fixed inset-0 z-50 flex items-center justify-center bg-on-surface/30 p-space-md" id="deactivate-modal">
+<div class="bg-surface-container-lowest rounded-xl shadow-xl max-w-sm w-full p-space-lg flex flex-col gap-space-md">
+<div class="flex items-start gap-space-sm">
+<div class="w-10 h-10 rounded-full bg-error-container flex items-center justify-center shrink-0">
+<span class="material-symbols-outlined text-on-error-container text-[20px]">warning</span>
+</div>
+<div class="flex flex-col gap-space-xs">
+<h3 class="font-headline-sm text-headline-sm text-on-surface" id="deactivate-title">Deactivate Elena Rostova?</h3>
+<p class="font-body text-body text-on-surface-variant">Access ends at once. Progress history is kept.</p>
+</div>
+</div>
+<div class="flex items-center justify-end gap-space-sm mt-space-xs">
+<button class="px-space-md py-2 rounded-xl bg-secondary-container text-on-secondary-container font-label text-label hover:opacity-90 transition-opacity cursor-pointer" id="btn-cancel-deactivate" type="button">
+          Cancel
+        </button>
+<button class="px-space-md py-2 rounded-xl bg-error-container text-on-error-container font-label text-label hover:opacity-90 transition-opacity cursor-pointer" id="btn-confirm-deactivate" type="button">
+          Deactivate
+        </button>
+</div>
+</div>
+</div>
+</div>
+<script>
+  (function () {
+    // Tab switching
+    const tabBtnPeople = document.getElementById('tab-btn-people');
+    const tabBtnBundles = document.getElementById('tab-btn-bundles');
+    const panelPeople = document.getElementById('tab-panel-people');
+    const panelBundles = document.getElementById('tab-panel-bundles');
+
+    function setActiveTab(tab) {
+      if (tab === 'people') {
+        panelPeople.classList.remove('hidden');
+        panelPeople.classList.add('flex');
+        panelBundles.classList.add('hidden');
+        panelBundles.classList.remove('flex');
+
+        tabBtnPeople.classList.add('bg-surface-container-lowest', 'text-on-surface', 'shadow-sm');
+        tabBtnPeople.classList.remove('text-on-surface-variant');
+        tabBtnBundles.classList.remove('bg-surface-container-lowest', 'text-on-surface', 'shadow-sm');
+        tabBtnBundles.classList.add('text-on-surface-variant');
+      } else {
+        panelBundles.classList.remove('hidden');
+        panelBundles.classList.add('flex');
+        panelPeople.classList.add('hidden');
+        panelPeople.classList.remove('flex');
+
+        tabBtnBundles.classList.add('bg-surface-container-lowest', 'text-on-surface', 'shadow-sm');
+        tabBtnBundles.classList.remove('text-on-surface-variant');
+        tabBtnPeople.classList.remove('bg-surface-container-lowest', 'text-on-surface', 'shadow-sm');
+        tabBtnPeople.classList.add('text-on-surface-variant');
+      }
+    }
+
+    tabBtnPeople.addEventListener('click', () => setActiveTab('people'));
+    tabBtnBundles.addEventListener('click', () => setActiveTab('bundles'));
+
+    // Row 3-dot dropdowns
+    const menuBtns = document.querySelectorAll('.row-menu-btn');
+    menuBtns.forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const dropdown = btn.nextElementSibling;
+        const isHidden = dropdown.classList.contains('hidden');
+        document.querySelectorAll('.row-menu-dropdown').forEach((d) => d.classList.add('hidden'));
+        if (isHidden) {
+          dropdown.classList.remove('hidden');
+        }
+      });
+    });
+
+    document.addEventListener('click', () => {
+      document.querySelectorAll('.row-menu-dropdown').forEach((d) => d.classList.add('hidden'));
+    });
+
+    // Invite Person Side Panel
+    const invitePanel = document.getElementById('invite-panel');
+    const inviteBackdrop = document.getElementById('invite-backdrop');
+    const btnOpenInvite = document.getElementById('btn-open-invite');
+    const btnCloseInvite = document.getElementById('btn-close-invite');
+    const btnCancelInvite = document.getElementById('btn-cancel-invite');
+    const btnSendInvite = document.getElementById('btn-send-invite');
+
+    function openInvitePanel() {
+      invitePanel.classList.remove('hidden');
+      inviteBackdrop.classList.remove('hidden');
+    }
+
+    function closeInvitePanel() {
+      invitePanel.classList.add('hidden');
+      inviteBackdrop.classList.add('hidden');
+    }
+
+    btnOpenInvite.addEventListener('click', openInvitePanel);
+    btnCloseInvite.addEventListener('click', closeInvitePanel);
+    btnCancelInvite.addEventListener('click', closeInvitePanel);
+    inviteBackdrop.addEventListener('click', closeInvitePanel);
+    btnSendInvite.addEventListener('click', closeInvitePanel);
+
+    // Deactivate Confirmation Dialog
+    const deactivateModal = document.getElementById('deactivate-modal');
+    const deactivateTitle = document.getElementById('deactivate-title');
+    const btnCancelDeactivate = document.getElementById('btn-cancel-deactivate');
+    const btnConfirmDeactivate = document.getElementById('btn-confirm-deactivate');
+
+    document.querySelectorAll('.btn-trigger-deactivate').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const name = btn.getAttribute('data-deactivate-name') || 'this user';
+        deactivateTitle.textContent = `Deactivate ${name}?`;
+        deactivateModal.classList.remove('hidden');
+        document.querySelectorAll('.row-menu-dropdown').forEach((d) => d.classList.add('hidden'));
+      });
+    });
+
+    function closeDeactivateModal() {
+      deactivateModal.classList.add('hidden');
+    }
+
+    btnCancelDeactivate.addEventListener('click', closeDeactivateModal);
+    btnConfirmDeactivate.addEventListener('click', closeDeactivateModal);
+  })();
+</script></main></div>
+
+
+</body></html>
