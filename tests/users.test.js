@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { consumeToken } from '../server/services/tokens.js';
 import { addMember, createTeam, createUser, queuedEmails, signedIn } from './helpers/accounts.js';
@@ -186,5 +188,38 @@ describe('FR-ADM-01: deactivate and reactivate', () => {
   test('reactivating someone who is not deactivated is refused', async () => {
     const active = await createUser(t.db);
     expect((await adminClient.post(`/api/users/${active.id}/reactivate`)).status).toBe(409);
+  });
+});
+
+describe('FR-ADM-01: invite rate limit', () => {
+  test('refuses invites and resends with 429 and Retry-After after 60 attempts an hour', async () => {
+    const created = await adminClient.post('/api/users', { email: 'limited@example.com' });
+    expect(created.status).toBe(201);
+    const windowMs = 3600 * 1000;
+    const start = new Date(Math.floor(Date.now() / windowMs) * windowMs);
+    const key = `invite:${createHash('sha256').update(String(admin.id)).digest('hex')}`;
+    await t.db.query(
+      `INSERT INTO rate_limits (limit_key, window_start, request_count) VALUES (?, ?, 60)
+       ON DUPLICATE KEY UPDATE request_count = 60`,
+      [key, start],
+    );
+    const invite = await adminClient.post('/api/users', { email: 'over@example.com' });
+    expect(invite.status).toBe(429);
+    expect(Number(invite.headers['retry-after'])).toBeGreaterThan(0);
+    const resend = await adminClient.post(`/api/users/${created.body.user.id}/resend`);
+    expect(resend.status).toBe(429);
+    expect(Number(resend.headers['retry-after'])).toBeGreaterThan(0);
+    expect(await t.db.query("SELECT id FROM users WHERE email = 'over@example.com'")).toHaveLength(0);
+  });
+});
+
+describe('FR-ADM-01: non-admins learn nothing', () => {
+  test('a learner gets 403 (not 404) and an anonymous visitor gets 401', async () => {
+    const learner = await createUser(t.db, { role: 'learner' });
+    const learnerClient = await signedIn(t.app, learner.email);
+    expect((await learnerClient.patch('/api/users/999999', { role: 'learner' })).status).toBe(403);
+    expect((await learnerClient.post('/api/users/999999/deactivate')).status).toBe(403);
+    expect((await learnerClient.get('/api/users')).status).toBe(403);
+    expect((await request(t.app).get('/api/users')).status).toBe(401);
   });
 });
