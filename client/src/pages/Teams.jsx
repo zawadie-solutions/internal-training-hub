@@ -1,0 +1,299 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
+import Dialog from '../components/Dialog.jsx';
+import Icon from '../components/Icon.jsx';
+import { EmptyState, ErrorState, Loading } from '../components/States.jsx';
+import { inputClass, labelClass, primaryButton, secondaryButton, smallButton } from '../components/ui.js';
+import { ROLE_WORDS } from '../roles.js';
+
+const DEFAULT_COLOUR = '#e51a5a';
+
+function TeamFormDialog({ team, onClose, onSaved }) {
+  const [name, setName] = useState(team?.name ?? '');
+  const [description, setDescription] = useState(team?.description ?? '');
+  const [useColour, setUseColour] = useState(team ? Boolean(team.colour) : true);
+  const [colour, setColour] = useState(team?.colour ?? DEFAULT_COLOUR);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const body = { name, description, colour: useColour ? colour : null };
+      await (team ? api(`/teams/${team.id}`, { method: 'PATCH', body }) : api('/teams', { method: 'POST', body }));
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title={team ? 'Edit team' : 'New team'} onClose={onClose}>
+      <form onSubmit={onSubmit} className="space-y-4">
+        {error && <p role="alert" className="rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{error}</p>}
+        <div>
+          <label htmlFor="team-name" className={labelClass}>Name</label>
+          <input id="team-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required className={inputClass} />
+        </div>
+        <div>
+          <label htmlFor="team-description" className={labelClass}>Description</label>
+          <textarea id="team-description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={3} className={inputClass} />
+        </div>
+        <fieldset>
+          <legend className={labelClass}>Colour</legend>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={useColour} onChange={(e) => setUseColour(e.target.checked)} className="size-4" />
+              Show a colour next to the name
+            </label>
+            <input
+              type="color"
+              aria-label="Team colour"
+              value={colour}
+              disabled={!useColour}
+              onChange={(e) => setColour(e.target.value)}
+              className="h-9 w-14 rounded-sm border border-line bg-surface disabled:opacity-50"
+            />
+          </div>
+        </fieldset>
+        <div className="flex justify-end gap-3 pt-2">
+          <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>
+          <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save team'}</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function MembersDialog({ team, onClose, onSaved }) {
+  const [people, setPeople] = useState(null);
+  const [selection, setSelection] = useState({});
+  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoadError('');
+    try {
+      const { users } = await api('/users');
+      const list = users.filter((u) => u.status !== 'deactivated');
+      const current = {};
+      for (const u of list) {
+        const mine = u.teams.find((t) => t.id === team.id);
+        if (mine) current[u.id] = { isLead: mine.isLead };
+      }
+      setSelection(current);
+      setPeople(list);
+    } catch (err) {
+      setLoadError(err.message);
+    }
+  }, [team.id]);
+  useEffect(() => { load(); }, [load]);
+
+  function toggleMember(id, checked) {
+    setSelection((s) => {
+      const next = { ...s };
+      if (checked) next[id] = { isLead: false };
+      else delete next[id];
+      return next;
+    });
+  }
+  function toggleLead(id, checked) {
+    setSelection((s) => ({ ...s, [id]: { isLead: checked } }));
+  }
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const members = Object.entries(selection).map(([id, v]) => ({ userId: Number(id), isLead: v.isLead }));
+      await api(`/teams/${team.id}/members`, { method: 'PUT', body: { members } });
+      onSaved();
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title={`Manage members: ${team.name}`} onClose={onClose}>
+      {loadError ? (
+        <ErrorState message={loadError} onRetry={load} />
+      ) : !people ? (
+        <Loading label="Loading people…" />
+      ) : (
+        <form onSubmit={onSubmit} className="space-y-4">
+          {error && <p role="alert" className="rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{error}</p>}
+          {people.length === 0 ? (
+            <p className="text-ink-soft">There are no people to add yet.</p>
+          ) : (
+            <ul className="divide-y divide-line rounded-sm border border-line">
+              {people.map((p) => {
+                const chosen = selection[p.id];
+                const label = p.name || p.email;
+                return (
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-3 py-2">
+                    <label className="flex min-w-0 items-center gap-2">
+                      <input type="checkbox" checked={Boolean(chosen)} onChange={(e) => toggleMember(p.id, e.target.checked)} className="size-4" />
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold">{label}</span>
+                        <span className="block text-xs text-ink-soft">
+                          {ROLE_WORDS[p.role]}{p.status === 'invited' ? ', invited' : ''}
+                        </span>
+                      </span>
+                    </label>
+                    <label className={`flex items-center gap-2 ${p.role === 'team_lead' && chosen ? '' : 'text-ink-soft'}`}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(chosen?.isLead)}
+                        disabled={p.role !== 'team_lead' || !chosen}
+                        onChange={(e) => toggleLead(p.id, e.target.checked)}
+                        className="size-4"
+                      />
+                      Team lead
+                      <span className="sr-only"> for {label}</span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p className="text-xs text-ink-soft">Only people whose role is Team lead can lead a team. Change a role on the People screen.</p>
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>
+            <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save members'}</button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+function TeamCard({ team, isAdmin, onEdit, onMembers }) {
+  const leads = team.leads.map((l) => l.name).filter(Boolean);
+  return (
+    <li className={`flex flex-col rounded-md border border-line p-5 ${team.locked ? 'bg-surface-low' : 'bg-surface'}`}>
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="flex min-w-0 items-center gap-2 text-xl font-bold">
+          {team.colour && <span aria-hidden="true" className="size-3 shrink-0 rounded-full border border-line" style={{ backgroundColor: team.colour }} />}
+          <span className="min-w-0 break-words">{team.name}</span>
+        </h2>
+        <span className="flex shrink-0 items-center gap-1 text-xs text-ink-soft">
+          <Icon name="group" className="!text-base" />
+          {team.memberCount} {team.memberCount === 1 ? 'member' : 'members'}
+        </span>
+      </div>
+      {team.description && <p className="mt-2 break-words text-ink-soft">{team.description}</p>}
+      <p className="mt-4 rounded-sm bg-surface-low px-3 py-2">
+        <span className="block text-xs text-ink-soft">{leads.length > 1 ? 'Team leads' : 'Team lead'}</span>
+        <span className="font-semibold">{leads.length ? leads.join(', ') : 'No lead yet'}</span>
+      </p>
+      <p className="mt-4 flex items-start gap-2 text-sm">
+        <Icon name={team.locked ? 'lock' : 'lock_open'} className="!text-lg text-ink-soft" />
+        <span>
+          <strong>{team.locked ? 'Locked' : 'Open'}</strong>
+          {team.locked && <span className="block text-ink-soft">Training for this team is not open to you yet</span>}
+        </span>
+      </p>
+      {isAdmin && (
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
+          <button type="button" onClick={onEdit} className={smallButton}>
+            <Icon name="edit" className="!text-base" />Edit<span className="sr-only"> {team.name}</span>
+          </button>
+          <button type="button" onClick={onMembers} className={smallButton}>
+            <Icon name="group" className="!text-base" />Manage members<span className="sr-only"> of {team.name}</span>
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+export default function Teams() {
+  const { user } = useAuth();
+  const isAdmin = user.role === 'admin';
+  const [teams, setTeams] = useState(null);
+  const [error, setError] = useState('');
+  const [dialog, setDialog] = useState(null); // { kind: 'form' | 'members', team? }
+  const heading = useRef(null);
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      setTeams((await api('/teams')).teams);
+    } catch (err) {
+      setError(err.message);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  function retry() {
+    setTeams(null);
+    load();
+  }
+
+  async function saved() {
+    setDialog(null);
+    await load();
+    // If the button that opened the dialog is gone (the first team replaced the empty state), keep focus on the page.
+    requestAnimationFrame(() => { if (document.activeElement === document.body) heading.current?.focus(); });
+  }
+
+  const newButton = isAdmin && (
+    <button type="button" onClick={() => setDialog({ kind: 'form' })} className={primaryButton}>
+      <Icon name="add" />New team
+    </button>
+  );
+
+  let body;
+  if (error && !teams) body = <ErrorState message={error} onRetry={retry} />;
+  else if (!teams) body = <Loading label="Loading teams…" />;
+  else if (teams.length === 0) {
+    body = (
+      <EmptyState
+        title="No teams yet"
+        text={isAdmin ? undefined : 'An administrator creates teams.'}
+        action={isAdmin ? newButton : undefined}
+      />
+    );
+  } else {
+    body = (
+      <ul className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+        {teams.map((team) => (
+          <TeamCard
+            key={team.id}
+            team={team}
+            isAdmin={isAdmin}
+            onEdit={() => setDialog({ kind: 'form', team })}
+            onMembers={() => setDialog({ kind: 'members', team })}
+          />
+        ))}
+      </ul>
+    );
+  }
+
+  return (
+    <>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="max-w-2xl">
+          <h1 ref={heading} tabIndex={-1} className="text-3xl font-bold tracking-tight focus:outline-none">Teams</h1>
+          <p className="mt-1 text-ink-soft">Departments, the people who lead them and whether training for each is open to you.</p>
+        </div>
+        {isAdmin && teams?.length > 0 && newButton}
+      </div>
+      {error && teams && (
+        <p role="alert" className="mb-4 rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">
+          The list may be out of date: {error}
+        </p>
+      )}
+      {body}
+      {dialog?.kind === 'form' && <TeamFormDialog team={dialog.team} onClose={() => setDialog(null)} onSaved={saved} />}
+      {dialog?.kind === 'members' && <MembersDialog team={dialog.team} onClose={() => setDialog(null)} onSaved={saved} />}
+    </>
+  );
+}

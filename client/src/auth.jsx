@@ -13,14 +13,15 @@ export function AuthProvider({ children }) {
   }, []);
 
   const reload = useCallback(async () => {
-    setState((s) => ({ ...s, status: 'loading' }));
+    // Only the first load shows 'loading'; a reload mid-session keeps the user and the shell mounted.
+    setState((s) => (s.status === 'signedIn' ? s : { ...s, status: 'loading' }));
     try {
       const me = await api('/auth/me');
       setCsrfToken(me.csrfToken);
       setState({ status: 'signedIn', user: me.user, teams: me.teams });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) signedOut();
-      else setState({ status: 'error', user: null, teams: [] });
+      else setState((s) => (s.status === 'signedIn' ? s : { status: 'error', user: null, teams: [] }));
     }
   }, [signedOut]);
 

@@ -4,7 +4,7 @@ import { useAuth } from '../../auth.jsx';
 import AuthLayout, { FormError, FormHeader, PasswordField, SubmitButton, inputClass, labelClass } from './AuthLayout.jsx';
 
 export default function Login() {
-  const { status, signIn } = useAuth();
+  const { status, signIn, reload } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
@@ -30,6 +30,13 @@ export default function Login() {
   return (
     <AuthLayout>
       <FormHeader title="Zawadie Internal Training Hub" subtitle="Sign in to access your assigned training modules" />
+
+      {status === 'error' && (
+        <div role="alert" className="mb-5 rounded-[8px] border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <p>The server could not be reached, so we could not check whether you are already signed in.</p>
+          <button type="button" onClick={reload} className="mt-2 font-semibold underline">Try again</button>
+        </div>
+      )}
 
       <form className="space-y-5" onSubmit={onSubmit}>
         <FormError>{error}</FormError>
