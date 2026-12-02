@@ -6,7 +6,7 @@ Internal Training Hub: a private web app for Zawadie Solutions where new employe
 
 ## Current state
 
-**Milestone: M2 Accounts, built on branch `m2-accounts`, waiting for developer review.** M1 (plan tasks 1 to 8) is merged into `main`. Change this to "merged into `main`" only after the developer says so. Do not start M3 until the developer has reviewed M2 and says so.
+**Milestone: M2 Accounts, built and merged into `main`.** M1 (plan tasks 1 to 8) is merged too. Do not start M3 until the developer says so.
 
 **Deployment (developer decision, 2 December):** the app is developed and run on localhost (`npm run dev:api`, http://localhost:3000) and uploaded to Hostinger only after the whole app is complete. M1 plan task 9 (the hPanel checks: health live, cron running, uploads surviving a redeploy) is therefore postponed to that upload. Until then the Hostinger limits in the spec (120 second requests, 120 processes, cron rules, redeploy overwriting `hbuilds/`) are assumptions, not proven, so keep following them. Do not push or deploy unless the developer asks.
 
