@@ -26,8 +26,7 @@ describe('FR-AUTH-01: invitation only', () => {
     for (const url of ['/api/auth/register', '/api/auth/signup', '/api/register', '/api/signup']) {
       expect((await request(t.app).post(url).send({ email: 'x@example.com', password: NEW_PASSWORD })).status).toBe(404);
     }
-    // 404 until the users routes exist (Task 7), 401 after; never a success.
-    expect([401, 404]).toContain((await request(t.app).post('/api/users').send({ email: 'x@example.com' })).status);
+    expect((await request(t.app).post('/api/users').send({ email: 'x@example.com' })).status).toBe(401);
   });
 
   test('an invite link works once', async () => {
