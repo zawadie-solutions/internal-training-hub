@@ -2,8 +2,10 @@ import { timingSafeEqual } from 'node:crypto';
 
 export const COOKIE_NAME = 'ith_sid';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-// Public endpoints have no session yet, so there is no token to check. The origin check still applies.
-const NO_TOKEN_NEEDED = new Set(['/auth/login', '/auth/accept-invite', '/auth/reset-request', '/auth/reset', '/auth/token-check']);
+// Public endpoints have no session yet, so there is no token to check. Logout is here too: a second tab's sign-in
+// replaces the shared cookie's session, so the first tab holds a stale token and must still be able to sign out.
+// A forced logout is harmless, and the Origin check and SameSite=Lax still apply.
+const NO_TOKEN_NEEDED = new Set(['/auth/login', '/auth/logout', '/auth/accept-invite', '/auth/reset-request', '/auth/reset', '/auth/token-check']);
 
 export function readCookie(header = '', name) {
   for (const part of header.split(';')) {
@@ -20,7 +22,7 @@ export function readCookie(header = '', name) {
 }
 
 // No Max-Age: the cookie lasts until the browser closes, and the server enforces the 8 hour idle expiry.
-const cookieOptions = (config) => ({ httpOnly: true, secure: config.production, sameSite: 'lax', path: '/' });
+const cookieOptions = (config) => ({ httpOnly: true, secure: config.production || config.appUrl.startsWith('https://'), sameSite: 'lax', path: '/' });
 export const setSessionCookie = (res, config, id) => res.cookie(COOKIE_NAME, id, cookieOptions(config));
 export const clearSessionCookie = (res, config) => res.clearCookie(COOKIE_NAME, cookieOptions(config));
 

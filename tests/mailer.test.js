@@ -16,7 +16,7 @@ describe('mailer (spec section 3)', () => {
     });
     await mailer.send({ to: 'ada@example.com', subject: 'Hello', text: 'Body' });
     expect(createTransport).toHaveBeenCalledWith({
-      host: 'smtp.example.com', port: 465, secure: true, auth: { user: 'hub', pass: 'pw' },
+      host: 'smtp.example.com', port: 465, secure: true, requireTLS: false, auth: { user: 'hub', pass: 'pw' },
     });
     expect(sendMail).toHaveBeenCalledWith({ from: 'Training Hub <hub@example.com>', to: 'ada@example.com', subject: 'Hello', text: 'Body' });
   });
@@ -24,7 +24,7 @@ describe('mailer (spec section 3)', () => {
   test('uses STARTTLS (not implicit TLS) on port 587', async () => {
     createTransport.mockClear();
     createMailer({ smtp: { host: 'h', port: 587, user: 'u', password: 'p', from: 'f@example.com' } });
-    expect(createTransport.mock.calls[0][0].secure).toBe(false);
+    expect(createTransport.mock.calls[0][0]).toMatchObject({ secure: false, requireTLS: true });
   });
 
   test('without SMTP, development writes the message to a text file', async () => {

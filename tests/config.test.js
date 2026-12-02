@@ -44,6 +44,13 @@ describe('configuration (spec section 13)', () => {
     expect(prod.smtp).toEqual({ host: 'smtp.example.com', port: 587, user: 'u', password: 'p', from: 'Hub <hub@example.com>' });
   });
 
+  test('an https APP_URL without NODE_ENV=production is refused, plain localhost still loads', () => {
+    expect(() => load({ APP_URL: 'https://training.example.com' })).toThrow(ConfigError);
+    expect(() => load({ APP_URL: 'https://training.example.com' })).toThrow(/NODE_ENV/);
+    expect(() => load({ APP_URL: 'https://training.example.com', NODE_ENV: 'development' })).toThrow(/NODE_ENV/);
+    expect(load({ APP_URL: 'http://localhost:3000' }).production).toBe(false);
+  });
+
   test('the session secret must be long enough to be a secret', () => {
     expect(() => load({ SESSION_SECRET: 'short' })).toThrow(/SESSION_SECRET must be at least 32/);
   });

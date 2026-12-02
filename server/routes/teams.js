@@ -42,7 +42,7 @@ function readTeamFields(body, { partial }) {
     values.description = body.description.trim();
   }
   if (body.colour !== undefined) {
-    if (body.colour !== null && !COLOUR.test(String(body.colour))) return { error: 'The colour must look like #bb0045.' };
+    if (body.colour !== null && (typeof body.colour !== 'string' || !COLOUR.test(body.colour))) return { error: 'The colour must look like #bb0045.' };
     values.colour = body.colour === null ? null : body.colour.toLowerCase();
   }
   return { values };

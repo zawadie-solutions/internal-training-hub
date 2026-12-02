@@ -83,6 +83,14 @@ describe('FR-TEAM-01: admin changes', () => {
     expect((await adminClient.post('/api/teams', { name: 'Wordy', description: 'x'.repeat(501) })).status).toBe(400);
   });
 
+  test('a colour that is not a string is a 400, not a crash', async () => {
+    const made = (await adminClient.post('/api/teams', { name: 'Odd colours' })).body.team;
+    for (const colour of [['#aabbcc'], 5, {}]) {
+      expect((await adminClient.post('/api/teams', { name: `Bad ${JSON.stringify(colour)}`, colour })).status).toBe(400);
+      expect((await adminClient.patch(`/api/teams/${made.id}`, { colour })).status).toBe(400);
+    }
+  });
+
   test('update the name, description and colour', async () => {
     const made = await createTeam(t.db, 'Old name');
     const res = await adminClient.patch(`/api/teams/${made.id}`, { name: 'New name', colour: null });

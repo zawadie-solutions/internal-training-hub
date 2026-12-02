@@ -13,6 +13,9 @@ const RESET_MESSAGE = 'If that address has an account, a reset link is on its wa
 const MINUTES = 60;
 const HOUR = 3600;
 
+// Thrown inside a transaction to roll it back (the link is not used up) and answer INVALID_LINK.
+class LinkRefused extends Error {}
+
 export function authRouter({ db, config, sessions }) {
   const router = Router();
   const secret = config.sessionSecret;
@@ -73,14 +76,22 @@ export function authRouter({ db, config, sessions }) {
     if (!name) return res.status(400).json({ error: 'Enter your name.' });
     if (passwordError) return res.status(400).json({ error: passwordError });
 
-    // Checked first so a weak password does not use the link up.
-    const userId = await consumeToken(db, secret, 'invite', req.body?.token);
-    if (!userId) return res.status(400).json({ error: INVALID_LINK });
-    const result = await db.query(
-      "UPDATE users SET name = ?, password_hash = ?, status = 'active' WHERE id = ? AND status = 'invited'",
-      [name, await hashPassword(req.body.password), userId],
-    );
-    if (!result.affectedRows) return res.status(400).json({ error: INVALID_LINK });
+    // Hash first, then use the link and save the account in one transaction: a failure leaves the link usable.
+    const passwordHash = await hashPassword(req.body.password);
+    const accepted = await db.transaction(async (tx) => {
+      const userId = await consumeToken(tx, secret, 'invite', req.body?.token);
+      if (!userId) return false;
+      const result = await tx.query(
+        "UPDATE users SET name = ?, password_hash = ?, status = 'active' WHERE id = ? AND status = 'invited'",
+        [name, passwordHash, userId],
+      );
+      if (!result.affectedRows) throw new LinkRefused();
+      return true;
+    }).catch((err) => {
+      if (err instanceof LinkRefused) return false;
+      throw err;
+    });
+    if (!accepted) return res.status(400).json({ error: INVALID_LINK });
     return res.status(204).end();
   });
 
@@ -97,14 +108,20 @@ export function authRouter({ db, config, sessions }) {
   router.post('/reset', linkLimit('reset'), async (req, res) => {
     const passwordError = checkPassword(req.body?.password);
     if (passwordError) return res.status(400).json({ error: passwordError });
-    const userId = await consumeToken(db, secret, 'reset', req.body?.token);
-    if (!userId) return res.status(400).json({ error: INVALID_LINK });
-    const result = await db.query("UPDATE users SET password_hash = ? WHERE id = ? AND status = 'active'", [
-      await hashPassword(req.body.password),
-      userId,
-    ]);
-    if (!result.affectedRows) return res.status(400).json({ error: INVALID_LINK });
-    await sessions.destroyAllForUser(userId);
+    // Hash first, then use the link, change the password and end every session in one transaction.
+    const passwordHash = await hashPassword(req.body.password);
+    const done = await db.transaction(async (tx) => {
+      const userId = await consumeToken(tx, secret, 'reset', req.body?.token);
+      if (!userId) return false;
+      const result = await tx.query("UPDATE users SET password_hash = ? WHERE id = ? AND status = 'active'", [passwordHash, userId]);
+      if (!result.affectedRows) throw new LinkRefused();
+      await tx.query('DELETE FROM sessions WHERE user_id = ?', [userId]);
+      return true;
+    }).catch((err) => {
+      if (err instanceof LinkRefused) return false;
+      throw err;
+    });
+    if (!done) return res.status(400).json({ error: INVALID_LINK });
     return res.status(204).end();
   });
 

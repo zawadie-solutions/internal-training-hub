@@ -52,7 +52,11 @@ export default function AppShell() {
   }, []);
 
   async function onSignOut() {
-    await signOut();
+    try {
+      await signOut();
+    } catch {
+      // The page is signed out locally either way; go to the sign-in screen.
+    }
     navigate('/login', { replace: true });
   }
 

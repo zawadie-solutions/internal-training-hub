@@ -10,7 +10,7 @@ import nodemailer from 'nodemailer';
 export function createMailer(config) {
   if (config.smtp) {
     const { host, port, user, password, from } = config.smtp;
-    const transport = nodemailer.createTransport({ host, port, secure: port === 465, auth: { user, pass: password } });
+    const transport = nodemailer.createTransport({ host, port, secure: port === 465, requireTLS: port !== 465, auth: { user, pass: password } });
     return { send: ({ to, subject, text }) => transport.sendMail({ from, to, subject, text }) };
   }
   if (config.production) throw new Error('SMTP is not configured.');

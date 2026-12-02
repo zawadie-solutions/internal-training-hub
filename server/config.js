@@ -30,6 +30,9 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
 
   const appUrl = value('APP_URL').replace(/\/+$/, '');
   if (!URL.canParse(appUrl)) throw new ConfigError('APP_URL must be a full address, for example https://training.example.com');
+  if (!production && appUrl.startsWith('https://')) {
+    throw new ConfigError('APP_URL starts with https:// but NODE_ENV is not production. Set NODE_ENV=production on the host so the production checks (mail, secure cookies) apply.');
+  }
   if (production && !appUrl.startsWith('https://')) throw new ConfigError('APP_URL must start with https:// in production.');
 
   const uploadDir = value('UPLOAD_DIR');

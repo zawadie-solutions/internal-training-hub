@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { issueToken } from '../server/services/tokens.js';
 import { addMember, createTeam, createUser, queuedEmails, signedIn, TEST_PASSWORD } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
@@ -154,14 +154,38 @@ describe('sessions and cookies (spec section 12)', () => {
     expect(JSON.stringify(res.body)).not.toContain('password');
   });
 
-  test('logout needs the CSRF token, ends the session and clears the cookie', async () => {
+  test('logout ends the session and clears the cookie, even without a current CSRF token', async () => {
     const user = await createUser(t.db);
     const me = await signedIn(t.app, user.email);
-    expect((await me.agent.post('/api/auth/logout')).status).toBe(403);
-    const out = await me.post('/api/auth/logout');
+    const out = await me.agent.post('/api/auth/logout');
     expect(out.status).toBe(204);
     expect(sid(out)).toMatch(/ith_sid=;/);
     expect((await me.get('/api/auth/me')).status).toBe(401);
+  });
+
+  test('logout with a stale CSRF token still ends the server session', async () => {
+    const user = await createUser(t.db);
+    const me = await signedIn(t.app, user.email);
+    const out = await me.agent.post('/api/auth/logout').set('X-CSRF-Token', 'a stale token');
+    expect(out.status).toBe(204);
+    expect((await me.get('/api/auth/me')).status).toBe(401);
+  });
+
+  test('logout from another website is still refused and the session stays', async () => {
+    const user = await createUser(t.db);
+    const me = await signedIn(t.app, user.email);
+    const out = await me.agent.post('/api/auth/logout').set('Origin', 'https://evil.example');
+    expect(out.status).toBe(403);
+    expect((await me.get('/api/auth/me')).status).toBe(200);
+  });
+
+  test('the cookie is Secure on any https deployment, even if NODE_ENV is not production', async () => {
+    const user = await createUser(t.db);
+    const https = t.appWith({ appUrl: 'https://training.example.com', allowedOrigins: ['https://training.example.com'], production: false });
+    const res = await request(https).post('/api/auth/login').send({ email: user.email, password: TEST_PASSWORD });
+    expect(sid(res)).toMatch(/Secure/i);
+    const local = await request(t.app).post('/api/auth/login').send({ email: user.email, password: TEST_PASSWORD });
+    expect(sid(local)).not.toMatch(/Secure/i);
   });
 
   test('a sign-in from another website is refused', async () => {
@@ -247,4 +271,67 @@ describe('rate limits (spec section 12)', () => {
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
   }, 30_000);
+});
+
+describe('accepting and resetting are all or nothing', () => {
+  const failOnce = (match) => {
+    const real = t.db.transaction.bind(t.db);
+    return vi.spyOn(t.db, 'transaction').mockImplementationOnce((work) =>
+      real(async (tx) => {
+        const wrapped = {
+          query: async (sql, params) => {
+            if (match.test(sql)) throw new Error('simulated database failure');
+            return tx.query(sql, params);
+          },
+        };
+        return work(wrapped);
+      }),
+    );
+  };
+
+  test('a failure while saving an invite does not use the link up', async () => {
+    const { user, token } = await invitedUser('atomic-invite@example.com');
+    const spy = failOnce(/^UPDATE users/);
+    const failed = await request(t.app).post('/api/auth/accept-invite').send({ token, name: 'Atomic', password: NEW_PASSWORD });
+    spy.mockRestore();
+    expect(failed.status).toBe(500);
+    const [row] = await t.db.query('SELECT status FROM users WHERE id = ?', [user.id]);
+    expect(row.status).toBe('invited');
+    const again = await request(t.app).post('/api/auth/accept-invite').send({ token, name: 'Atomic', password: NEW_PASSWORD });
+    expect(again.status).toBe(204);
+  }, 20_000);
+
+  test('accepting for someone who is no longer invited is a 400 and leaves the token unspent', async () => {
+    const { user, token } = await invitedUser('already@example.com');
+    await t.db.query("UPDATE users SET status = 'deactivated' WHERE id = ?", [user.id]);
+    const res = await request(t.app).post('/api/auth/accept-invite').send({ token, name: 'Already', password: NEW_PASSWORD });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual(INVALID_LINK);
+    const [row] = await t.db.query('SELECT used_at FROM auth_tokens WHERE user_id = ?', [user.id]);
+    expect(row.used_at).toBeNull();
+  }, 20_000);
+
+  test('a failure while saving a reset keeps the old password and the link', async () => {
+    const user = await createUser(t.db, { email: 'atomic-reset@example.com' });
+    const token = await issueToken(t.db, secret(), user.id, 'reset');
+    const spy = failOnce(/^DELETE FROM sessions/);
+    const failed = await request(t.app).post('/api/auth/reset').send({ token, password: NEW_PASSWORD });
+    spy.mockRestore();
+    expect(failed.status).toBe(500);
+    expect((await request(t.app).post('/api/auth/login').send({ email: user.email, password: TEST_PASSWORD })).status).toBe(200);
+    const again = await request(t.app).post('/api/auth/reset').send({ token, password: NEW_PASSWORD });
+    expect(again.status).toBe(204);
+    expect((await request(t.app).post('/api/auth/login').send({ email: user.email, password: NEW_PASSWORD })).status).toBe(200);
+  }, 30_000);
+
+  test('a reset for someone no longer active is a 400 and leaves the token unspent', async () => {
+    const user = await createUser(t.db, { email: 'gone-reset@example.com' });
+    const token = await issueToken(t.db, secret(), user.id, 'reset');
+    await t.db.query("UPDATE users SET status = 'deactivated' WHERE id = ?", [user.id]);
+    const res = await request(t.app).post('/api/auth/reset').send({ token, password: NEW_PASSWORD });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual(INVALID_LINK);
+    const [row] = await t.db.query("SELECT used_at FROM auth_tokens WHERE user_id = ? AND type = 'reset'", [user.id]);
+    expect(row.used_at).toBeNull();
+  }, 20_000);
 });

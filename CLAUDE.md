@@ -52,7 +52,7 @@ npm run migrate     # also runs at app start
 npm run worker      # one cron run
 ```
 
-- `npm start` is for Hostinger only: it does not read `.env`, so locally use `npm run dev:api`.
+- `npm start` is for Hostinger only: it does not read `.env`, so locally use `npm run dev:api`. On Hostinger set `NODE_ENV=production` (the app refuses an https APP_URL without it).
 - Local database: XAMPP's MariaDB (`C:\xampp\mysql`, 10.4) on 127.0.0.1:3306, database `ith_dev`. If it is not running, start `C:\xampp\mysql\bin\mysqld.exe --defaults-file=C:\xampp\mysql\bin\my.ini --standalone`.
 - `.env` is git-ignored and holds local values only (`UPLOAD_DIR` is outside the project).
 - There is no lint command.

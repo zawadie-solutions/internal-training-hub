@@ -18,6 +18,7 @@ Set `TEST_DB_URL` to an account that may create and drop databases, then `npm te
 - Variables are set in hPanel. `UPLOAD_DIR` must be outside `hbuilds` and `public_html`.
 - Cron (UTC), the command from section 11 of the specification (`docs/requirements.md`), with Node 22.
 - In production these are required: `APP_URL` (must start with `https://`), `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `UPLOAD_DIR`, `SESSION_SECRET`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` and `MAIL_FROM` (`MAIL_FROM` is also required whenever `SMTP_HOST` is set). Set `BOOTSTRAP_ADMIN_EMAIL` for the first start. The cron worker sends the email.
+- `NODE_ENV=production` is required on the host. Without it the app refuses to start with an `https://` `APP_URL`, so mail, secure cookies and the other production checks cannot be skipped.
 - Check `/api/health`.
 
 ## Key rotation, backup and restore
