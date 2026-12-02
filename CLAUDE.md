@@ -1,0 +1,102 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Internal Training Hub: a private web app for Zawadie Solutions where new employees learn internal processes from videos, SOPs and screenshots published by team leads.
+
+## Current state
+
+**Milestone: M1 Foundation, in progress** on branch `m1-foundation`. Code and tests for plan tasks 1 to 8 are done and pass locally. Task 9 (first deployment in hPanel: health check live, cron running, uploads surviving a redeploy) is the developer's, and it is the exit check. Do not start M2 until the developer has reviewed M1 and says so. D1 is decided (this folder is the repository, remote `zawadie-solutions/internal-training-hub`); D2 to D7 are unconfirmed.
+
+## Documents and precedence
+
+1. `docs/requirements.md`: the specification. It wins over everything else. If two of its sections conflict, ask the developer.
+2. `docs/plans/2026-12-01-v1-roadmap.md`: milestones, tasks, requirement coverage, documentation checks, and what to drop or correct from the design.
+3. `docs/plans/2026-12-01-m1-foundation.md`: test-first steps for M1. Its tasks 1 to 8 were run and corrected where they failed.
+4. `docs/design/`: Google Stitch export, one folder per screen (`code.html`, `screen.png`).
+
+The folder is `docs/` in lowercase. Windows ignores letter case in paths but the Linux host does not, so keep every path exactly as Git records it, and rename with `git mv` through a temporary name (as M1 task 8 did).
+
+## Working rules (spec sections 1 and 14)
+
+- Propose a plan for the current milestone and wait for approval. Build one milestone at a time; the next starts only after tests pass and the developer has reviewed it.
+- Write each milestone's detailed plan only after the previous milestone has passed review.
+- Cite requirement IDs (for example `FR-AUTH-01`) in commits and tests.
+- Where a decision is open, use the default in spec section 15, keep it easy to change, and tell the developer.
+- Check current official documentation before using Mux, OpenAI or Hostinger interfaces.
+- Never ask for production keys in chat.
+- Done means: acceptance criteria tested, permission tests for every new endpoint, and migrations, `.env.example`, `README.md` and this file updated.
+
+## Stack rules (spec sections 3 and 12 are hard rules; stop and explain if one blocks a requirement)
+
+- One Node.js 22 app on Hostinger Business shared hosting: Express 5, JavaScript (ES modules), React + Vite + Tailwind, MySQL/MariaDB (InnoDB, `utf8mb4`, UTC) through `mysql2` with parameterised queries. Tests use Vitest and Supertest with Mux, OpenAI and email mocked.
+- No Python, PostgreSQL, MongoDB, Redis, Docker, server-side rendering, WebSockets or always-running workers.
+- Requests finish within 120 seconds. Long work is a queued job, and the browser polls for status.
+- Keep database pools small: the 120-process limit is shared with other sites on the plan.
+- Verified choices: `@mux/ts` (not `@mux/mux-node`), `pdf-parse` 2 (`unpdf` needs Node 24), database host `127.0.0.1`.
+
+## Commands
+
+```powershell
+$env:TEST_DB_URL = "mysql://root@127.0.0.1:3306"      # account that may create and drop databases (also in .env)
+npm test                                              # all tests
+npx vitest run tests/jobs.test.js -t "worker died"    # one file, one test (-t matches the test name)
+npm run build                                         # React app to client/dist
+npm run dev:api     # API on :3000, serves client/dist, reads .env, restarts on change
+npm run dev:web     # Vite on :5173, proxies /api to :3000
+npm run migrate     # also runs at app start
+npm run worker      # one cron run
+```
+
+- `npm start` is for Hostinger only: it does not read `.env`, so locally use `npm run dev:api`.
+- Local database: XAMPP's MariaDB (`C:\xampp\mysql`, 10.4) on 127.0.0.1:3306, database `ith_dev`. If it is not running, start `C:\xampp\mysql\bin\mysqld.exe --defaults-file=C:\xampp\mysql\bin\my.ini --standalone`.
+- `.env` is git-ignored and holds local values only (`UPLOAD_DIR` is outside the project).
+- There is no lint command.
+
+## Architecture
+
+- One Express app serves the JSON API under `/api` and the built React files. It applies pending migrations at start. `server/app.js` builds the app from injected dependencies so tests can use it without listening.
+- One database holds the data, sessions, rate limits and the job queue. hPanel cron runs `scripts/worker.js`, which claims jobs atomically, works for at most 4 minutes, retries up to 5 times with increasing delay, recovers stale locks and exits. Cron runs in UTC and does not receive the site's environment variables, so the cron command loads an env file.
+- Video never passes through the server. The browser uploads straight to Mux using a server-created direct upload; webhooks at `POST /api/webhooks/mux` (signature checked on the raw body, event IDs stored, slow work queued) update status, and a reconcile job covers missed events. Playback is signed only, with tokens issued after a permission check.
+- Documents and screenshots live in `UPLOAD_DIR`, shared by app and worker, outside `hbuilds/` and `public_html/` because every push redeploys and overwrites them. They are served only through authenticated routes.
+- Mux and OpenAI each sit behind one module (`server/video/`, `server/ai/`).
+- Configuration comes only from environment variables; startup fails with a clear message if a required one is missing. `.env.example` is committed with empty secrets.
+
+Planned layout:
+
+```text
+client/            React and Tailwind source, built to client/dist
+server/            app, config, db, migrate, jobs, worker, storage
+server/routes/     one file per endpoint group (spec section 11)
+server/services/   permissions, auth, publishing, progress
+server/video/      Mux adapter
+server/ai/         V2 only
+scripts/           worker.js (cron), migrate.js
+migrations/        numbered SQL, never edited after deploy
+tests/             Vitest and Supertest
+```
+
+MySQL cannot roll back table changes, so write migration statements that are safe to repeat.
+
+## Domain rules that cut across features
+
+- Access is denied unless a rule allows it. The server checks session, role and ownership on every request (matrix in spec section 4); unassigned content returns 403 or 404. Every content endpoint needs cross-team and unassigned access tests.
+- A learner can open a course assigned directly or through a bundle; the earliest due date applies; revoking keeps progress.
+- Content is versioned (Draft, In review, Published, Archived). Learners see published versions only, and editing a published lesson creates a new draft. Transcripts, and in V2 AI descriptions and questions, may be corrected on a published version.
+- Versions may share media. Delete a file or Mux asset only when no version refers to it.
+- Completion belongs to a lesson version, and a lesson counts as complete if any version was completed. Lesson completion and course progress are computed in one function so every screen agrees.
+- The server merges watched ranges, caps them to video length and rejects growth faster than twice real time.
+- Invite and reset links are secrets: store tokens only as hashes, keep links out of logs and clear job payloads after sending.
+- Escape all user, document and AI text. Audit invites, role changes, deactivations, assignments, publishing and deletions.
+- Phases: V1 is the training platform; the AI coach is V2 (hidden entirely in V1); V3 is later improvements. Do not build ahead.
+
+## Design
+
+- Follow the exported screens for layout and components, but never ship the exported HTML: it loads Tailwind, fonts and images from external hosts. Write React components and self-host the font and icons.
+- The roadmap (section 4) lists design elements to drop because the spec does not have them. All screens share one app shell, using the grouped sidebar from the People screen.
+- Colours come from the exported design file, `docs/design/internal_training_hub/DESIGN.md`, not from `docs/DESIGN.md` (the earlier Stitch input). Radii are 8px controls, 12px cards, 20px dialogs (the export's front matter disagrees with its text).
+- Exception, decided by the developer: build the sign-in screens (`auth_*`) exactly as exported, with their wording and slate colours, even where the wording differs from the spec (for example "Access is granted via team lead invitation"). The 12 character password minimum is still enforced by the server. Open at M2: the exported demo controls (the "State:" switcher, "System Online • v2.4.1").
+- Warning colour is Tailwind amber: `amber-50` background, `amber-200` border, `amber-800` text (`amber-900` for headings, `amber-600` for icons only).
+- The logo is `docs/Zawadie Logo.png` (copied to `client/public/logo.png`). It is taller than wide, so keep its proportions.
+- `media_hub/screen.png` is black and `admin_dashboard/` has only `code.html`.
+- Every screen needs loading, empty, error and no-access states, works from 360px (sidebar collapses below 1024px), meets WCAG 2.1 AA, and states status in words as well as colour.

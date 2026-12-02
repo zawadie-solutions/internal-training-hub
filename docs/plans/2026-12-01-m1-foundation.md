@@ -55,7 +55,7 @@ The code below has not been run yet. Run each test as written and fix what fails
 **Interfaces:**
 - Produces: `loadConfig(env = process.env, appRoot = APP_ROOT)` returning `{ production, port, appUrl, db: { host, port, user, password, database }, uploadDir }`; `class ConfigError extends Error`; `APP_ROOT` (string).
 
-- [ ] **Step 1: Create the project**
+- [x] **Step 1: Create the project**
 
 ```powershell
 New-Item -ItemType Directory -Force server/routes, scripts, migrations, tests/helpers, client/src, client/public
@@ -144,7 +144,7 @@ export default defineConfig({
 });
 ```
 
-- [ ] **Step 2: Write the failing test** `tests/config.test.js`
+- [x] **Step 2: Write the failing test** `tests/config.test.js`
 
 ```js
 import os from 'node:os';
@@ -195,12 +195,12 @@ describe('configuration (spec section 13)', () => {
 });
 ```
 
-- [ ] **Step 3: Run it and see it fail**
+- [x] **Step 3: Run it and see it fail**
 
 Run: `npx vitest run tests/config.test.js`
 Expected: FAIL, cannot find `../server/config.js`.
 
-- [ ] **Step 4: Write** `server/config.js`
+- [x] **Step 4: Write** `server/config.js`
 
 ```js
 import path from 'node:path';
@@ -252,12 +252,12 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
 }
 ```
 
-- [ ] **Step 5: Run the test**
+- [x] **Step 5: Run the test**
 
 Run: `npx vitest run tests/config.test.js`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add package.json package-lock.json .gitignore .env.example vitest.config.js server/config.js tests/config.test.js
@@ -276,7 +276,7 @@ git commit -m "M1: project setup and validated configuration"
 - Consumes: `loadConfig().db`.
 - Produces: `createDb(dbConfig, poolOptions?)` returning `{ pool, query(sql, params) , close() }` (`query` resolves to rows, or to `{ affectedRows, insertId }` for writes); `migrate(db, dir?)` resolving to the list of file names applied; `createScratchDb()` resolving to `{ db, dbConfig, drop() }`.
 
-- [ ] **Step 1: Write** `tests/helpers/db.js`
+- [x] **Step 1: Write** `tests/helpers/db.js`
 
 ```js
 import { randomBytes } from 'node:crypto';
@@ -314,7 +314,7 @@ export async function createScratchDb() {
 }
 ```
 
-- [ ] **Step 2: Write the failing test** `tests/migrate.test.js`
+- [x] **Step 2: Write the failing test** `tests/migrate.test.js`
 
 ```js
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -364,12 +364,12 @@ describe('migrations (spec sections 10 and 13)', () => {
 });
 ```
 
-- [ ] **Step 3: Run it and see it fail**
+- [x] **Step 3: Run it and see it fail**
 
 Run: `npx vitest run tests/migrate.test.js`
 Expected: FAIL, cannot find `../server/db.js`.
 
-- [ ] **Step 4: Write** `server/db.js`
+- [x] **Step 4: Write** `server/db.js`
 
 ```js
 import mysql from 'mysql2/promise';
@@ -396,7 +396,7 @@ export function createDb(dbConfig, poolOptions = {}) {
 }
 ```
 
-- [ ] **Step 5: Write** `server/migrate.js`
+- [x] **Step 5: Write** `server/migrate.js`
 
 ```js
 import { readdir, readFile } from 'node:fs/promises';
@@ -454,7 +454,7 @@ export async function migrate(db, dir = MIGRATIONS_DIR) {
 }
 ```
 
-- [ ] **Step 6: Write** `migrations/001_jobs.sql`
+- [x] **Step 6: Write** `migrations/001_jobs.sql`
 
 ```sql
 CREATE TABLE IF NOT EXISTS jobs (
@@ -485,7 +485,7 @@ CREATE TABLE IF NOT EXISTS worker_runs (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 ```
 
-- [ ] **Step 7: Write** `scripts/migrate.js`
+- [x] **Step 7: Write** `scripts/migrate.js`
 
 ```js
 import { loadConfig } from '../server/config.js';
@@ -504,12 +504,12 @@ try {
 }
 ```
 
-- [ ] **Step 8: Run the test**
+- [x] **Step 8: Run the test**
 
 Run: `npx vitest run tests/migrate.test.js`
 Expected: PASS.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```powershell
 git add server/db.js server/migrate.js scripts/migrate.js migrations tests
@@ -527,7 +527,7 @@ git commit -m "M1: database pool and numbered migrations"
 **Interfaces:**
 - Produces: `checkUploadDir(dir)` resolving to `{ createdAt: string }`, the time the marker file was first written. A value that stays the same after a redeploy proves the folder survived.
 
-- [ ] **Step 1: Write the failing test** `tests/storage.test.js`
+- [x] **Step 1: Write the failing test** `tests/storage.test.js`
 
 ```js
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -554,12 +554,12 @@ describe('upload folder (spec section 3)', () => {
 });
 ```
 
-- [ ] **Step 2: Run it and see it fail**
+- [x] **Step 2: Run it and see it fail**
 
 Run: `npx vitest run tests/storage.test.js`
 Expected: FAIL, cannot find `../server/storage.js`.
 
-- [ ] **Step 3: Write** `server/storage.js`
+- [x] **Step 3: Write** `server/storage.js`
 
 ```js
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -583,12 +583,12 @@ export async function checkUploadDir(dir) {
 }
 ```
 
-- [ ] **Step 4: Run the test**
+- [x] **Step 4: Run the test**
 
 Run: `npx vitest run tests/storage.test.js`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add server/storage.js tests/storage.test.js
@@ -607,7 +607,7 @@ git commit -m "M1: upload folder check outside the build folder"
 - Consumes: `createDb`, `migrate`, `checkUploadDir`, `loadConfig`, `APP_ROOT`.
 - Produces: `createApp({ db, config, storage, clientDir })` returning an Express app. `GET /api/health` answers `{ status, database, uploads: { since }, worker: { lastFinishedAt } }`, with 503 when the database fails.
 
-- [ ] **Step 1: Write the failing test** `tests/app.test.js`
+- [x] **Step 1: Write the failing test** `tests/app.test.js`
 
 ```js
 import { mkdtemp, writeFile } from 'node:fs/promises';
@@ -683,12 +683,12 @@ describe('web app', () => {
 });
 ```
 
-- [ ] **Step 2: Run it and see it fail**
+- [x] **Step 2: Run it and see it fail**
 
 Run: `npx vitest run tests/app.test.js`
 Expected: FAIL, cannot find `../server/app.js`.
 
-- [ ] **Step 3: Write** `server/routes/health.js`
+- [x] **Step 3: Write** `server/routes/health.js`
 
 ```js
 import { Router } from 'express';
@@ -716,7 +716,7 @@ export function healthRouter({ db, storage }) {
 }
 ```
 
-- [ ] **Step 4: Write** `server/app.js`
+- [x] **Step 4: Write** `server/app.js`
 
 ```js
 import { existsSync } from 'node:fs';
@@ -756,7 +756,7 @@ export function createApp({ db, config, storage, clientDir }) {
 }
 ```
 
-- [ ] **Step 5: Write** `server/index.js`
+- [x] **Step 5: Write** `server/index.js`
 
 ```js
 import path from 'node:path';
@@ -783,12 +783,12 @@ try {
 }
 ```
 
-- [ ] **Step 6: Run the tests**
+- [x] **Step 6: Run the tests**
 
 Run: `npm test`
 Expected: PASS, all files.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```powershell
 git add server tests/app.test.js
@@ -813,7 +813,7 @@ git commit -m "M1: Express app, security headers and health check"
   - `recoverStale(db)`
   - `MAX_RETRIES = 5`, `STALE_AFTER_SECONDS`
 
-- [ ] **Step 1: Write the failing test** `tests/jobs.test.js`
+- [x] **Step 1: Write the failing test** `tests/jobs.test.js`
 
 ```js
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
@@ -887,12 +887,12 @@ describe('job queue (spec section 11)', () => {
 });
 ```
 
-- [ ] **Step 2: Run it and see it fail**
+- [x] **Step 2: Run it and see it fail**
 
 Run: `npx vitest run tests/jobs.test.js`
 Expected: FAIL, cannot find `../server/jobs.js`.
 
-- [ ] **Step 3: Write** `server/jobs.js`
+- [x] **Step 3: Write** `server/jobs.js`
 
 ```js
 export const MAX_RETRIES = 5;
@@ -962,12 +962,12 @@ export async function recoverStale(db) {
 }
 ```
 
-- [ ] **Step 4: Run the test**
+- [x] **Step 4: Run the test**
 
 Run: `npx vitest run tests/jobs.test.js`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add server/jobs.js tests/jobs.test.js
@@ -986,7 +986,7 @@ git commit -m "M1: MySQL job queue with retries and stale lock recovery"
 - Consumes: everything exported by `server/jobs.js`.
 - Produces: `runWorker({ db, handlers, budgetMs = 240000, now = Date.now })` resolving to `{ done, failed }`. A handler is `async (payload, { db }) => void`; throwing means retry. Later milestones add handlers in `scripts/worker.js`. Handler error messages must not contain secrets.
 
-- [ ] **Step 1: Write the failing test** `tests/worker.test.js`
+- [x] **Step 1: Write the failing test** `tests/worker.test.js`
 
 ```js
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -1049,12 +1049,12 @@ describe('worker (spec section 11)', () => {
 });
 ```
 
-- [ ] **Step 2: Run it and see it fail**
+- [x] **Step 2: Run it and see it fail**
 
 Run: `npx vitest run tests/worker.test.js`
 Expected: FAIL, cannot find `../server/worker.js`.
 
-- [ ] **Step 3: Write** `server/worker.js`
+- [x] **Step 3: Write** `server/worker.js`
 
 ```js
 import { randomUUID } from 'node:crypto';
@@ -1092,7 +1092,7 @@ export async function runWorker({ db, handlers, budgetMs = 4 * 60_000, now = Dat
 }
 ```
 
-- [ ] **Step 4: Write** `scripts/worker.js`
+- [x] **Step 4: Write** `scripts/worker.js`
 
 ```js
 import { loadConfig } from '../server/config.js';
@@ -1115,12 +1115,12 @@ try {
 }
 ```
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `npm test`
 Expected: PASS, all files.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add server/worker.js scripts/worker.js tests/worker.test.js
@@ -1138,7 +1138,7 @@ git commit -m "M1: cron worker"
 - Consumes: `GET /api/health`.
 - Produces: Tailwind tokens `page`, `surface`, `surface-low`, `surface-high`, `line`, `ink`, `ink-soft`, `primary`, `primary-fill`, `success`, `success-soft`, `danger`, `danger-soft`; build output in `client/dist`.
 
-- [ ] **Step 1: Write** `vite.config.js`
+- [x] **Step 1: Write** `vite.config.js`
 
 ```js
 import tailwindcss from '@tailwindcss/vite';
@@ -1148,11 +1148,13 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   root: 'client',
   plugins: [react(), tailwindcss()],
+  // Never inline assets as data: URIs. The content security policy only allows fonts from our own address.
+  build: { assetsInlineLimit: 0 },
   server: { proxy: { '/api': 'http://localhost:3000' } },
 });
 ```
 
-- [ ] **Step 2: Write the page files**
+- [x] **Step 2: Write the page files**
 
 Copy the real Zawadie logo to the web app:
 
@@ -1194,7 +1196,7 @@ createRoot(document.getElementById('root')).render(
 );
 ```
 
-`client/src/theme.css` (colours from `Docs/Design/internal_training_hub/DESIGN.md`):
+`client/src/theme.css` (colours from `docs/design/internal_training_hub/DESIGN.md`):
 
 ```css
 @import "tailwindcss";
@@ -1272,23 +1274,25 @@ export default function App() {
 }
 ```
 
-- [ ] **Step 3: Build and check locally**
+- [x] **Step 3: Build and check locally**
 
 Create a local database and `.env` from `.env.example` (`APP_URL=http://localhost:3000`, `DB_*`, an `UPLOAD_DIR` outside the project folder), then:
 
 ```powershell
 npm run build
-npm start
+npm run dev:api
 ```
+
+`npm start` does not read `.env` (on Hostinger the variables come from hPanel), so locally use `npm run dev:api`, which does. Without the `assetsInlineLimit` setting above, the first check found a content security policy error: Vite inlined a small font as a `data:` URI, which `font-src 'self'` blocks.
 
 Expected: the build writes `client/dist`; `http://localhost:3000` shows "All systems are working."; the browser console shows no content security policy errors; at 360px width nothing scrolls sideways.
 
-- [ ] **Step 4: Run the worker once**
+- [x] **Step 4: Run the worker once**
 
 Run: `npm run worker`, then open `http://localhost:3000/api/health`.
 Expected: `worker.lastFinishedAt` is a time from a moment ago.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add vite.config.js client
@@ -1304,7 +1308,7 @@ git commit -m "M1: React shell with design tokens"
 - Modify: `CLAUDE.md`, both plans (path references)
 - Rename: `Docs/` to `docs/`, `Docs/Design/` to `docs/design/`, the requirements document to `docs/requirements.md`
 
-- [ ] **Step 1: Rename the documents so that Git records it**
+- [x] **Step 1: Rename the documents so that Git records it**
 
 Windows treats `Docs` and `docs` as the same name, but the Linux host does not. Git records a rename only for tracked files, so commit them first, then rename through a temporary name:
 
@@ -1323,11 +1327,11 @@ Expected: every path listed starts with `docs/`, and the design screens with `do
 
 Then change `Docs/`, `Docs/Design/` and the old requirements file name to the new paths in both plans.
 
-- [ ] **Step 2: Update** `CLAUDE.md` (spec section 1, item 8)
+- [x] **Step 2: Update** `CLAUDE.md` (spec section 1, item 8)
 
 It already records the stack rules, commands, folder layout and milestone. Change its document paths to the new ones, remove the note about the rename, mark M1 as in progress, and correct any command that behaved differently from this plan.
 
-- [ ] **Step 3: Write** `README.md` (spec section 13, Operations)
+- [x] **Step 3: Write** `README.md` (spec section 13, Operations)
 
 ````markdown
 # Internal Training Hub
@@ -1337,7 +1341,7 @@ Private training platform for Zawadie Solutions.
 ## Local setup
 1. Node.js 22 and a MySQL or MariaDB server.
 2. `npm install`, copy `.env.example` to `.env` and fill it in.
-3. `npm run build`, then `npm start`. Migrations run at start.
+3. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start.
 
 ## Tests
 Set `TEST_DB_URL` to an account that may create and drop databases, then `npm test`.
@@ -1353,7 +1357,7 @@ Set `TEST_DB_URL` to an account that may create and drop databases, then `npm te
 Written and tested in milestone M5.
 ````
 
-- [ ] **Step 4: Check and commit**
+- [x] **Step 4: Check and commit**
 
 Run: `git status --short` and confirm no `.env` is listed.
 
