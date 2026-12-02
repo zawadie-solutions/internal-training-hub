@@ -47,19 +47,22 @@ export async function fail(db, job, workerId, error) {
   const message = String(error?.message ?? error).slice(0, 1000);
   const retry = job.attempts <= MAX_RETRIES;
   const delay = retry ? RETRY_DELAYS_SECONDS[job.attempts - 1] : 0;
+  const status = retry ? 'queued' : 'failed';
+  // A job that will not run again no longer needs its payload, which may hold a link secret.
   await db.query(
     `UPDATE jobs SET status = ?, run_after = UTC_TIMESTAMP(3) + INTERVAL ? SECOND,
-       last_error = ?, locked_at = NULL, locked_by = NULL
+       last_error = ?, payload = IF(? = 'failed', NULL, payload), locked_at = NULL, locked_by = NULL
      WHERE id = ? AND locked_by = ?`,
-    [retry ? 'queued' : 'failed', delay, message, job.id, workerId],
+    [status, delay, message, status, job.id, workerId],
   );
 }
 
 export async function recoverStale(db) {
   await db.query(
     `UPDATE jobs SET status = IF(attempts > ?, 'failed', 'queued'),
+       payload = IF(attempts > ?, NULL, payload),
        last_error = 'The worker stopped before finishing this job.', locked_at = NULL, locked_by = NULL
      WHERE status = 'running' AND locked_at < UTC_TIMESTAMP(3) - INTERVAL ? SECOND`,
-    [MAX_RETRIES, STALE_AFTER_SECONDS],
+    [MAX_RETRIES, MAX_RETRIES, STALE_AFTER_SECONDS],
   );
 }
