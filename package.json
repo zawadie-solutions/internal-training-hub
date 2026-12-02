@@ -1,0 +1,33 @@
+{
+  "name": "internal-training-hub",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev:api": "node --env-file=.env --watch server/index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "migrate": "node --env-file=.env scripts/migrate.js",
+    "worker": "node --env-file=.env scripts/worker.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.0",
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "mysql2": "^3.26.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.1"
+  },
+  "devDependencies": {
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
+  }
+}
