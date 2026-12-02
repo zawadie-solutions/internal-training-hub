@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { loadSession, verifyCsrf, verifyOrigin } from './middleware/auth.js';
 import { authRouter } from './routes/auth.js';
 import { healthRouter } from './routes/health.js';
+import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
 import { createSessions } from './services/sessions.js';
 
@@ -28,7 +29,7 @@ export function createApp({ db, config, storage, clientDir }) {
   app.use('/api', express.json({ limit: '100kb' }), loadSession({ sessions }), verifyOrigin(config), verifyCsrf);
   app.use('/api/auth', authRouter({ db, config, sessions }));
   app.use('/api/users', usersRouter({ db, config }));
-  // Route groups are added here as they are built: /api/users, /api/teams.
+  app.use('/api/teams', teamsRouter({ db }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {
