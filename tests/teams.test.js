@@ -43,6 +43,29 @@ describe('FR-TEAM-01: the directory', () => {
     await t.db.query('DELETE FROM team_members WHERE user_id IN (?, ?)', [pending.id, gone.id]);
   });
 
+  test('an invited lead is counted in invitedLeads, not as a lead or member, with no personal details', async () => {
+    const invitedTeam = await createTeam(t.db);
+    const invited = await createUser(t.db, { role: 'team_lead', status: 'invited' });
+    await addMember(t.db, invitedTeam.id, invited.id, true);
+    const res = await learnerClient.get('/api/teams');
+    expect(find(res, invitedTeam.id)).toMatchObject({ invitedLeads: 1, leads: [], memberCount: 0 });
+    expect(find(res, team.id)).toMatchObject({ invitedLeads: 0 });
+    expect(res.text).not.toContain('@example.com');
+  });
+
+  test('a team with an active and an invited lead shows both; a deactivated lead counts as neither', async () => {
+    const mixed = await createTeam(t.db);
+    const active = await createUser(t.db, { role: 'team_lead', name: 'Ann Active' });
+    const invited = await createUser(t.db, { role: 'team_lead', status: 'invited' });
+    const gone = await createUser(t.db, { role: 'team_lead', status: 'deactivated' });
+    await addMember(t.db, mixed.id, active.id, true);
+    await addMember(t.db, mixed.id, invited.id, true);
+    await addMember(t.db, mixed.id, gone.id, true);
+    const res = await learnerClient.get('/api/teams');
+    expect(find(res, mixed.id)).toMatchObject({ invitedLeads: 1, leads: [{ id: active.id, name: 'Ann Active' }], memberCount: 1 });
+    expect(res.text).not.toContain('@example.com');
+  });
+
   test('a team is locked unless you are an admin or lead it; learners see it locked until M4', async () => {
     expect(find(await adminClient.get('/api/teams'), team.id)).toMatchObject({ locked: false });
     expect(find(await leadClient.get('/api/teams'), team.id)).toMatchObject({ locked: false, isMember: true });

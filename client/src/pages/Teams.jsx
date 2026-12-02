@@ -175,7 +175,11 @@ function MembersDialog({ team, onClose, onSaved }) {
 }
 
 function TeamCard({ team, isAdmin, onEdit, onMembers }) {
-  const leads = team.leads.map((l) => l.name).filter(Boolean);
+  const names = team.leads.map((l) => l.name).filter(Boolean);
+  const invited = team.invitedLeads ?? 0;
+  const leads = [...names];
+  if (invited === 1) leads.push('Lead invited');
+  else if (invited > 1) leads.push(`${invited} leads invited`);
   return (
     <li className={`flex flex-col rounded-md border border-line p-5 ${team.locked ? 'bg-surface-low' : 'bg-surface'}`}>
       <div className="flex items-start justify-between gap-3">
@@ -190,7 +194,7 @@ function TeamCard({ team, isAdmin, onEdit, onMembers }) {
       </div>
       {team.description && <p className="mt-2 break-words text-ink-soft">{team.description}</p>}
       <p className="mt-4 rounded-sm bg-surface-low px-3 py-2">
-        <span className="block text-xs text-ink-soft">{leads.length > 1 ? 'Team leads' : 'Team lead'}</span>
+        <span className="block text-xs text-ink-soft">{names.length + invited > 1 ? 'Team leads' : 'Team lead'}</span>
         <span className="font-semibold">{leads.length ? leads.join(', ') : 'No lead yet'}</span>
       </p>
       <p className="mt-4 flex items-start gap-2 text-sm">
