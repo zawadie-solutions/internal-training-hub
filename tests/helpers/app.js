@@ -1,0 +1,18 @@
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../../server/app.js';
+import { migrate } from '../../server/migrate.js';
+import { testConfig } from './config.js';
+import { createScratchDb } from './db.js';
+
+const storage = { createdAt: '2026-12-01T00:00:00.000Z' };
+const clientDir = path.join(os.tmpdir(), 'ith-no-client');
+
+/** A migrated scratch database and an app on top of it. appWith() builds a second app with other settings. */
+export async function createTestApp(overrides = {}) {
+  const scratch = await createScratchDb();
+  await migrate(scratch.db);
+  const config = testConfig(overrides);
+  const appWith = (more = {}) => createApp({ db: scratch.db, config: testConfig({ ...overrides, ...more }), storage, clientDir });
+  return { app: appWith(), appWith, db: scratch.db, config, drop: scratch.drop };
+}
