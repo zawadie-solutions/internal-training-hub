@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth.jsx';
 import { Loading } from './components/States.jsx';
@@ -8,7 +9,10 @@ import SetNewPassword from './pages/auth/SetNewPassword.jsx';
 import { takeHashToken } from './hashToken.js';
 
 function Reset() {
-  return takeHashToken() ? <SetNewPassword /> : <ForgotPassword />;
+  // Decide once per navigation, so clearing a spent token does not swap the screen under the user.
+  const location = useLocation();
+  const token = useMemo(() => takeHashToken(), [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return token ? <SetNewPassword /> : <ForgotPassword />;
 }
 
 /** Temporary home until Task 10 adds the app shell: keeps a signed-in user from looping back to sign-in. */

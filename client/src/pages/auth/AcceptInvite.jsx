@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api.js';
-import { takeHashToken } from '../../hashToken.js';
+import { clearHashToken, takeHashToken } from '../../hashToken.js';
 import Icon from '../../components/Icon.jsx';
 import AuthLayout, {
   FormError, FormHeader, Logo, MinHint, PasswordField, PasswordHint, SubmitButton,
@@ -33,6 +33,11 @@ export default function AcceptInvite() {
       .catch((err) => { if (!cancelled) setCheckError(err.message); });
     return () => { cancelled = true; };
   }, [token]);
+
+  // A spent or dead token must not be offered again on a later visit.
+  useEffect(() => {
+    if (phase === 'invalid' || phase === 'done') clearHashToken();
+  }, [phase]);
 
   async function onSubmit(event) {
     event.preventDefault();
