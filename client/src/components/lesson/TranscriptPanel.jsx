@@ -18,7 +18,7 @@ function Shell({ children }) {
   );
 }
 
-function TranscriptEditor({ video, version, onChanged }) {
+function TranscriptEditor({ video, version, onChanged, onGuard }) {
   const [data, setData] = useState(null); // { checked, segments }
   const [error, setError] = useState('');
   const [edits, setEdits] = useState({}); // segment id -> unsaved text
@@ -44,6 +44,11 @@ function TranscriptEditor({ video, version, onChanged }) {
 
   const changed = data ? data.segments.filter((s) => edits[s.id] !== undefined && edits[s.id] !== s.text) : [];
   useUnsavedWarning(changed.length > 0);
+  const hasChanges = changed.length > 0;
+  useEffect(() => {
+    onGuard?.('transcript', hasChanges);
+    return () => onGuard?.('transcript', false);
+  }, [hasChanges, onGuard]);
 
   async function send(kind, checked) {
     // Segments whose text now equals the saved text are not sent. Empty text is refused before the request.
@@ -57,14 +62,21 @@ function TranscriptEditor({ video, version, onChanged }) {
       if (checked !== undefined) body.checked = checked;
       const result = await api(`/videos/${video.id}/transcript`, { method: 'PUT', body });
       setData(result);
-      setEdits({}); // only now: a failed save keeps every edit on screen
-      setAnnouncement(kind === 'save' ? 'Corrections saved.' : result.checked ? 'Transcript marked as checked.' : 'Transcript marked as not checked.');
-      await onChanged();
+      // Only the edits that were sent and saved go; text typed while the save was running, and every edit after a failed save, stays.
+      const sent = Object.fromEntries(body.segments.map((s) => [s.id, s.text]));
+      setEdits((prev) => Object.fromEntries(Object.entries(prev).filter(([id, text]) => sent[id] !== text)));
+      const saved = body.segments.length > 0;
+      setAnnouncement(kind === 'save'
+        ? 'Corrections saved.'
+        : `${saved ? 'Corrections saved and transcript' : 'Transcript'} marked as ${result.checked ? 'checked' : 'not checked'}.`);
     } catch (err) {
       setSaveError(err.message);
+      return;
     } finally {
       setBusy('');
     }
+    // The save worked; a failed reload of the page must not look like a failed save.
+    try { await onChanged(); } catch { /* the page shows its own state */ }
   }
 
   if (error && !data) return <ErrorState message={error} onRetry={load} />;
@@ -129,7 +141,7 @@ function TranscriptEditor({ video, version, onChanged }) {
 }
 
 /** Step 2: read and correct the transcript of this version's video. Nothing is shown when there is no video. */
-export default function TranscriptPanel({ version, onChanged }) {
+export default function TranscriptPanel({ version, onChanged, onGuard }) {
   const video = version.video;
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState('');
@@ -150,7 +162,7 @@ export default function TranscriptPanel({ version, onChanged }) {
 
   return (
     <Shell>
-      {video.transcriptStatus === 'ready' && <TranscriptEditor key={video.id} video={video} version={version} onChanged={onChanged} />}
+      {video.transcriptStatus === 'ready' && <TranscriptEditor key={video.id} video={video} version={version} onChanged={onChanged} onGuard={onGuard} />}
       {video.transcriptStatus === 'pending' && (
         <p>The transcript is being prepared. This takes a few minutes after the video is ready.</p>
       )}

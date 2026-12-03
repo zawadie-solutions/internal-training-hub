@@ -262,12 +262,13 @@ function ScreenshotSection({ version, isDraft, onChanged }) {
     ids.splice(target, 0, moved);
     setBusy('move');
     setError('');
+    pendingFocus.current = { id: moved, dir: delta < 0 ? 'up' : 'down' }; // before the request, so the reload's effect finds it
     try {
       await api(`/materials/order/${version.id}`, { method: 'PUT', body: { type: 'screenshot', materialIds: ids } });
-      pendingFocus.current = { id: moved, dir: delta < 0 ? 'up' : 'down' };
       setMessage(`Screenshot moved to position ${target + 1} of ${shots.length}.`);
       await onChanged();
     } catch (err) {
+      pendingFocus.current = null;
       setError(err.message);
     } finally {
       setBusy('');

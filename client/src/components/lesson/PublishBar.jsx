@@ -29,7 +29,7 @@ function Problems({ id, problems }) {
 const moveFocus = { current: false };
 
 /** What can happen to the selected version next. Every transition reloads the version and moves focus to the heading. */
-export default function PublishBar({ lesson, version, onChanged, onSelect, onRemoved }) {
+export default function PublishBar({ lesson, version, detailsUnsaved = false, onChanged, onSelect, onOpen, onRemoved }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [failedProblems, setFailedProblems] = useState([]);
@@ -51,10 +51,11 @@ export default function PublishBar({ lesson, version, onChanged, onSelect, onRem
     setBusy(key);
     setError('');
     setFailedProblems([]);
+    moveFocus.current = true; // before the request: the heading effect runs as soon as the reloaded version arrives
     try {
       await task();
-      moveFocus.current = true;
     } catch (err) {
+      moveFocus.current = false;
       setError(err.message);
       if (Array.isArray(err.data?.problems)) setFailedProblems(err.data.problems);
       await onChanged().catch(() => {}); // the version may have changed under us
@@ -71,21 +72,24 @@ export default function PublishBar({ lesson, version, onChanged, onSelect, onRem
   const startDraft = () => run('draft', async () => {
     const { version: created } = await api(`/lessons/${lesson.id}/versions`, { method: 'POST' });
     await onChanged();
-    moveFocus.current = true;
     onSelect(created.id);
   });
 
   async function removeDraft() {
-    await api(`/lessons/${lesson.id}/versions/${version.id}`, { method: 'DELETE', body: { confirm: true } });
-    setDialog(null);
     moveFocus.current = true;
+    try {
+      await api(`/lessons/${lesson.id}/versions/${version.id}`, { method: 'DELETE', body: { confirm: true } });
+    } catch (err) { moveFocus.current = false; throw err; }
+    setDialog(null);
     await onRemoved(); // the page reloads the lesson and selects another version
   }
 
   async function archive() {
-    await api(`/lessons/${lesson.id}/versions/${version.id}/archive`, { method: 'POST' });
-    setDialog(null);
     moveFocus.current = true;
+    try {
+      await api(`/lessons/${lesson.id}/versions/${version.id}/archive`, { method: 'POST' });
+    } catch (err) { moveFocus.current = false; throw err; }
+    setDialog(null);
     await onChanged();
   }
 
@@ -96,7 +100,7 @@ export default function PublishBar({ lesson, version, onChanged, onSelect, onRem
   const newDraftControl = open ? (
     <p className="text-ink-soft">
       A {open.status === 'in_review' ? 'version in review' : 'draft'} is in progress:{' '}
-      <button type="button" onClick={() => onSelect(open.id)} className="font-semibold text-primary underline underline-offset-2">open it</button>
+      <button type="button" onClick={() => onOpen(open.id)} className="font-semibold text-primary underline underline-offset-2">open it</button>
     </p>
   ) : (
     <button type="button" onClick={startDraft} disabled={busy === 'draft'} className={secondaryButton}>
@@ -126,8 +130,9 @@ export default function PublishBar({ lesson, version, onChanged, onSelect, onRem
             {hasProblems ? <Problems problems={version.problems} /> : (
               <p className="flex items-center gap-2 font-semibold text-success"><Icon name="check_circle" />Ready to publish.</p>
             )}
+            {detailsUnsaved && <p id="submit-reason" className="font-semibold text-amber-800">Save your details first.</p>}
             <div className="flex flex-wrap gap-3">
-              <button type="button" onClick={() => transition('submit', 'submit')} disabled={!!busy} className={primaryButton}>
+              <button type="button" onClick={() => transition('submit', 'submit')} disabled={!!busy || detailsUnsaved} aria-describedby={detailsUnsaved ? 'submit-reason' : undefined} className={primaryButton}>
                 <Icon name="send" />{busy === 'submit' ? 'Submitting…' : 'Submit for review'}
               </button>
               {lesson.versions.length > 1 && (

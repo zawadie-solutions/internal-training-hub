@@ -9,6 +9,8 @@ import { card, smallButton } from '../ui.js';
 const LessonPlayer = lazy(() => import('./LessonPlayer.jsx'));
 
 const MAX_REFRESHES = 3;
+// Mux Player's muxCode values for token problems: missing, malformed, expired, audience missing or mismatched, subject mismatch.
+const TOKEN_ERRORS = [2403201, 2412202, 2403210, 2403221, 2403222, 2403232];
 
 /** The video area: asks for signed tokens when it opens, and again if the player reports an error (an expired token). */
 function PlayerArea({ lessonId, version }) {
@@ -36,8 +38,11 @@ function PlayerArea({ lessonId, version }) {
     return () => { seq.current += 1; };
   }, [ready, load]);
 
-  // A few fresh sets of tokens, then stop: a broken video must not loop.
-  function onPlayerError() {
+  // Fresh tokens only for token problems (expired, missing, malformed, wrong playback ID), and only a few times in a row:
+  // a broken video must not loop. A successful start resets the count (the next expiry gets its own refreshes).
+  function onPlayerError(event) {
+    const error = event?.detail ?? event?.target?.error;
+    if (!TOKEN_ERRORS.includes(error?.muxCode)) return;
     if (refreshes.current >= MAX_REFRESHES) return;
     refreshes.current += 1;
     load();
@@ -51,7 +56,7 @@ function PlayerArea({ lessonId, version }) {
   if (state.phase !== 'ok') return null;
   return (
     <Suspense fallback={<Loading label="Loading the player…" />}>
-      <LessonPlayer playback={state.playback} title={version.title} onError={onPlayerError} />
+      <LessonPlayer playback={state.playback} title={version.title} onError={onPlayerError} onPlaying={() => { refreshes.current = 0; }} />
     </Suspense>
   );
 }

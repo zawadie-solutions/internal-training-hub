@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { usePolling } from '../../usePolling.js';
+import { useUnsavedWarning } from '../../useUnsavedWarning.js';
 import Icon from '../Icon.jsx';
 import Notice from '../Notice.jsx';
 import { Loading } from '../States.jsx';
@@ -31,7 +32,7 @@ const phaseStyle = {
 };
 
 /** Step 1 of the editor: upload to Mux, watch the status, delete. Video never passes through our server. */
-export default function VideoPanel({ version, onChanged }) {
+export default function VideoPanel({ version, onChanged, onGuard }) {
   const isDraft = version.status === 'draft';
   const [video, setVideo] = useState(version.video);
   const [usage, setUsage] = useState(undefined); // undefined while loading; null if it could not be read; else { available, stored, limit }
@@ -46,11 +47,24 @@ export default function VideoPanel({ version, onChanged }) {
   const loadSeq = useRef(0);
   const heading = useRef(null);
 
-  // The page reloads the version after actions and polls; take its video unless we are mid-upload.
+  const createdHere = useRef(false); // this panel created the row (in this session) and has not deleted it
+  const uploadingRef = useRef(false);
+
+  // The page reloads the version after actions and polls; take its video, except a reload that still shows no video
+  // (it may have been read before the row was created) while this panel has a created row or an upload running.
   useEffect(() => {
+    if (!version.video && videoRef.current && (createdHere.current || uploadingRef.current)) return;
     setVideo(version.video);
     videoRef.current = version.video;
   }, [version.video]);
+
+  // A running upload: the page blocks switching versions, and leaving the tab asks first.
+  useUnsavedWarning(uploading);
+  useEffect(() => {
+    uploadingRef.current = uploading;
+    onGuard?.('upload', uploading);
+    return () => onGuard?.('upload', false);
+  }, [uploading, onGuard]);
   const setBoth = (next) => { videoRef.current = next; setVideo(next); };
 
   const loadUsage = useCallback(async () => {
@@ -76,7 +90,8 @@ export default function VideoPanel({ version, onChanged }) {
 
   const polling = !!video && !timedOut
     && (['uploading', 'processing'].includes(video.status) || (video.status === 'ready' && video.transcriptStatus === 'pending'));
-  useEffect(() => { pollStart.current = polling ? (pollStart.current ?? Date.now()) : null; }, [polling]);
+  // The 30 minutes count from when polling started or the status last changed, not from when the row was created.
+  useEffect(() => { pollStart.current = polling ? Date.now() : null; }, [polling, video?.status, video?.transcriptStatus]);
   usePolling(() => {
     if (pollStart.current && Date.now() - pollStart.current > GIVE_UP_AFTER_MS) { setTimedOut(true); return; }
     loadVideo();
@@ -96,6 +111,7 @@ export default function VideoPanel({ version, onChanged }) {
         return uploadUrl;
       }
       const { video: created, uploadUrl } = await api('/videos', { method: 'POST', body: { versionId: version.id } });
+      createdHere.current = true;
       setBoth(created);
       loadUsage();
       return uploadUrl;
@@ -119,6 +135,7 @@ export default function VideoPanel({ version, onChanged }) {
   async function removeVideo() {
     await api(`/videos/${video.id}`, { method: 'DELETE', body: { confirm: true } });
     setDialog(null);
+    createdHere.current = false;
     setBoth(null);
     setUploadDone(false);
     setUploading(false);
