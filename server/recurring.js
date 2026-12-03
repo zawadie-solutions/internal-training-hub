@@ -1,5 +1,13 @@
 import { enqueue } from './jobs.js';
 
+/** The recurring jobs the worker keeps queued. Cleanup does not depend on Mux. */
+export function recurringRules({ videoAvailable }) {
+  return [
+    ...(videoAvailable ? [{ type: 'reconcile_videos', everySeconds: 600 }] : []),
+    { type: 'cleanup', everySeconds: 86400 },
+  ];
+}
+
 /** Queues each recurring job unless one is queued, running, or was created within its interval. */
 export async function ensureRecurring(db, rules) {
   for (const { type, everySeconds } of rules) {

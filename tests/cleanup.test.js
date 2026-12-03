@@ -1,4 +1,5 @@
-import { mkdir, readdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, symlink, utimes, lutimes, writeFile, access, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanupHandler } from '../server/handlers/cleanup.js';
@@ -6,6 +7,18 @@ import { materialsDir, uploadTmpDir } from '../server/storage.js';
 import { createUser } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+
+const hooks = vi.hoisted(() => ({ unlink: null, lstat: null }));
+vi.mock('node:fs/promises', async (orig) => {
+  const real = await orig();
+  return {
+    ...real,
+    unlink: (...a) => (hooks.unlink ?? real.unlink)(...a),
+    lstat: (...a) => (hooks.lstat ?? real.lstat)(...a),
+    realUnlink: real.unlink,
+    realLstat: real.lstat,
+  };
+});
 
 let t, w, versionId;
 beforeAll(async () => {
@@ -15,6 +28,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await t?.drop(); });
 beforeEach(async () => {
+  hooks.unlink = null; hooks.lstat = null;
   vi.spyOn(console, 'log').mockImplementation(() => {});
   await t.db.query('DELETE FROM materials');
   await t.db.query('DELETE FROM sessions');
@@ -28,6 +42,7 @@ const q = (sql, params) => t.db.query(sql, params);
 const clean = () => cleanupHandler({ uploadDir: t.config.uploadDir })({}, { db: t.db });
 const age = (file, days) => { const when = new Date(Date.now() - days * 86400_000); return utimes(file, when, when); };
 const put = async (dir, name, days) => { const p = path.join(dir, name); await writeFile(p, 'x'); await age(p, days); return p; };
+const empty = async (dir) => { for (const n of await readdir(dir)) await rm(path.join(dir, n), { force: true }); };
 const names = async (dir) => (await readdir(dir)).sort();
 
 describe('cleanup job: database rows', () => {
@@ -109,18 +124,78 @@ describe('cleanup job: files (spec section 8: delete a file only when no version
   test('never touches the storage marker or other folders in the upload directory', async () => {
     const root = t.config.uploadDir;
     await mkdir(path.join(root, 'dev-mail'), { recursive: true });
-    const marker = await put(root, '.storage-marker', 100);
-    const mail = await put(path.join(root, 'dev-mail'), 'old-mail.txt', 100);
+    await put(root, '.storage-marker', 100);
+    await put(path.join(root, 'dev-mail'), 'old-mail.txt', 100);
     await clean();
     expect(await names(root)).toContain('.storage-marker');
     expect(await names(path.join(root, 'dev-mail'))).toContain('old-mail.txt');
-    expect([marker, mail]).toHaveLength(2);
   });
 
   test('a missing materials or tmp folder is not an error', async () => {
     const bare = await createTestApp();
     await expect(cleanupHandler({ uploadDir: bare.config.uploadDir })({}, { db: bare.db })).resolves.toBeUndefined();
     await bare.drop();
+  });
+});
+
+describe('cleanup job: one bad file does not stop the sweep', () => {
+  const errorWith = (code) => Object.assign(new Error(code), { code });
+
+  test('a file that cannot be removed (EPERM) is counted, the rest and tmp are still swept, and one line is logged', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const dir = await materialsDir(t.config.uploadDir);
+    const tmp = await uploadTmpDir(t.config.uploadDir);
+    await empty(dir); await empty(tmp);
+    const stuck = `${'a'.repeat(32)}.pdf`;
+    await put(dir, stuck, 10);
+    await put(dir, `${'b'.repeat(32)}.pdf`, 10);
+    await put(dir, `${'c'.repeat(32)}.pdf`, 10);
+    await put(tmp, 'old-partial', 3);
+    const { unlink } = await vi.importActual('node:fs/promises');
+    hooks.unlink = (p) => (p.includes(stuck) ? Promise.reject(errorWith('EPERM')) : unlink(p));
+    await clean();
+    expect(await names(dir)).toEqual([stuck]);
+    expect(await names(tmp)).toEqual([]);
+    const lines = log.mock.calls.map((c) => c.join(' '));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/failed 1\b/);
+    expect(lines[0]).not.toContain('a'.repeat(32));
+  });
+
+  test('a file that vanishes between listing and stat does not stop the run', async () => {
+    const dir = await materialsDir(t.config.uploadDir);
+    await empty(dir);
+    const gone = `${'d'.repeat(32)}.pdf`;
+    await put(dir, gone, 10);
+    await put(dir, `${'e'.repeat(32)}.pdf`, 10);
+    const { lstat } = await vi.importActual('node:fs/promises');
+    hooks.lstat = (p) => (p.includes(gone) ? Promise.reject(errorWith('ENOENT')) : lstat(p));
+    await expect(clean()).resolves.toBeUndefined();
+    expect(await names(dir)).toEqual([gone]);
+  });
+
+  test('materials being a regular file instead of a folder does not throw, and tmp is still swept', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const bare = await createTestApp();
+    await writeFile(path.join(bare.config.uploadDir, 'materials'), 'x');
+    const tmp = await uploadTmpDir(bare.config.uploadDir);
+    await put(tmp, 'old-partial', 3);
+    await expect(cleanupHandler({ uploadDir: bare.config.uploadDir })({}, { db: bare.db })).resolves.toBeUndefined();
+    expect(await names(tmp)).toEqual([]);
+    expect(log.mock.calls.map((c) => c.join(' ')).join(' ')).toMatch(/failed 1\b/);
+    await bare.drop();
+  });
+
+  test('a symlink named like a stored file is neither followed nor removed', async (ctx) => {
+    const dir = await materialsDir(t.config.uploadDir);
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'ith-outside-'));
+    const target = await put(outside, 'precious.txt', 10);
+    const link = path.join(dir, `${'f'.repeat(32)}.txt`);
+    try { await symlink(target, link); } catch (err) { if (err.code === 'EPERM' || err.code === 'EACCES') return ctx.skip(); throw err; }
+    await lutimes(link, new Date(Date.now() - 10 * 86400_000), new Date(Date.now() - 10 * 86400_000));
+    await clean();
+    await expect(access(target)).resolves.toBeUndefined();
+    expect(await names(dir)).toContain(`${'f'.repeat(32)}.txt`);
   });
 });
 

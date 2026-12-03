@@ -5,7 +5,7 @@ import { extractDocumentHandler } from '../server/handlers/extractDocument.js';
 import { fetchTranscriptHandler } from '../server/handlers/fetchTranscript.js';
 import { reconcileVideosHandler } from '../server/handlers/reconcileVideos.js';
 import { sendEmailHandler } from '../server/handlers/sendEmail.js';
-import { ensureRecurring } from '../server/recurring.js';
+import { ensureRecurring, recurringRules } from '../server/recurring.js';
 import { createMailer } from '../server/services/mail.js';
 import { createMuxVideo } from '../server/video/mux.js';
 import { runWorker } from '../server/worker.js';
@@ -24,12 +24,10 @@ try {
     cleanup: cleanupHandler({ uploadDir: config.uploadDir }),
   };
   // A failure here must not stop the worker from sending the emails that are waiting.
-  try {
-    await ensureRecurring(db, [
-      ...(video.available ? [{ type: 'reconcile_videos', everySeconds: 600 }] : []),
-      { type: 'cleanup', everySeconds: 86400 },
-    ]);
-  } catch (err) { console.error(`[worker] recurring jobs not queued: ${err.message}`); }
+  // One rule at a time: a failing rule must not keep the others from being queued.
+  for (const rule of recurringRules({ videoAvailable: video.available })) {
+    try { await ensureRecurring(db, [rule]); } catch (err) { console.error(`[worker] recurring job ${rule.type} not queued: ${err.message}`); }
+  }
   const { done, failed } = await runWorker({ db, handlers });
   if (done || failed) console.log(`[worker] done ${done}, failed ${failed}`);
 } catch (err) {

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { enqueue } from '../server/jobs.js';
 import { migrate } from '../server/migrate.js';
-import { ensureRecurring } from '../server/recurring.js';
+import { ensureRecurring, recurringRules } from '../server/recurring.js';
 import { createScratchDb } from './helpers/db.js';
 
 let scratch;
@@ -33,5 +33,12 @@ describe('recurring jobs (plan decision Q10)', () => {
     await enqueue(scratch.db, 'reconcile_videos', {});
     await ensureRecurring(scratch.db, rules);
     expect(await count('reconcile_videos')).toBe(1);
+  });
+});
+
+describe('recurringRules', () => {
+  test('cleanup is always scheduled daily; reconcile only when video is available', () => {
+    expect(recurringRules({ videoAvailable: false })).toEqual([{ type: 'cleanup', everySeconds: 86400 }]);
+    expect(recurringRules({ videoAvailable: true }).map((r) => r.type)).toEqual(['reconcile_videos', 'cleanup']);
   });
 });
