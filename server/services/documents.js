@@ -54,11 +54,34 @@ export async function inspectFile(filePath, originalName, type) {
 
 const CHUNK_MAX = 2000;
 
-/** Splits text at paragraph boundaries into pieces of at most CHUNK_MAX characters. */
-function splitText(text) {
+/** Bounds on one extraction. An object so tests can lower them; nothing else changes it. */
+export const EXTRACT_LIMITS = { pages: 300, chars: 2_000_000, chunks: 5000, millis: 60_000 };
+
+/** A document the system will not read (too big, too slow, not readable): failed at once, never retried. */
+export class ExtractError extends Error {}
+
+const tooMuchText = () => {
+  const n = EXTRACT_LIMITS.chars;
+  return new ExtractError(`It has more text than the system can read (limit about ${n >= 1_000_000 ? `${n / 1_000_000} million` : n} characters).`);
+};
+
+/** Rejects with an ExtractError after `ms`. The timer is always cleared. A CPU-bound parse cannot be interrupted: this frees the job, not the CPU. */
+export function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new ExtractError('This document took too long to read.')), ms); });
+  promise.catch(() => {});                                   // a late failure after the timeout must not become an unhandled rejection
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Splits text at paragraph boundaries into pieces of at most CHUNK_MAX characters. `budget.count` counts pieces across the whole document. */
+function splitText(text, budget) {
   const pieces = [];
   let current = '';
-  const flush = () => { if (current.trim()) pieces.push(current.trim()); current = ''; };
+  const push = (piece) => {
+    if (++budget.count > EXTRACT_LIMITS.chunks) throw tooMuchText();
+    pieces.push(piece);
+  };
+  const flush = () => { if (current.trim()) push(current.trim()); current = ''; };
   for (const paragraph of text.replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
     const p = paragraph.trim();
     if (!p) continue;
@@ -67,7 +90,7 @@ function splitText(text) {
       for (let rest = p; rest.length; ) {
         let cut = rest.length <= CHUNK_MAX ? rest.length : rest.lastIndexOf(' ', CHUNK_MAX);
         if (cut <= 0) cut = Math.min(CHUNK_MAX, rest.length);
-        pieces.push(rest.slice(0, cut).trim());
+        push(rest.slice(0, cut).trim());
         rest = rest.slice(cut).trim();
       }
     } else if (current && current.length + p.length + 2 > CHUNK_MAX) { flush(); current = p; }
@@ -77,35 +100,59 @@ function splitText(text) {
   return pieces;
 }
 
-function splitMarkdown(text) {
+function splitMarkdown(text, budget) {
   const chunks = [];
   let heading = '';
   let body = [];
+  let fence = null;                                           // the marker of an open code fence; # lines inside it are code
   const flush = () => {
     const joined = body.join('\n').trim();
-    if (joined) for (const piece of splitText(joined)) chunks.push({ heading, text: piece });
+    if (joined) for (const piece of splitText(joined, budget)) chunks.push({ heading, text: piece });
     body = [];
   };
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    const match = /^#{1,6}\s+(.*\S)\s*$/.exec(line);
-    if (match) { flush(); heading = match[1].slice(0, 200); } else body.push(line);
+    const marker = /^ {0,3}(```|~~~)/.exec(line)?.[1];
+    if (marker && (!fence || fence === marker)) { fence = fence ? null : marker; body.push(line); continue; }
+    const match = fence ? null : /^#{1,6}\s+(.*\S)\s*$/.exec(line);
+    if (match) { flush(); heading = match[1].replace(/\s+#+$/, '').slice(0, 200); } else body.push(line);
   }
   flush();
   return chunks;
 }
 
-/** Text of an uploaded SOP as { chunks: [{ heading, text }], hasText }. Throws when the file is not a readable document. */
-export async function extractChunks(filePath, ext) {
+const readText = async (filePath) => {
+  const text = (await readFile(filePath, 'utf8')).replace(/^\uFEFF/, '');
+  if (text.length > EXTRACT_LIMITS.chars) throw tooMuchText();
+  return text;
+};
+
+async function extract(filePath, ext) {
+  const budget = { count: 0 };
   let chunks;
-  if (ext === 'txt') chunks = splitText(await readFile(filePath, 'utf8')).map((text) => ({ heading: '', text }));
-  else if (ext === 'md') chunks = splitMarkdown(await readFile(filePath, 'utf8'));
-  else if (ext === 'docx') chunks = splitText((await mammoth.extractRawText({ path: filePath })).value).map((text) => ({ heading: '', text }));
-  else if (ext === 'pdf') {
+  if (ext === 'txt') chunks = splitText(await readText(filePath), budget).map((text) => ({ heading: '', text }));
+  else if (ext === 'md') chunks = splitMarkdown(await readText(filePath), budget);
+  else if (ext === 'docx') {
+    const { value } = await mammoth.extractRawText({ path: filePath });
+    if (value.length > EXTRACT_LIMITS.chars) throw tooMuchText();
+    chunks = splitText(value, budget).map((text) => ({ heading: '', text }));
+  } else if (ext === 'pdf') {
     const parser = new PDFParse({ data: await readFile(filePath) });
     try {
-      const result = await parser.getText();
-      chunks = result.pages.flatMap((page) => splitText(page.text ?? '').map((text) => ({ heading: `Page ${page.num}`, text })));
+      const result = await parser.getText({ first: EXTRACT_LIMITS.pages + 1 });      // one page more than allowed, to tell "too long" from "just fits"
+      if (result.pages.length > EXTRACT_LIMITS.pages) throw new ExtractError(`This document is too large to read (limit: ${EXTRACT_LIMITS.pages} pages).`);
+      let total = 0;
+      chunks = [];
+      for (const page of result.pages) {
+        total += (page.text ?? '').length;
+        if (total > EXTRACT_LIMITS.chars) throw tooMuchText();
+        for (const text of splitText(page.text ?? '', budget)) chunks.push({ heading: `Page ${page.num}`, text });
+      }
     } finally { await parser.destroy(); }
   } else throw new Error(`No text extraction for .${ext}`);
   return { chunks, hasText: chunks.length > 0 };
+}
+
+/** Text of an uploaded SOP as { chunks: [{ heading, text }], hasText }. Throws when the file is not a readable document, or is beyond EXTRACT_LIMITS (ExtractError). */
+export function extractChunks(filePath, ext) {
+  return withTimeout(extract(filePath, ext), EXTRACT_LIMITS.millis);
 }

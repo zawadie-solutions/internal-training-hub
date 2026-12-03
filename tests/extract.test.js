@@ -2,10 +2,11 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { extractDocumentHandler } from '../server/handlers/extractDocument.js';
 import { MAX_RETRIES } from '../server/jobs.js';
-import { extractChunks } from '../server/services/documents.js';
+import { EXTRACT_LIMITS, extractChunks, withTimeout } from '../server/services/documents.js';
+import { materialsDir } from '../server/storage.js';
 import { runWorker } from '../server/worker.js';
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
@@ -166,5 +167,179 @@ describe('POST /api/materials/:id/retry', () => {
     expect((await leadB.post(`/api/materials/${id}/retry`, {})).status).toBe(404);
     expect((await learner.post(`/api/materials/${id}/retry`, {})).status).toBe(403);
     expect((await request(t.app).post(`/api/materials/${id}/retry`).send({})).status).toBe(401);
+  });
+});
+
+const addSopFile = async (ext, data) => {
+  const stored = `${Math.random().toString(16).slice(2).padEnd(32, '0').slice(0, 32)}.${ext}`;
+  await writeFile(path.join(await materialsDir(dir), stored), data);
+  const row = await t.db.query("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'sop', ?, ?, 'x/y', 1, 1, 'processing')", [versionId, stored, `doc.${ext}`]);
+  return row.insertId;
+};
+const runHandler = (materialId, attempt = 1) => extractDocumentHandler({ uploadDir: dir })({ materialId }, { db: t.db, attempt });
+const stateOf = async (id) => (await t.db.query('SELECT status, extract_error FROM materials WHERE id = ?', [id]))[0];
+
+const withLimits = async (over, work) => {
+  const saved = { ...EXTRACT_LIMITS };
+  Object.assign(EXTRACT_LIMITS, over);
+  try { return await work(); } finally { Object.assign(EXTRACT_LIMITS, saved); }
+};
+
+describe('chunker edge cases (FR-DOC-03)', () => {
+  test('CRLF line endings give the same pieces as LF', async () => {
+    const { chunks } = await extractChunks(await file('crlf.txt', 'One.\r\n\r\nTwo.\r\n\r\nThree.'), 'txt');
+    expect(chunks.map((c) => c.text)).toEqual(['One.\n\nTwo.\n\nThree.']);
+    const md = await extractChunks(await file('crlf.md', '# A\r\nbody\r\n\r\n# B\r\nmore\r\n'), 'md');
+    expect(md.chunks).toEqual([{ heading: 'A', text: 'body' }, { heading: 'B', text: 'more' }]);
+  });
+
+  test('a single word longer than 2000 characters is cut, not lost', async () => {
+    const word = 'a'.repeat(4500);
+    const { chunks } = await extractChunks(await file('word.txt', word), 'txt');
+    expect(chunks.every((c) => c.text.length <= 2000)).toBe(true);
+    expect(chunks.map((c) => c.text).join('')).toBe(word);
+  });
+
+  test('a paragraph of exactly 2000 characters is not split', async () => {
+    const { chunks } = await extractChunks(await file('exact.txt', 'b'.repeat(2000)), 'txt');
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0].text).toHaveLength(2000);
+  });
+
+  test('a multi-page PDF gives one named piece per page', async () => {
+    const { chunks } = await extractChunks(await file('multi.pdf', makePdf(['First page text', 'Second page text', 'Third page text'])), 'pdf');
+    expect(chunks.map((c) => c.heading)).toEqual(['Page 1', 'Page 2', 'Page 3']);
+    expect(chunks[1].text).toContain('Second page text');
+  });
+
+  test('a heading with closing hashes is stored without them', async () => {
+    const { chunks } = await extractChunks(await file('closing.md', '# Title ##\nBody.\n'), 'md');
+    expect(chunks).toEqual([{ heading: 'Title', text: 'Body.' }]);
+  });
+
+  test('a UTF-8 byte order mark is removed from TXT and MD files', async () => {
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    const txt = await extractChunks(await file('bom.txt', Buffer.concat([bom, Buffer.from('Hello.')])), 'txt');
+    expect(txt.chunks[0].text).toBe('Hello.');
+    const md = await extractChunks(await file('bom.md', Buffer.concat([bom, Buffer.from('# Title\nBody.')])), 'md');
+    expect(md.chunks).toEqual([{ heading: 'Title', text: 'Body.' }]);
+  });
+
+  test('a heading directly followed by another heading makes no empty piece', async () => {
+    const { chunks } = await extractChunks(await file('empty.md', '# One\n## Two\nText.\n'), 'md');
+    expect(chunks).toEqual([{ heading: 'Two', text: 'Text.' }]);
+  });
+
+  test('lines starting with # inside a code fence are not headings', async () => {
+    const { chunks } = await extractChunks(await file('fence.md', '# Real\nBefore.\n```bash\n# not a heading\necho hi\n```\nAfter.\n'), 'md');
+    expect(chunks.map((c) => c.heading)).toEqual(['Real']);
+    expect(chunks[0].text).toContain('# not a heading');
+    expect(chunks[0].text).toContain('After.');
+  });
+});
+
+describe('extraction bounds (FR-DOC-03)', () => {
+  test('a PDF with more pages than the limit is refused', async () => {
+    await withLimits({ pages: 2 }, () => expect(extractChunks(path.join(dir, 'multi.pdf'), 'pdf')).rejects.toThrow(/too large to read \(limit: 2 pages\)/));
+  });
+
+  test('more text than the limit is refused for text files', async () => {
+    await withLimits({ chars: 1000 }, () => expect(extractChunks(path.join(dir, 'exact.txt'), 'txt')).rejects.toThrow(/more text than the system can read/));
+  });
+
+  test('more pieces than the limit is refused while chunking', async () => {
+    const big = Array.from({ length: 5 }, (_, i) => `${i}`.repeat(1500)).join('\n\n');
+    const p = await file('many.txt', big);
+    await withLimits({ chunks: 3 }, () => expect(extractChunks(p, 'txt')).rejects.toThrow(/more text than the system can read/));
+  });
+
+  test('withTimeout rejects a slow job and always clears its timer', async () => {
+    const spy = vi.spyOn(globalThis, 'clearTimeout');
+    await expect(withTimeout(new Promise(() => {}), 20)).rejects.toThrow('This document took too long to read');
+    expect(await withTimeout(Promise.resolve(7), 1000)).toBe(7);
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
+  test('extractChunks gives up on a document that takes longer than the budget', async () => {
+    const p = await file('long.pdf', makePdf(Array.from({ length: 200 }, (_, i) => `Page ${i} text`)));
+    await withLimits({ millis: 1 }, () => expect(extractChunks(p, 'pdf')).rejects.toThrow('This document took too long to read'));
+  });
+
+  test('a document that takes too long fails the material at once, without a retry', async () => {
+    const id = await addSopFile('pdf', makePdf('Some text'));
+    const extract = () => withTimeout(new Promise(() => {}), 5);
+    await expect(extractDocumentHandler({ uploadDir: dir, extract })({ materialId: id }, { db: t.db, attempt: 1 })).resolves.toBeUndefined();
+    expect(await stateOf(id)).toMatchObject({ status: 'failed', extract_error: 'This document took too long to read.' });
+  });
+
+  test('limit failures are stored as failed with their message and are not retried', async () => {
+    const id = await addSopFile('pdf', makePdf(['a', 'b', 'c']));
+    await withLimits({ pages: 2 }, () => expect(runHandler(id, 1)).resolves.toBeUndefined());
+    expect(await stateOf(id)).toMatchObject({ status: 'failed', extract_error: expect.stringContaining('limit: 2 pages') });
+  });
+});
+
+describe('extract_document job: errors and retries', () => {
+  const failingDb = (failOn) => ({
+    query: (...a) => t.db.query(...a),
+    transaction: (work) => t.db.transaction((tx) => work({
+      query: (sql, params) => (failOn(sql) ? Promise.reject(new Error(`connection lost at ${dir}`)) : tx.query(sql, params)),
+    })),
+  });
+  const brokenDb = failingDb((sql) => /UPDATE materials/.test(sql));
+
+  test('a transient database error is rethrown and leaves the material processing (attempts 1 and MAX_RETRIES)', async () => {
+    for (const attempt of [1, MAX_RETRIES]) {
+      const id = await addSopFile('md', Buffer.from('# A\nText.\n'));
+      await expect(extractDocumentHandler({ uploadDir: dir })({ materialId: id }, { db: brokenDb, attempt })).rejects.toThrow('connection lost');
+      expect(await stateOf(id)).toEqual({ status: 'processing', extract_error: null });
+      expect(await t.db.query('SELECT id FROM material_chunks WHERE material_id = ?', [id])).toHaveLength(0);   // rolled back
+    }
+  });
+
+  test('on the last attempt the material is marked failed with a safe message, and the error is still thrown', async () => {
+    const id = await addSopFile('md', Buffer.from('# A\nText.\n'));
+    await expect(extractDocumentHandler({ uploadDir: dir })({ materialId: id }, { db: brokenDb, attempt: MAX_RETRIES + 1 })).rejects.toThrow('connection lost');
+    const s = await stateOf(id);
+    expect(s.status).toBe('failed');
+    expect(s.extract_error).toMatch(/try again/i);
+    expect(s.extract_error).not.toContain(dir);
+  });
+
+  test('a good run after a rolled-back attempt leaves exactly one set of chunks', async () => {
+    const id = await addSopFile('md', Buffer.from('# A\nText.\n'));
+    await expect(extractDocumentHandler({ uploadDir: dir })({ materialId: id }, { db: brokenDb, attempt: 1 })).rejects.toThrow();
+    await runHandler(id, 2);
+    expect(await stateOf(id)).toEqual({ status: 'ready', extract_error: null });
+    expect(await t.db.query('SELECT id FROM material_chunks WHERE material_id = ?', [id])).toHaveLength(1);
+  });
+
+  test.each(['EMFILE', 'EIO', 'EBUSY', 'EAGAIN'])('a %s read error is retried, not treated as a damaged file', async (code) => {
+    const id = await addSopFile('txt', Buffer.from('x'));
+    const extract = async () => { throw Object.assign(new Error(`${code} at ${dir}`), { code }); };
+    await expect(extractDocumentHandler({ uploadDir: dir, extract })({ materialId: id }, { db: t.db, attempt: 1 })).rejects.toThrow(code);
+    expect(await stateOf(id)).toEqual({ status: 'processing', extract_error: null });
+    await expect(extractDocumentHandler({ uploadDir: dir, extract })({ materialId: id }, { db: t.db, attempt: MAX_RETRIES + 1 })).rejects.toThrow(code);
+    const s = await stateOf(id);
+    expect(s.status).toBe('failed');
+    expect(s.extract_error).not.toContain(dir);
+  });
+
+  test('the no-text message does not mention a control that does not exist', async () => {
+    const id = await addSopFile('pdf', makePdf(''));
+    await runHandler(id);
+    expect((await stateOf(id)).extract_error).toBe('No text was found. This may be a scanned document. Upload a version with selectable text.');
+  });
+
+  test('250 chunks are stored in batches and a second run replaces them', async () => {
+    const text = Array.from({ length: 250 }, (_, i) => `${i % 10}`.repeat(1500)).join('\n\n');
+    const id = await addSopFile('txt', Buffer.from(text));
+    await runHandler(id);
+    await runHandler(id);
+    const rows = await t.db.query('SELECT position FROM material_chunks WHERE material_id = ? ORDER BY position', [id]);
+    expect(rows).toHaveLength(250);
+    expect(rows[0].position).toBe(1);
+    expect(rows[249].position).toBe(250);
   });
 });
