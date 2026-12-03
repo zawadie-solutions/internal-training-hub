@@ -9,6 +9,7 @@ import { healthRouter } from './routes/health.js';
 import { lessonsRouter } from './routes/lessons.js';
 import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
+import { muxWebhook } from './routes/webhooks.js';
 import { createSessions } from './services/sessions.js';
 
 export function errorHandler(err, _req, res, next) {
@@ -41,6 +42,8 @@ export function createApp({ db, config, storage, clientDir, video }) {
   const sessions = createSessions({ db, secret: config.sessionSecret });
 
   app.use('/api/health', healthRouter({ db, storage }));
+  // Before express.json() and the session, origin and CSRF checks: the signature covers the raw bytes and Mux sends no cookie.
+  app.use('/api/webhooks', muxWebhook({ db, video }));
   app.use('/api', express.json({ limit: '100kb' }), loadSession({ sessions }), verifyOrigin(config), verifyCsrf);
   app.use('/api/auth', authRouter({ db, config, sessions }));
   app.use('/api/users', usersRouter({ db, config }));
