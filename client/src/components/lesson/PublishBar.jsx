@@ -29,7 +29,7 @@ function Problems({ id, problems }) {
 const moveFocus = { current: false };
 
 /** What can happen to the selected version next. Every transition reloads the version and moves focus to the heading. */
-export default function PublishBar({ lesson, version, detailsUnsaved = false, onChanged, onSelect, onOpen, onRemoved }) {
+export default function PublishBar({ lesson, version, detailsUnsaved = false, onChanged, onSelect, onOpen, onGuarded, onRemoved }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [failedProblems, setFailedProblems] = useState([]);
@@ -103,7 +103,7 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
       <button type="button" onClick={() => onOpen(open.id)} className="font-semibold text-primary underline underline-offset-2">open it</button>
     </p>
   ) : (
-    <button type="button" onClick={startDraft} disabled={busy === 'draft'} className={secondaryButton}>
+    <button type="button" onClick={() => onGuarded(startDraft)} disabled={busy === 'draft'} className={secondaryButton}>
       <Icon name="edit_note" />{busy === 'draft' ? 'Starting a new draft…' : 'Start a new draft'}
     </button>
   );

@@ -15,6 +15,7 @@ import { card, inputClass, labelClass, primaryButton } from '../components/ui.js
 import { useUnsavedWarning } from '../useUnsavedWarning.js';
 
 const OPEN = ['draft', 'in_review'];
+const UPLOAD_REASON = 'Switching versions is paused while a video upload is running.';
 const WORDS = { draft: 'Draft', in_review: 'In review', published: 'Published', archived: 'Archived' };
 
 /** The version to show: the one in the address if it belongs to this lesson, else the open one, the published one, the latest. */
@@ -152,8 +153,13 @@ export default function LessonEditor() {
 
   const selectedId = lesson ? pickVersion(lesson, search.get('version')) : null;
   const setGuard = useCallback((key, value) => setGuards((g) => (g[key] === value ? g : { ...g, [key]: value })), []);
-  const unsaved = !!(guards.details || guards.transcript);
+  const unsaved = !!(guards.details || guards.transcript || guards.captions);
   const uploading = !!guards.upload;
+  const [blockNotice, setBlockNotice] = useState('');
+  const guardsRef = useRef({});
+  guardsRef.current = { unsaved, uploading };
+  const queryRef = useRef(search.get('version')); // the ?version= value this page itself set last
+  useEffect(() => { if (!uploading) setBlockNotice(''); }, [uploading]);
   const switching = !!version && version.id !== selectedId;
 
   const loadLesson = useCallback(async () => {
@@ -187,6 +193,7 @@ export default function LessonEditor() {
       if (shownId.current) {
         // A version is on screen: keep it, say what failed and put the Version select back on it.
         setSwitchError(err.message);
+        queryRef.current = String(shownId.current);
         setSearch({ version: String(shownId.current) }, { replace: true });
       } else setVersionError(err.message);
     }
@@ -197,9 +204,12 @@ export default function LessonEditor() {
     setCourse(null);
     setVersion(null);
     shownId.current = null;
+    queryRef.current = new URLSearchParams(window.location.search).get('version');
     setDenied(false);
     setError('');
     setGuards({});
+    setPendingSwitch(null);
+    setBlockNotice('');
     if (allowed) loadLesson();
     return () => { lessonSeq.current += 1; versionSeq.current += 1; };
   }, [allowed, loadLesson]);
@@ -217,18 +227,40 @@ export default function LessonEditor() {
   const refresh = useCallback(() => Promise.all([loadLesson(), loadVersion(selectedId)]), [loadLesson, loadVersion, selectedId]);
   const reloadVersionOnly = useCallback(() => loadVersion(selectedId), [loadVersion, selectedId]);
   const select = useCallback((id) => {
+    queryRef.current = id ? String(id) : null;
     setSearch(id ? { version: String(id) } : {}, { replace: false });
   }, [setSearch]);
-  // A person asked to change version: unsaved edits are not thrown away without asking.
+  // Anything that moves away from this version (Version select, "open it", Start a new draft, browser back/forward):
+  // refused while a video upload runs; asks first when there are unsaved edits; otherwise runs at once.
+  const guarded = useCallback((run) => {
+    if (guardsRef.current.uploading) { setBlockNotice(UPLOAD_REASON); return; }
+    setBlockNotice('');
+    if (guardsRef.current.unsaved) setPendingSwitch({ run });
+    else run();
+  }, []);
   const requestSelect = useCallback((id) => {
     if (String(id) === String(selectedId)) return;
-    if (unsaved) setPendingSwitch(id);
-    else select(id);
-  }, [selectedId, unsaved, select]);
+    guarded(() => select(id));
+  }, [selectedId, guarded, select]);
+
+  // Browser back/forward changes ?version= without going through requestSelect (useBlocker needs a data router, which this
+  // app does not use). While an upload runs or edits are unsaved, put the previous value back and ask / explain instead.
+  const wantedQuery = search.get('version');
+  useEffect(() => {
+    if (wantedQuery === queryRef.current) return;
+    const { unsaved: dirty, uploading: busy } = guardsRef.current;
+    if (!dirty && !busy) { queryRef.current = wantedQuery; return; }
+    const keep = queryRef.current;
+    setSearch(keep ? { version: keep } : {}, { replace: true });
+    if (busy) setBlockNotice(UPLOAD_REASON);
+    else setPendingSwitch({ run: () => select(wantedQuery) });
+  }, [wantedQuery, setSearch, select]);
+
   const afterRemoved = useCallback(async () => {
     setVersion(null);
     shownId.current = null;
     versionSeq.current += 1; // the deleted version must not be loaded again
+    queryRef.current = null;
     setSearch({}, { replace: true });
     await loadLesson();
   }, [loadLesson, setSearch]);
@@ -240,6 +272,7 @@ export default function LessonEditor() {
   if (!version) return <Loading label="Loading lesson…" />;
 
   const courseTitle = course?.title ?? 'Course';
+  const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions'].filter(Boolean);
 
   return (
     <>
@@ -273,10 +306,11 @@ export default function LessonEditor() {
             {lesson.versions.map((v) => <option key={v.id} value={v.id}>Version {v.versionNo}, {WORDS[v.status]}</option>)}
           </select>
           <p id="version-note" role="status" className="mt-1 min-h-4 text-xs text-ink-soft">
-            {uploading ? 'Switching versions is paused while a video upload is running.' : switching ? 'Loading version…' : ''}
+            {uploading ? UPLOAD_REASON : switching ? 'Loading version…' : ''}
           </p>
         </div>
       </div>
+      {blockNotice && <p role="alert" className="mb-4 rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 font-semibold text-amber-800">{blockNotice} Wait for it to finish, then try again.</p>}
       {switchError && <p role="alert" className="mb-4 rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">Could not open that version: {switchError}</p>}
 
       <Tabs tab={tab} onTab={setTab} />
@@ -289,26 +323,26 @@ export default function LessonEditor() {
             <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
             <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
             <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
-            <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} />
+            <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
           </div>
           <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" tabIndex={0} hidden={tab !== 'preview'}>
             {tab === 'preview' && <LessonPreview lesson={lesson} version={version} />}
           </div>
         </div>
         <div className="min-w-0 lg:sticky lg:top-4">
-          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} onChanged={refresh} onSelect={select} onOpen={requestSelect} onRemoved={afterRemoved} />
+          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} onChanged={refresh} onSelect={select} onOpen={requestSelect} onGuarded={guarded} onRemoved={afterRemoved} />
         </div>
       </div>
 
       {pendingSwitch && (
         <ConfirmDialog
-          title="Switch version?"
-          confirmLabel="Discard changes and switch"
-          busyLabel="Switching…"
-          onConfirm={() => { const id = pendingSwitch; setPendingSwitch(null); select(id); }}
+          title="Discard unsaved changes?"
+          confirmLabel="Discard changes and continue"
+          busyLabel="Working…"
+          onConfirm={() => { const { run } = pendingSwitch; setPendingSwitch(null); run(); }}
           onClose={() => setPendingSwitch(null)}
         >
-          <p>You have changes that are not saved{guards.details ? ' in the details' : ''}{guards.details && guards.transcript ? ' and' : ''}{guards.transcript ? ' in the transcript' : ''}. Switching version discards them.</p>
+          <p>You have changes that are not saved in {unsavedNames.length ? unsavedNames.join(' and ') : 'this version'}. Continuing discards them.</p>
         </ConfirmDialog>
       )}
     </>

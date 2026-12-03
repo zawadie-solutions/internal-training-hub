@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, upload } from '../../api.js';
 import { usePolling } from '../../usePolling.js';
+import { useUnsavedWarning } from '../../useUnsavedWarning.js';
 import Icon from '../Icon.jsx';
 import { card, inputClass, labelClass, primaryButton, smallButton, smallDangerButton } from '../ui.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
@@ -141,10 +142,15 @@ function SopSection({ version, isDraft, onChanged }) {
   );
 }
 
-function Screenshot({ material, index, count, isDraft, busy, onMove, onSaveCaption, onDelete }) {
+function Screenshot({ material, index, count, isDraft, busy, onMove, onSaveCaption, onDelete, onDirty }) {
   const [caption, setCaption] = useState(material.caption);
   useEffect(() => { setCaption(material.caption); }, [material.caption]);
   const changed = caption.trim() !== material.caption;
+  // Tell the section while this caption has an unsaved edit (and when the row goes away).
+  useEffect(() => {
+    onDirty(material.id, changed);
+    return () => onDirty(material.id, false);
+  }, [material.id, changed, onDirty]);
   return (
     <li className="flex flex-col gap-3 rounded-sm border border-line bg-surface-low p-3 sm:flex-row">
       <img
@@ -188,8 +194,21 @@ function Screenshot({ material, index, count, isDraft, busy, onMove, onSaveCapti
   );
 }
 
-function ScreenshotSection({ version, isDraft, onChanged }) {
+function ScreenshotSection({ version, isDraft, onChanged, onGuard }) {
   const shots = version.materials.filter((m) => m.type === 'screenshot').sort(byPosition);
+  const [dirtyIds, setDirtyIds] = useState(() => new Set());
+  const setDirty = useCallback((id, dirty) => setDirtyIds((prev) => {
+    if (prev.has(id) === dirty) return prev;
+    const next = new Set(prev);
+    if (dirty) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  const hasDirty = dirtyIds.size > 0;
+  useUnsavedWarning(hasDirty);
+  useEffect(() => {
+    onGuard?.('captions', hasDirty);
+    return () => onGuard?.('captions', false);
+  }, [hasDirty, onGuard]);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState('');
@@ -295,7 +314,7 @@ function ScreenshotSection({ version, isDraft, onChanged }) {
       ) : (
         <ol className="mb-4 space-y-3">
           {shots.map((m, i) => (
-            <Screenshot key={m.id} material={m} index={i} count={shots.length} isDraft={isDraft} busy={busy} onMove={onMove} onSaveCaption={onSaveCaption} onDelete={setToDelete} />
+            <Screenshot key={m.id} material={m} index={i} count={shots.length} isDraft={isDraft} busy={busy} onMove={onMove} onSaveCaption={onSaveCaption} onDelete={setToDelete} onDirty={setDirty} />
           ))}
         </ol>
       )}
@@ -338,7 +357,7 @@ function ScreenshotSection({ version, isDraft, onChanged }) {
 }
 
 /** Steps 3 and 4: SOPs and screenshots. Only a draft can change; other versions are read-only. */
-export default function MaterialsPanel({ version, onChanged }) {
+export default function MaterialsPanel({ version, onChanged, onGuard }) {
   const isDraft = version.status === 'draft';
   return (
     <section aria-labelledby="materials-heading" className={`${card} space-y-8`}>
@@ -348,7 +367,7 @@ export default function MaterialsPanel({ version, onChanged }) {
         {!isDraft && <span className="text-ink-soft">Read-only: only a draft can change.</span>}
       </div>
       <SopSection version={version} isDraft={isDraft} onChanged={onChanged} />
-      <ScreenshotSection version={version} isDraft={isDraft} onChanged={onChanged} />
+      <ScreenshotSection version={version} isDraft={isDraft} onChanged={onChanged} onGuard={onGuard} />
     </section>
   );
 }
