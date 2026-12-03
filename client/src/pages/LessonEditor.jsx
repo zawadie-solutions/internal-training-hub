@@ -4,6 +4,7 @@ import { api, ApiError } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import Icon from '../components/Icon.jsx';
 import LessonPreview from '../components/lesson/LessonPreview.jsx';
+import MaterialsPanel from '../components/lesson/MaterialsPanel.jsx';
 import PublishBar from '../components/lesson/PublishBar.jsx';
 import TranscriptPanel from '../components/lesson/TranscriptPanel.jsx';
 import VideoPanel from '../components/lesson/VideoPanel.jsx';
@@ -247,6 +248,7 @@ export default function LessonEditor() {
             <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} />
             <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} />
             <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} />
+            <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} />
           </div>
           {tab === 'preview' && (
             <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview">
