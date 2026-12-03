@@ -36,3 +36,25 @@ describe('stored files (spec section 12: random names, no path traversal)', () =
     await expect(deleteStoredFile(dir, `${'cd'.repeat(16)}.png`)).resolves.toBeUndefined();
   });
 });
+
+describe('review fixes', () => {
+  test('M5: deleting a corrupt stored name does not throw', async () => {
+    await expect(deleteStoredFile(dir, '../../outside.txt')).resolves.toBeUndefined();
+    await expect(deleteStoredFile(dir, null)).resolves.toBeUndefined();
+  });
+
+  test('M4: saveUploadedFile refuses an extension that is not allowed and leaves the file where it is', async () => {
+    for (const ext of ['exe', 'html', '../x', 'PDF', '']) {
+      const tmp = path.join(await uploadTmpDir(dir), `bad-${ext.length}`);
+      await writeFile(tmp, 'x');
+      await expect(saveUploadedFile(dir, tmp, ext)).rejects.toThrow();
+      expect((await stat(tmp)).isFile()).toBe(true);
+    }
+  });
+
+  test.skipIf(process.platform === 'win32')('M2: the folders are created private (mode 700)', async () => {
+    const fresh = await mkdtemp(path.join(os.tmpdir(), 'ith-mode-'));
+    expect((await stat(await materialsDir(fresh))).mode & 0o777).toBe(0o700);
+    expect((await stat(await uploadTmpDir(fresh))).mode & 0o777).toBe(0o700);
+  });
+});

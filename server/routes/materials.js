@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs';
 import { stat, unlink } from 'node:fs/promises';
+import { pipeline } from 'node:stream';
 import multer from 'multer';
 import { Router } from 'express';
 import { enqueue } from '../jobs.js';
@@ -9,6 +10,7 @@ import { audit } from '../services/audit.js';
 import { ALLOWED, DocumentError, inspectFile, LIMITS, MB, safeOriginalName } from '../services/documents.js';
 import { rateLimit } from '../services/rateLimit.js';
 import { deleteStoredFile, resolveStoredPath, saveUploadedFile, uploadTmpDir } from '../storage.js';
+import { lockDraftVersion } from '../services/versionLock.js';
 import { toId } from '../validate.js';
 
 const TYPES = Object.keys(ALLOWED);
@@ -60,9 +62,11 @@ export function materialsRouter({ db, config }) {
       const originalName = safeOriginalName(req.file.originalname);
 
       const storedName = await saveUploadedFile(config.uploadDir, tmpPath, ext);
+      let materialId;
       try {
-        const material = await db.transaction(async (tx) => {
-          const [{ next }] = await tx.query('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM materials WHERE lesson_version_id = ? AND type = ? FOR UPDATE', [req.access.versionId, type]);
+        materialId = await db.transaction(async (tx) => {
+          await lockDraftVersion(tx, req.access.versionId);   // also serialises the position count below
+          const [{ next }] = await tx.query('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM materials WHERE lesson_version_id = ? AND type = ?', [req.access.versionId, type]);
           const result = await tx.query(
             `INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, caption, position, status, pii_confirmed_at, uploaded_by)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -72,11 +76,12 @@ export function materialsRouter({ db, config }) {
           await audit(tx, req.auth.user.id, 'material.upload', 'material', result.insertId, { versionId: req.access.versionId, type, size: req.file.size });
           return result.insertId;
         });
-        return res.status(201).json({ material: materialJson(await readMaterial(db, material)) });
       } catch (err) {
         await deleteStoredFile(config.uploadDir, storedName);
         throw err;
       }
+      // After the commit: a failure here must never delete the committed row's file.
+      return res.status(201).json({ material: materialJson(await readMaterial(db, materialId)) });
     } catch (err) {
       if (err instanceof DocumentError) return res.status(err.status).json({ error: err.publicMessage });
       throw err;
@@ -95,6 +100,7 @@ export function materialsRouter({ db, config }) {
       return bad(res, 'List every file of that type exactly once.');
     }
     await db.transaction(async (tx) => {
+      await lockDraftVersion(tx, req.access.versionId);
       for (const [i, id] of wanted.entries()) await tx.query('UPDATE materials SET position = ? WHERE id = ?', [i + 1, id]);
       await audit(tx, req.auth.user.id, 'material.update', 'version', req.access.versionId, { reordered: type });
     });
@@ -105,22 +111,26 @@ export function materialsRouter({ db, config }) {
   router.get('/:id/download', loadAccess('material'), async (req, res) => {
     const row = await readMaterial(db, req.access.materialId);
     let filePath;
+    let size;
     try {
       filePath = resolveStoredPath(config.uploadDir, row.stored_name);
-      await stat(filePath);
+      size = (await stat(filePath)).size;
     } catch {
       return res.status(404).json({ error: 'The file is missing.' });
     }
     const inline = row.type === 'screenshot';
     res.set({
       'Content-Type': row.mime,                                   // from our allowlist, never from the upload
-      'Content-Length': String((await stat(filePath)).size),
+      'Content-Length': String(size),
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cache-Control': 'private, no-store',
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
     });
-    return createReadStream(filePath).on('error', () => res.destroy()).pipe(res);
+    // pipeline destroys the file stream when the client goes away, so no descriptor is left open.
+    return pipeline(createReadStream(filePath), res, (err) => {
+      if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('[materials] download stream failed:', err.code ?? err.name);
+    });
   });
 
   router.patch('/:id', loadAccess('material'), async (req, res) => {
@@ -130,6 +140,7 @@ export function materialsRouter({ db, config }) {
     const row = await readMaterial(db, req.access.materialId);
     if (caption === null || caption.length > 300 || (row.type === 'screenshot' && !caption)) return bad(res, 'Enter a caption of up to 300 characters.');
     await db.transaction(async (tx) => {
+      await lockDraftVersion(tx, req.access.versionId);
       await tx.query('UPDATE materials SET caption = ? WHERE id = ?', [caption, row.id]);
       await audit(tx, req.auth.user.id, 'material.update', 'material', row.id, { field: 'caption' });
     });
@@ -140,6 +151,7 @@ export function materialsRouter({ db, config }) {
     if (req.access.versionStatus !== 'draft') return needsDraft(res);
     const row = await readMaterial(db, req.access.materialId);
     await db.transaction(async (tx) => {
+      await lockDraftVersion(tx, req.access.versionId);
       await tx.query('DELETE FROM materials WHERE id = ?', [row.id]);
       await audit(tx, req.auth.user.id, 'material.delete', 'material', row.id, { versionId: row.lesson_version_id, type: row.type });
     });

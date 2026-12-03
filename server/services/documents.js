@@ -31,7 +31,8 @@ async function looksLikeText(filePath) {
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(8192), 0, 8192, 0);
     const sample = buffer.subarray(0, bytesRead);
     if (sample.includes(0)) return false;
-    try { new TextDecoder('utf-8', { fatal: true }).decode(sample); return true; } catch { return sample.length < 8192 ? false : true; }
+    // stream: true tolerates only a character cut off by the end of the sample; anything else that is not UTF-8 is refused.
+    try { new TextDecoder('utf-8', { fatal: true }).decode(sample, { stream: bytesRead === buffer.length }); return true; } catch { return false; }
   } finally { await handle.close(); }
 }
 
