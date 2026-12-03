@@ -7,7 +7,9 @@ import AcceptInvite from './pages/auth/AcceptInvite.jsx';
 import ForgotPassword from './pages/auth/ForgotPassword.jsx';
 import Login from './pages/auth/Login.jsx';
 import SetNewPassword from './pages/auth/SetNewPassword.jsx';
+import CoursePage from './pages/CoursePage.jsx';
 import Home from './pages/Home.jsx';
+import MediaHub from './pages/MediaHub.jsx';
 import People from './pages/People.jsx';
 import Teams from './pages/Teams.jsx';
 import { takeHashToken } from './hashToken.js';
@@ -17,6 +19,11 @@ function Reset() {
   const location = useLocation();
   const token = useMemo(() => takeHashToken(), [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
   return token ? <SetNewPassword /> : <ForgotPassword />;
+}
+
+// Temporary: the lesson editor is built in Task 13.
+function LessonEditor() {
+  return <h1 className="text-3xl font-bold tracking-tight">Lesson editor</h1>;
 }
 
 function NotFound() {
@@ -32,6 +39,9 @@ export default function App() {
       <Route element={<RequireAuth><AppShell /></RequireAuth>}>
         <Route index element={<Home />} />
         <Route path="teams" element={<Teams />} />
+        <Route path="manage" element={<MediaHub />} />
+        <Route path="manage/courses/:courseId" element={<CoursePage />} />
+        <Route path="manage/lessons/:lessonId" element={<LessonEditor />} />
         <Route path="settings/people" element={<People />} />
         <Route path="*" element={<NotFound />} />
       </Route>

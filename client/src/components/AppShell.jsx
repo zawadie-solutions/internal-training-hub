@@ -6,7 +6,8 @@ import Icon from './Icon.jsx';
 
 const GROUPS = [
   { label: 'Learn', items: [{ to: '/', label: 'Dashboard', icon: 'dashboard', end: true }, { to: '/teams', label: 'Teams', icon: 'groups' }] },
-  { label: 'Administration', adminOnly: true, items: [{ to: '/settings/people', label: 'People', icon: 'badge' }] },
+  { label: 'Leads and admins', roles: ['admin', 'team_lead'], items: [{ to: '/manage', label: 'Media Hub', icon: 'video_library' }] },
+  { label: 'Administration', roles: ['admin'], items: [{ to: '/settings/people', label: 'People', icon: 'badge' }] },
 ];
 
 const linkBase = 'flex items-center gap-3 rounded-sm border-l-4 px-3 py-2 text-sm';
@@ -85,7 +86,7 @@ export default function AppShell() {
           </button>
         </div>
         <nav className="flex-1 px-2 pb-4">
-          {GROUPS.filter((g) => !g.adminOnly || user.role === 'admin').map((group) => (
+          {GROUPS.filter((g) => !g.roles || g.roles.includes(user.role)).map((group) => (
             <div key={group.label} className="mt-4">
               <h2 className="px-3 pb-1 text-xs font-bold uppercase tracking-wider text-ink-soft">{group.label}</h2>
               <ul className="space-y-1">
