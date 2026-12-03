@@ -48,6 +48,9 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
     expect((await webhook(trackReady('as_1', 'tr_1'))).status).toBe(200);
     const ran = await work();
     expect(ran.failed).toBe(0);
+    const chunks = await t.db.query('SELECT heading_or_page, text FROM material_chunks WHERE material_id = ?', [sop.body.material.id]);
+    expect(chunks.length).toBeGreaterThan(0);                                              // the worker extracted the SOP's text
+    expect(chunks.map((c) => c.text).join(' ')).toContain('Open the loan file.');
 
     // 4. Not publishable until the transcript is checked and the version is in review.
     expect((await leadA.get(`/api/lessons/${lesson.id}/versions/${versionId}`)).body.version.problems.map((p) => p.code)).toEqual(['transcript_not_checked']);
@@ -71,9 +74,10 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
     expect((await learner.get(`/api/lessons/${lesson.id}/playback`)).status).toBe(403);   // a learner, even a member of the team (until M4)
     expect((await request(t.app).get(`/api/lessons/${lesson.id}/playback`)).status).toBe(401);
     expect(t.video.callsTo('signPlayback')).toHaveLength(0);
-    for (const who of [leadB, learner]) {                                                   // nor can they reach the files or the video record
-      expect((await who.get(`/api/materials/${sop.body.material.id}/download`)).status).toBeGreaterThanOrEqual(403);
-      expect((await who.get(`/api/videos/${videoId}`)).status).toBeGreaterThanOrEqual(403);
+    // nor can they reach the files or the video record: another team's lead gets 404, a learner 403
+    for (const [who, expected] of [[leadB, 404], [learner, 403]]) {
+      expect((await who.get(`/api/materials/${sop.body.material.id}/download`)).status).toBe(expected);
+      expect((await who.get(`/api/videos/${videoId}`)).status).toBe(expected);
     }
 
     // 6. Editing a published lesson creates a new draft that shares the media; publishing it archives the first.
@@ -91,7 +95,14 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
     // 7. The audit log recorded the important steps, with no secrets in it.
     const actions = (await t.db.query('SELECT action FROM audit_log')).map((r) => r.action);
     for (const a of ['course.create', 'lesson.create', 'material.upload', 'video.create', 'transcript.edit', 'version.submit', 'version.publish', 'version.create']) expect(actions).toContain(a);
-    const details = JSON.stringify(await t.db.query('SELECT details FROM audit_log'));
+    const rows = await t.db.query('SELECT details FROM audit_log');
+    const details = JSON.stringify(rows);
     expect(details).not.toMatch(/upload-\d|token|pb_as_1|as_1/);
+    for (const { details: text } of rows) {
+      expect(text, 'a stored material name').not.toMatch(/[0-9a-f]{32}\.[a-z0-9]{2,5}/i);
+      expect(text, 'a URL').not.toContain('://');
+      expect(text, 'a token-looking value').not.toMatch(/[A-Za-z0-9_-]{24,}/);
+      expect(text, 'a JWT').not.toMatch(/eyJ[A-Za-z0-9_-]+\./);
+    }
   });
 });

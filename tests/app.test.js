@@ -93,7 +93,7 @@ describe('error handler', () => {
     expect(res.status).toBe(503);
     expect(res.body).toEqual({ error: 'The video service is busy.' });
     expect(JSON.stringify(res.body)).not.toContain('abc123');
-    expect(log).toHaveBeenCalledWith('[app] video request refused:', 'token abc123 invalid');
+    expect(log).toHaveBeenCalledWith('[app] request refused:', 'token abc123 invalid');
     log.mockRestore();
   });
 

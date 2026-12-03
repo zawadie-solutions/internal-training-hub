@@ -13,30 +13,42 @@ Private training platform for Zawadie Solutions.
 Set `TEST_DB_URL` to an account that may create and drop databases, then `npm test`.
 
 ## Video (Mux)
-Video is optional locally: with every `MUX_*` value empty the app works without it and video endpoints answer 503 "Video is not set up on this server". Documents, screenshots and courses still work.
+Video is optional locally: Mux is keyed on `MUX_TOKEN_ID`. With it empty the app works without video (even if other `MUX_*` values are set; the app logs one warning naming them) and video endpoints answer 503 "Video is not set up on this server". Documents, screenshots and courses still work. `MUX_MAX_VIDEOS` is optional and defaults to 10.
 
 To use video:
 1. In company-owned Mux accounts create two separate environments, Development and Production.
 2. In each environment create an access token (`MUX_TOKEN_ID`, `MUX_TOKEN_SECRET`), a signing key (`MUX_SIGNING_KEY_ID`; paste the base64 private key exactly as the dashboard shows it into `MUX_SIGNING_PRIVATE_KEY`) and a webhook for `APP_URL/api/webhooks/mux`. The signing secret belongs to the endpoint (`MUX_WEBHOOK_SECRET`).
-3. Locally also set `MUX_TEST_ASSETS=true` (test videos are watermarked, 10 seconds long and deleted after 24 hours). Never set it in production; the app refuses it there. Never put production keys in chat.
+3. Locally also set `MUX_TEST_ASSETS=true` (test videos are watermarked with the Mux logo, limited to 10 seconds and deleted after 24 hours; source: the `new_asset_settings.test` field in Mux's API reference, https://www.mux.com/docs/api-reference/video/direct-uploads/create-direct-upload). Never set it in production; the app refuses it there. Never put production keys in chat.
 
 Notes:
 - A webhook cannot reach `localhost`. Either forward Mux's events with the Mux CLI (see Mux's documentation for local webhook forwarding; its secret is per environment), or wait up to 10 minutes plus the next cron run for the `reconcile_videos` job to repair the state.
 - `MUX_MAX_VIDEOS` is the most videos the app keeps (default 10, `0` means no limit). The spec assumes the free plan's 10; Mux's current pricing pages show no such cap, so confirm it on the account.
 - Uploaded documents and screenshots live in `UPLOAD_DIR/materials` and are served only through authenticated routes.
 - `npm run worker` must run (cron in production) for transcripts, document text extraction, `reconcile_videos` and the daily `cleanup`.
-- Mux Player is in maintenance mode (Mux recommends Video.js for new projects). The spec names Mux Player and it supports React 19, so it is used; switching later means changing one component.
+- Mux Player is in maintenance mode (Mux recommends Video.js for new projects). The spec names Mux Player. React 19 is supported: the `peerDependencies` of `@mux/mux-player-react` and `@mux/mux-uploader-react` list `^19` (see their `package.json` in `node_modules`). It is used; switching later means changing one component.
 
 ### Real Mux check (needs your Development environment; not done yet)
-Put the Development values in the git-ignored `.env` with `MUX_TEST_ASSETS=true`, then record each answer in the roadmap's section 2 list of unconfirmed items.
-1. Upload a short video from the lesson editor. Status moves Uploading, Processing, Ready. Does a test-asset direct upload work? If not, use a real short video.
-2. With webhooks reaching the app, check that `video.upload.asset_created`, `video.asset.ready`, `video.asset.errored` (use a corrupt file) and `video.asset.track.ready` match the shapes in `tests/fixtures/mux-events.js`. Fix the fixtures and `server/services/videoEvents.js` for any difference and add a test.
-3. Does the generated English caption track appear, and does the transcript download work with the signed token? Is the stored-video limit real on this account, and what error appears at the cap?
-4. Does the preview play with the tokens? Does `https://stream.mux.com/<playback id>.m3u8` give 403 with no token, an expired token and a wrongly signed token? Confirm the playback ID is signed-only. This also proves that the custom RS256 signer in `server/video/mux.js` (token `kid` in header and payload; the SDK puts it only in the payload) is accepted by Mux.
+Before you start: put the Development values in the git-ignored `.env` with `MUX_TEST_ASSETS=true`, run `npm run build`, `npm run dev:api` and, in a second window, `npm run worker` every few minutes (or whenever a step says "wait"). Forward webhooks with the Mux CLI as described in the Notes above (otherwise wait for `reconcile_videos`). Sign in as an admin or team lead. The lesson editor is: Media Hub, open a course, open a lesson. Record each answer in the table at the end of this list and then in the roadmap's section 2 list of unconfirmed items.
+
+1. In the lesson editor, Video tab, choose a short video file. Status moves Uploading, Processing, Ready. Does a test-asset direct upload work? If not, use a real short video.
+2. With webhooks reaching the app (Mux CLI, step above), check that `video.upload.asset_created`, `video.asset.ready`, `video.asset.errored` (use a corrupt file) and `video.asset.track.ready` match the shapes in `tests/fixtures/mux-events.js`. Fix the fixtures and `server/services/videoEvents.js` for any difference and add a test.
+3. Does the generated English caption track appear, and does the transcript download work with the signed token? Is the stored-video limit real on this account, and what error appears at the cap? To check the transcript download by hand: with the lesson open, open the browser's DevTools, Network tab, find the request to the playback endpoint (`/api/lessons/<id>/playback`) and note the playback ID; the caption track ID is in the Mux dashboard under the asset. Then `curl -i "https://stream.mux.com/<playback id>/text/<track id>.vtt?token=<token>"` must answer 200 with WebVTT text and the same address without `?token=` must answer 403. The transcript the editor shows must match.
+4. Does the preview play with the tokens? With the playback ID from step 3, run `curl -i "https://stream.mux.com/<playback id>.m3u8"` (no token), then once with `?token=<expired or wrongly signed token>` (change one character of a real token for "wrongly signed"; an expired one is any token you saved more than the validity period earlier). Each must answer 403; with a fresh token from the playback endpoint it must answer 200. Confirm the playback ID is signed-only. This also proves that the custom RS256 signer in `server/video/mux.js` (token `kid` in header and payload; the SDK puts it only in the payload) is accepted by Mux. Never paste real tokens into chat.
 5. Open the browser console on the editor and the preview. The policy follows Mux's documented one (https://www.mux.com/docs/core/content-security-policy: `https://*.mux.com` in `connect-src`, `media-src` and `form-action`, `https://image.mux.com` in `img-src`, `https://storage.googleapis.com` in `connect-src` and `form-action`, `worker-src blob:`, plus inline `<style>` elements). List every remaining violation (expected: Mux Data `*.litix.io`, which is switched off and deliberately not allowed, the Google Cast script, inline style attributes). Change the policy only as far as needed, keep `tests/csp.test.js` green, and allow no wildcard other than `https://*.mux.com`.
-6. Start a large upload, switch the network off for a minute and on again. Does it resume? Reload mid-upload and choose the same file: does Continue upload resume the same Mux upload? If not, switch the component to `@mux/upchunk`.
+6. Start a large upload (a few hundred MB), then in the browser DevTools Network tab choose "Offline" for a minute and switch back to "No throttling". Does it resume? Then reload mid-upload: the editor shows "The upload did not finish. Choose the same file again to continue." Choose the same file: does it resume the same Mux upload (the Mux dashboard shows one upload, not two)? If not, switch the component to `@mux/upchunk`.
 7. Delete a draft video: the Mux asset disappears from the dashboard. Delete a draft that shares its video with a published version: the asset stays.
 8. Note any 429 or plan error from Mux and that the app showed the safe message.
+
+| Step | Question | Answer (works / differs / fails) | Details (error text, status codes) | Date and who |
+|---|---|---|---|---|
+| 1 | Test-asset direct upload works? | | | |
+| 2 | Webhook shapes match the fixtures? | | | |
+| 3 | Captions appear, transcript download works, stored-video cap and its error? | | | |
+| 4 | 403 for no, expired and wrong token; 200 with a fresh one; signed-only; RS256 signer accepted? | | | |
+| 5 | CSP violations still logged | | | |
+| 6 | Resume after offline and after reload? | | | |
+| 7 | Asset deleted, shared asset kept? | | | |
+| 8 | 429 or plan error shown safely? | | | |
 
 ## Deployment (Hostinger)
 - Node.js web app from this repository, Node 22, framework Express (or Other).
