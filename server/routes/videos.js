@@ -1,13 +1,26 @@
 import { Router } from 'express';
 import { loadAccess } from '../middleware/content.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { enqueue } from '../jobs.js';
 import { audit } from '../services/audit.js';
 import { contentAccess } from '../services/permissions.js';
 import { assertRoomForVideo, storedVideoCount, videoJson } from '../services/videos.js';
+import { toId } from '../validate.js';
 
 const notSetUp = (res) => res.status(503).json({ error: 'Video is not set up on this server.' });
 const alreadyHasVideo = (res) => res.status(409).json({ error: 'This version already has a video. Delete it first.' });
 const readVideo = async (db, id) => (await db.query('SELECT * FROM videos WHERE id = ?', [id]))[0];
+const SEGMENT_TEXT_MAX = 2000;
+
+async function transcriptOf(db, videoId) {
+  const [video] = await db.query('SELECT transcript_status, transcript_checked_at FROM videos WHERE id = ?', [videoId]);
+  const segments = await db.query('SELECT id, position, start_ms, end_ms, text FROM transcript_segments WHERE video_id = ? ORDER BY position', [videoId]);
+  return {
+    status: video.transcript_status,
+    checked: Boolean(video.transcript_checked_at),
+    segments: segments.map((s) => ({ id: s.id, position: s.position, startMs: s.start_ms, endMs: s.end_ms, text: s.text })),
+  };
+}
 
 export function videosRouter({ db, config, video }) {
   const router = Router();
@@ -57,6 +70,45 @@ export function videosRouter({ db, config, video }) {
       return res.status(409).json({ error: 'This upload is no longer waiting. Check the video status instead.' });
     }
     return res.json({ uploadUrl: upload.url });
+  });
+
+  router.get('/:id/transcript', loadAccess('video'), async (req, res) => res.json(await transcriptOf(db, req.access.videoId)));
+
+  router.put('/:id/transcript', loadAccess('video'), async (req, res) => {
+    const { segments, checked } = req.body ?? {};
+    if (!Array.isArray(segments) || segments.length > 5000) return res.status(400).json({ error: 'segments must be a list.' });
+    if (checked !== undefined && typeof checked !== 'boolean') return res.status(400).json({ error: 'checked must be true or false.' });
+    const edits = [];
+    for (const s of segments) {
+      const id = toId(s?.id);
+      const text = typeof s?.text === 'string' ? s.text.replace(/\s+/g, ' ').trim() : '';
+      if (!id || !text || text.length > SEGMENT_TEXT_MAX || edits.some((e) => e.id === id)) {
+        return res.status(400).json({ error: `Each segment needs its id once and text of 1 to ${SEGMENT_TEXT_MAX} characters.` });
+      }
+      edits.push({ id, text });
+    }
+    const [video] = await db.query('SELECT transcript_status FROM videos WHERE id = ?', [req.access.videoId]);
+    if (video.transcript_status !== 'ready') return res.status(409).json({ error: 'The transcript is not ready yet.' });
+    if (edits.length) {
+      const own = await db.query(`SELECT id FROM transcript_segments WHERE video_id = ? AND id IN (${edits.map(() => '?').join(',')})`, [req.access.videoId, ...edits.map((e) => e.id)]);
+      if (own.length !== edits.length) return res.status(400).json({ error: 'A segment does not belong to this transcript.' });
+    }
+    await db.transaction(async (tx) => {
+      for (const e of edits) await tx.query('UPDATE transcript_segments SET text = ? WHERE id = ? AND video_id = ?', [e.text, e.id, req.access.videoId]);
+      if (checked !== undefined) await tx.query(`UPDATE videos SET transcript_checked_at = ${checked ? 'UTC_TIMESTAMP(3)' : 'NULL'} WHERE id = ?`, [req.access.videoId]);
+      await audit(tx, req.auth.user.id, 'transcript.edit', 'video', req.access.videoId, { segmentsChanged: edits.length, ...(checked === undefined ? {} : { checked }) });
+    });
+    return res.json(await transcriptOf(db, req.access.videoId));
+  });
+
+  router.post('/:id/transcript/retry', loadAccess('video'), async (req, res) => {
+    const [video] = await db.query('SELECT transcript_status FROM videos WHERE id = ?', [req.access.videoId]);
+    if (video.transcript_status !== 'failed') return res.status(409).json({ error: 'Only a failed transcript can be tried again.' });
+    await db.transaction(async (tx) => {
+      await tx.query("UPDATE videos SET transcript_status = 'pending' WHERE id = ?", [req.access.videoId]);
+      await enqueue(tx, 'fetch_transcript', { videoId: req.access.videoId });
+    });
+    return res.json({ video: videoJson(await readVideo(db, req.access.videoId)) });
   });
 
   router.delete('/:id', loadAccess('video'), async (req, res) => {

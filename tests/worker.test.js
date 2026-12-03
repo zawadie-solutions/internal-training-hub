@@ -50,6 +50,18 @@ describe('worker (spec section 11)', () => {
     expect(await statuses()).toEqual(['done', 'queued']);
   });
 
+  test('passes the database and the attempt number to a handler', async () => {
+    await enqueue(db, 'twice');
+    const seen = [];
+    let thrown = false;
+    const handlers = { twice: async (_payload, context) => { seen.push(context); if (!thrown) { thrown = true; throw new Error('once'); } } };
+    await runWorker({ db, handlers });
+    await db.query('UPDATE jobs SET run_after = UTC_TIMESTAMP(3)');
+    await runWorker({ db, handlers });
+    expect(seen.map((c) => c.attempt)).toEqual([1, 2]);
+    expect(seen[0].db).toBe(db);
+  });
+
   test('forgets runs older than 30 days', async () => {
     await db.query('INSERT INTO worker_runs (started_at) VALUES (UTC_TIMESTAMP(3) - INTERVAL 31 DAY)');
     await runWorker({ db, handlers: {} });

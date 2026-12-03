@@ -15,7 +15,7 @@ export async function runWorker({ db, handlers, budgetMs = 4 * 60_000, now = Dat
     if (!job) break;
     try {
       if (!Object.hasOwn(handlers, job.type)) throw new Error(`No handler for job type "${job.type}"`);
-      await handlers[job.type](job.payload, { db });
+      await handlers[job.type](job.payload, { db, attempt: job.attempts });
       await complete(db, job.id, workerId);
       done += 1;
     } catch (err) {

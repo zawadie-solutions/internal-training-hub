@@ -1,0 +1,90 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { reconcileVideosHandler } from '../server/handlers/reconcileVideos.js';
+import { createTestApp } from './helpers/app.js';
+import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+
+let t, courseId;
+beforeAll(async () => {
+  t = await createTestApp();
+  const w = await seedWorld(t.db);
+  courseId = await createCourse(t.db, w.teamA.id);
+});
+afterAll(async () => { await t?.drop(); });
+beforeEach(async () => {
+  await t.db.query('DELETE FROM lessons');
+  await t.db.query('DELETE FROM jobs');
+  t.video.assets.clear();
+  t.video.uploadsById.clear();
+  t.video.calls.length = 0;
+});
+
+const stuck = async (cols) => {
+  const { versionId } = await createLesson(t.db, courseId);
+  const names = Object.keys(cols);
+  const row = await t.db.query(`INSERT INTO videos (lesson_version_id, ${names.join(', ')}) VALUES (?, ${names.map(() => '?').join(', ')})`, [versionId, ...Object.values(cols)]);
+  await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [row.insertId]);
+  return row.insertId;
+};
+const reconcile = () => reconcileVideosHandler({ video: t.video })({}, { db: t.db });
+const get = async (id) => (await t.db.query('SELECT * FROM videos WHERE id = ?', [id]))[0];
+
+describe('reconcile_videos job (spec section 8: a missed webhook)', () => {
+  test('a video whose events never arrived becomes ready, with its caption download queued', async () => {
+    const id = await stuck({ mux_upload_id: 'up_1', status: 'uploading' });
+    t.video.uploadsById.set('up_1', { id: 'up_1', status: 'asset_created', assetId: 'as_1', url: null });
+    t.video.assets.set('as_1', { id: 'as_1', status: 'ready', passthrough: String(id), uploadId: 'up_1', durationSeconds: 30, playbackId: 'pb_1', errorMessage: null,
+      tracks: [{ id: 'tr_1', type: 'text', status: 'ready', textSource: 'generated_vod' }] });
+    await reconcile();
+    expect(await get(id)).toMatchObject({ status: 'ready', mux_asset_id: 'as_1', mux_playback_id: 'pb_1', mux_track_id: 'tr_1', transcript_status: 'pending' });
+    expect((await t.db.query("SELECT payload FROM jobs WHERE type = 'fetch_transcript'")).map((j) => JSON.parse(j.payload))).toEqual([{ videoId: id }]);
+  });
+
+  test('an upload that timed out or was cancelled is marked errored with a plain message', async () => {
+    const id = await stuck({ mux_upload_id: 'up_2', status: 'uploading' });
+    t.video.uploadsById.set('up_2', { id: 'up_2', status: 'timed_out', assetId: null, url: null });
+    await reconcile();
+    expect(await get(id)).toMatchObject({ status: 'errored' });
+    expect((await get(id)).error_message).toMatch(/upload/i);
+  });
+
+  test('a processing video whose asset errored, or vanished, is marked errored', async () => {
+    const a = await stuck({ mux_asset_id: 'as_err', status: 'processing' });
+    const b = await stuck({ mux_asset_id: 'as_gone', status: 'processing' });
+    t.video.assets.set('as_err', { id: 'as_err', status: 'errored', passthrough: String(a), uploadId: null, durationSeconds: null, playbackId: null, errorMessage: 'Bad codec', tracks: [] });
+    await reconcile();
+    expect(await get(a)).toMatchObject({ status: 'errored', error_message: 'Bad codec' });
+    expect(await get(b)).toMatchObject({ status: 'errored' });
+  });
+
+  test('a ready video whose transcript never started is nudged: the caption track is found and downloaded', async () => {
+    const id = await stuck({ mux_asset_id: 'as_3', mux_playback_id: 'pb_3', status: 'ready', transcript_status: 'pending' });
+    t.video.assets.set('as_3', { id: 'as_3', status: 'ready', passthrough: String(id), uploadId: null, durationSeconds: 5, playbackId: 'pb_3', errorMessage: null,
+      tracks: [{ id: 'tr_3', type: 'text', status: 'ready', textSource: 'generated_vod' }] });
+    await reconcile();
+    expect(await get(id)).toMatchObject({ mux_track_id: 'tr_3' });
+    expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(1);
+  });
+
+  test('leaves recent videos and finished ones alone, and only looks at a bounded number each run', async () => {
+    const fresh = await stuck({ mux_upload_id: 'up_new', status: 'uploading' });
+    await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) WHERE id = ?', [fresh]);
+    const done = await stuck({ mux_asset_id: 'as_done', status: 'ready', transcript_status: 'ready' });
+    await reconcile();
+    expect(t.video.calls.filter((c) => c.name !== 'transcriptUrl')).toHaveLength(0);
+    expect((await get(done)).status).toBe('ready');
+    for (let i = 0; i < 25; i += 1) await stuck({ mux_asset_id: `as_many_${i}`, status: 'processing' });
+    t.video.calls.length = 0;
+    await reconcile();
+    expect(t.video.callsTo('getAsset').length).toBeLessThanOrEqual(20);
+  });
+
+  test('one failing Mux call does not stop the others', async () => {
+    const a = await stuck({ mux_asset_id: 'as_x', status: 'processing' });
+    const b = await stuck({ mux_asset_id: 'as_y', status: 'processing' });
+    t.video.failNext('getAsset', new Error('boom'));
+    t.video.assets.set('as_y', { id: 'as_y', status: 'ready', passthrough: String(b), uploadId: null, durationSeconds: 1, playbackId: 'pb_y', errorMessage: null, tracks: [] });
+    await reconcile();
+    expect((await get(a)).status).toBe('processing');
+    expect((await get(b)).status).toBe('ready');
+  });
+});
