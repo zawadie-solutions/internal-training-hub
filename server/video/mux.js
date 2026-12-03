@@ -64,7 +64,8 @@ export function createMuxVideo(config, { client } = {}) {
     : Buffer.from(signingPrivateKey, 'base64').toString('utf8'));
   const AUDIENCE = { video: 'v', thumbnail: 't', storyboard: 's' };
   const sign = (playbackId, durationSeconds, type) => {
-    const hours = Math.max(2, Math.ceil((Number(durationSeconds) + 3600) / 3600));
+    const length = Number(durationSeconds);
+    const hours = Math.max(2, Math.ceil(((Number.isFinite(length) ? length : 0) + 3600) / 3600));
     const exp = Math.floor(Date.now() / 1000) + hours * 3600;
     const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const input = `${encode({ alg: 'RS256', typ: 'JWT', kid: signingKeyId })}.${encode({ sub: playbackId, aud: AUDIENCE[type], exp, kid: signingKeyId })}`;

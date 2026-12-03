@@ -8,6 +8,7 @@ import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
 import { lessonsRouter } from './routes/lessons.js';
 import { materialsRouter } from './routes/materials.js';
+import { playbackRouter } from './routes/playback.js';
 import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
 import { versionsRouter } from './routes/versions.js';
@@ -55,6 +56,7 @@ export function createApp({ db, config, storage, clientDir, video }) {
   app.locals.video = video; // for the content routers added in later tasks
   app.use('/api/courses', coursesRouter({ db }));
   app.use('/api/lessons', versionsRouter({ db, config, video })); // before lessonsRouter: its /:id/versions paths come first
+  app.use('/api/lessons', playbackRouter({ db, video })); // before lessonsRouter, like versionsRouter
   app.use('/api/lessons', lessonsRouter({ db }));
   app.use('/api/videos', videosRouter({ db, config, video }));
   app.use('/api/materials', materialsRouter({ db, config }));

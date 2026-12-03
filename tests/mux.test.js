@@ -139,6 +139,16 @@ describe('signed playback (spec section 8)', () => {
     expect(short).toBeLessThan(now + 3 * 3600);
   });
 
+  test('a missing or non-finite duration still gets a finite expiry of at least 2 hours', async () => {
+    const video = createMuxVideo(config());
+    const now = Math.floor(Date.now() / 1000);
+    for (const bad of [null, undefined, NaN, Infinity, 'abc']) {
+      const { payload } = decode((await video.signPlayback('pb_1', bad)).playback);
+      expect(Number.isFinite(payload.exp)).toBe(true);
+      expect(payload.exp).toBeGreaterThanOrEqual(now + 2 * 3600 - 5);
+    }
+  });
+
   test('the transcript URL is a signed .vtt address on stream.mux.com', async () => {
     const url = new URL(await createMuxVideo(config()).transcriptUrl('pb_1', 'tr_1'));
     expect(url.origin + url.pathname).toBe('https://stream.mux.com/pb_1/text/tr_1.vtt');
