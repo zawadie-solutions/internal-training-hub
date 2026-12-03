@@ -4,7 +4,9 @@ import express from 'express';
 import helmet from 'helmet';
 import { loadSession, verifyCsrf, verifyOrigin } from './middleware/auth.js';
 import { authRouter } from './routes/auth.js';
+import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
+import { lessonsRouter } from './routes/lessons.js';
 import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
 import { createSessions } from './services/sessions.js';
@@ -30,6 +32,9 @@ export function createApp({ db, config, storage, clientDir }) {
   app.use('/api/auth', authRouter({ db, config, sessions }));
   app.use('/api/users', usersRouter({ db, config }));
   app.use('/api/teams', teamsRouter({ db }));
+  app.locals.db = db;
+  app.use('/api/courses', coursesRouter({ db }));
+  app.use('/api/lessons', lessonsRouter({ db }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {
