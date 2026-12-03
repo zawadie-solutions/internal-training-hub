@@ -1,3 +1,4 @@
+import { enqueue } from '../jobs.js';
 import { applyAsset } from '../services/videoEvents.js';
 
 const STUCK_AFTER_MINUTES = 10;
@@ -8,7 +9,7 @@ const PER_RUN = 20;                    // Mux rate limits: never sweep the whole
 export function reconcileVideosHandler({ video }) {
   return async (_payload, { db }) => {
     const rows = await db.query(
-      `SELECT id, mux_upload_id, mux_asset_id, status, transcript_status, created_at < UTC_TIMESTAMP(3) - INTERVAL ? HOUR AS old FROM videos
+      `SELECT id, mux_upload_id, mux_asset_id, mux_track_id, status, transcript_status, created_at < UTC_TIMESTAMP(3) - INTERVAL ? HOUR AS old FROM videos
        WHERE updated_at < UTC_TIMESTAMP(3) - INTERVAL ? MINUTE
          AND (status IN ('uploading', 'processing') OR (status = 'ready' AND transcript_status = 'pending'))
        ORDER BY updated_at LIMIT ${PER_RUN}`, [NO_CAPTIONS_AFTER_HOURS, STUCK_AFTER_MINUTES]);
@@ -42,6 +43,12 @@ async function examine(db, video, row) {
     return;
   }
   await applyAsset(db, { ...asset, passthrough: asset.passthrough ?? String(row.id) });
+  if (row.status === 'ready' && row.transcript_status === 'pending' && row.mux_track_id) {
+    // The caption track is known and the video has been pending for the whole stuck window: if no fetch_transcript job
+    // is open for it (queued or running), the job was lost. Queue it again, never a second one while one is open.
+    const open = await db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript' AND status IN ('queued', 'running') AND payload = ? LIMIT 1", [JSON.stringify({ videoId: row.id })]);
+    if (!open.length) await enqueue(db, 'fetch_transcript', { videoId: row.id });
+  }
   if (row.status === 'ready' && row.transcript_status === 'pending' && Number(row.old)) {
     // Still no generated caption track a day later: show the failure and the retry button instead of waiting forever.
     await db.query(

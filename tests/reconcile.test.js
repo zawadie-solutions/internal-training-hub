@@ -103,19 +103,37 @@ describe('reconcile_videos job (spec section 8: a missed webhook)', () => {
     }
   });
 
+  test('a pending video with a known caption track and no open job (a lost job) is re-queued once, and not again while that job is open', async () => {
+    const id = await stuck({ mux_asset_id: 'as_l', mux_playback_id: 'pb_l', mux_track_id: 'tr_l', status: 'ready', transcript_status: 'pending' });
+    t.video.assets.set('as_l', { id: 'as_l', status: 'ready', passthrough: String(id), uploadId: null, durationSeconds: 5, playbackId: 'pb_l', errorMessage: null,
+      tracks: [{ id: 'tr_l', type: 'text', status: 'ready', textSource: 'generated_vod' }] });
+    await reconcile();
+    const open = () => t.db.query("SELECT payload FROM jobs WHERE type = 'fetch_transcript' AND status IN ('queued', 'running')");
+    expect(await open()).toEqual([{ payload: JSON.stringify({ videoId: id }) }]);
+    await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [id]);
+    await reconcile();
+    expect(await open()).toHaveLength(1);
+    // a job for another video does not count as this video's job
+    await t.db.query('DELETE FROM jobs');
+    await t.db.query("INSERT INTO jobs (type, payload) VALUES ('fetch_transcript', ?)", [JSON.stringify({ videoId: id + 100 })]);
+    await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [id]);
+    await reconcile();
+    expect(await open()).toHaveLength(2);
+  });
+
   test('a pending video with a known caption track is not queued again by a second run or a repeated event', async () => {
     const id = await stuck({ mux_asset_id: 'as_k', mux_playback_id: 'pb_k', mux_track_id: 'tr_k', status: 'ready', transcript_status: 'pending' });
     const asset = { id: 'as_k', status: 'ready', passthrough: String(id), uploadId: null, durationSeconds: 5, playbackId: 'pb_k', errorMessage: null,
       tracks: [{ id: 'tr_k', type: 'text', status: 'ready', textSource: 'generated_vod' }] };
     t.video.assets.set('as_k', asset);
-    await reconcile();
+    await reconcile();                                       // no job existed: this run re-queues it (once)
     await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [id]);
     await reconcile();
     await applyAsset(t.db, asset);
     await handleMuxEvent(t.db, { type: 'video.asset.track.ready', data: { id: 'tr_k', asset_id: 'as_k', text_source: 'generated_vod' } });
-    expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(0);
-    await handleMuxEvent(t.db, { type: 'video.asset.track.ready', data: { id: 'tr_new', asset_id: 'as_k', text_source: 'generated_vod' } });
     expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(1);
+    await handleMuxEvent(t.db, { type: 'video.asset.track.ready', data: { id: 'tr_new', asset_id: 'as_k', text_source: 'generated_vod' } });
+    expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(2);
   });
 
   test('a ready video with no caption track after 24 hours fails its transcript and is not selected again', async () => {

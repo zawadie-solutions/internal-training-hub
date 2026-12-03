@@ -62,6 +62,28 @@ describe('fetch_transcript job (FR-DOC-03)', () => {
     expect((await state()).transcript_status).toBe('failed');
   });
 
+  test('a duplicate job that exhausts its retries cannot flip a ready transcript to failed', async () => {
+    await run(okFetch());
+    expect((await state()).transcript_status).toBe('ready');
+    await t.db.query("UPDATE videos SET transcript_checked_at = NULL WHERE id = ?", [videoId]);
+    const bad = vi.fn(async () => ({ ok: false, status: 503, text: async () => '' }));
+    await expect(run(bad, MAX_RETRIES + 1)).rejects.toThrow(/503/);
+    expect((await state()).transcript_status).toBe('ready');
+  });
+
+  test('a stuck pending or failed status is repaired to ready when the transcript was edited or checked meanwhile', async () => {
+    await run(okFetch());
+    for (const status of ['pending', 'failed']) {
+      await t.db.query("UPDATE videos SET transcript_status = ?, transcript_edited_at = UTC_TIMESTAMP(3), transcript_checked_at = NULL WHERE id = ?", [status, videoId]);
+      await run(okFetch('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSomething else\n'));
+      expect((await state()).transcript_status, `edited, was ${status}`).toBe('ready');
+      expect((await segments()).map((s) => s.text)).toEqual(['Open the file', 'Click Verify']);
+    }
+    await t.db.query("UPDATE videos SET transcript_status = 'failed', transcript_edited_at = NULL, transcript_checked_at = UTC_TIMESTAMP(3) WHERE id = ?", [videoId]);
+    await run(okFetch());
+    expect((await state()).transcript_status).toBe('ready');
+  });
+
   test('the error message, the stored job error and the log name no token or URL', async () => {
     const bad = vi.fn(async () => { throw new Error('fetch failed for https://stream.example/pb/text/tr.vtt?token=SECRET'); });
     const error = await run(bad).catch((e) => e);
