@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import Icon from '../components/Icon.jsx';
+import ConfirmDialog from '../components/lesson/ConfirmDialog.jsx';
 import LessonPreview from '../components/lesson/LessonPreview.jsx';
 import MaterialsPanel from '../components/lesson/MaterialsPanel.jsx';
 import PublishBar from '../components/lesson/PublishBar.jsx';
@@ -25,7 +26,7 @@ function pickVersion(lesson, wanted) {
     ?? lesson.versions[0])?.id ?? null;
 }
 
-function DetailsCard({ lessonId, version, onChanged }) {
+function DetailsCard({ lessonId, version, onChanged, onGuard }) {
   const editable = version.status === 'draft';
   const [title, setTitle] = useState(version.title);
   const [summary, setSummary] = useState(version.summary ?? '');
@@ -35,6 +36,10 @@ function DetailsCard({ lessonId, version, onChanged }) {
 
   const dirty = editable && (title !== version.title || summary !== (version.summary ?? ''));
   useUnsavedWarning(dirty);
+  useEffect(() => {
+    onGuard('details', dirty);
+    return () => onGuard('details', false);
+  }, [dirty, onGuard]);
 
   async function onSubmit(event) {
     event.preventDefault();
@@ -43,9 +48,12 @@ function DetailsCard({ lessonId, version, onChanged }) {
     setError('');
     setSaved('');
     try {
-      await api(`/lessons/${lessonId}/versions/${version.id}`, { method: 'PATCH', body: { title, summary } });
-      await onChanged();
+      const { version: saved } = await api(`/lessons/${lessonId}/versions/${version.id}`, { method: 'PATCH', body: { title, summary } });
+      // The server trims; show (and compare with) what it stored, so "unsaved changes" clears.
+      setTitle(saved.title);
+      setSummary(saved.summary ?? '');
       setSaved('Details saved.');
+      await onChanged();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -93,10 +101,11 @@ const TABS = [{ id: 'edit', label: 'Edit' }, { id: 'preview', label: 'Preview' }
 
 function Tabs({ tab, onTab }) {
   function onKey(event) {
-    const dir = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!dir) return;
+    const at = TABS.findIndex((t) => t.id === tab);
+    const target = { ArrowRight: (at + 1) % TABS.length, ArrowLeft: (at - 1 + TABS.length) % TABS.length, Home: 0, End: TABS.length - 1 }[event.key];
+    if (target === undefined) return;
     event.preventDefault();
-    const next = TABS[(TABS.findIndex((t) => t.id === tab) + dir + TABS.length) % TABS.length].id;
+    const next = TABS[target].id;
     onTab(next);
     document.getElementById(`tab-${next}`)?.focus();
   }
@@ -129,15 +138,23 @@ export default function LessonEditor() {
   const [search, setSearch] = useSearchParams();
   const [lesson, setLesson] = useState(null);
   const [course, setCourse] = useState(null);
-  const [version, setVersion] = useState(null);
+  const [version, setVersion] = useState(null); // the version on screen; it stays while the next one loads
   const [error, setError] = useState('');
   const [versionError, setVersionError] = useState('');
+  const [switchError, setSwitchError] = useState('');
   const [denied, setDenied] = useState(false);
   const [tab, setTab] = useState('edit');
+  const [guards, setGuards] = useState({}); // details / transcript: unsaved edits; upload: a video is being sent
+  const [pendingSwitch, setPendingSwitch] = useState(null);
   const lessonSeq = useRef(0);
   const versionSeq = useRef(0);
+  const shownId = useRef(null);
 
   const selectedId = lesson ? pickVersion(lesson, search.get('version')) : null;
+  const setGuard = useCallback((key, value) => setGuards((g) => (g[key] === value ? g : { ...g, [key]: value })), []);
+  const unsaved = !!(guards.details || guards.transcript);
+  const uploading = !!guards.upload;
+  const switching = !!version && version.id !== selectedId;
 
   const loadLesson = useCallback(async () => {
     const mine = ++lessonSeq.current;
@@ -160,21 +177,29 @@ export default function LessonEditor() {
     try {
       const { version: result } = await api(`/lessons/${lessonId}/versions/${versionId}`);
       if (mine !== versionSeq.current) return;
+      shownId.current = result.id;
       setVersion(result);
       setVersionError('');
+      setSwitchError('');
     } catch (err) {
       if (mine !== versionSeq.current) return;
-      if (err instanceof ApiError && [403, 404].includes(err.status)) setDenied(true);
-      else setVersionError(err.message);
+      if (err instanceof ApiError && [403, 404].includes(err.status)) { setDenied(true); return; }
+      if (shownId.current) {
+        // A version is on screen: keep it, say what failed and put the Version select back on it.
+        setSwitchError(err.message);
+        setSearch({ version: String(shownId.current) }, { replace: true });
+      } else setVersionError(err.message);
     }
-  }, [lessonId]);
+  }, [lessonId, setSearch]);
 
   useEffect(() => {
     setLesson(null);
     setCourse(null);
     setVersion(null);
+    shownId.current = null;
     setDenied(false);
     setError('');
+    setGuards({});
     if (allowed) loadLesson();
     return () => { lessonSeq.current += 1; versionSeq.current += 1; };
   }, [allowed, loadLesson]);
@@ -187,18 +212,22 @@ export default function LessonEditor() {
     return () => { cancelled = true; };
   }, [lesson?.courseId]);
 
-  useEffect(() => {
-    setVersion((v) => (v && v.id === selectedId ? v : null));
-    if (selectedId) loadVersion(selectedId);
-  }, [selectedId, loadVersion]);
+  useEffect(() => { if (selectedId) loadVersion(selectedId); }, [selectedId, loadVersion]);
 
   const refresh = useCallback(() => Promise.all([loadLesson(), loadVersion(selectedId)]), [loadLesson, loadVersion, selectedId]);
   const reloadVersionOnly = useCallback(() => loadVersion(selectedId), [loadVersion, selectedId]);
   const select = useCallback((id) => {
     setSearch(id ? { version: String(id) } : {}, { replace: false });
   }, [setSearch]);
+  // A person asked to change version: unsaved edits are not thrown away without asking.
+  const requestSelect = useCallback((id) => {
+    if (String(id) === String(selectedId)) return;
+    if (unsaved) setPendingSwitch(id);
+    else select(id);
+  }, [selectedId, unsaved, select]);
   const afterRemoved = useCallback(async () => {
     setVersion(null);
+    shownId.current = null;
     versionSeq.current += 1; // the deleted version must not be loaded again
     setSearch({}, { replace: true });
     await loadLesson();
@@ -231,35 +260,57 @@ export default function LessonEditor() {
             {lesson.publishedVersionId && lesson.publishedVersionId !== version.id && <span className="text-xs">Learners see a different version.</span>}
           </p>
         </div>
-        <div>
+        <div className="max-w-xs">
           <label htmlFor="version-select" className={labelClass}>Version</label>
-          <select id="version-select" value={selectedId} onChange={(e) => select(e.target.value)} className={`${inputClass} min-w-[11rem]`}>
+          <select
+            id="version-select"
+            value={selectedId}
+            onChange={(e) => requestSelect(e.target.value)}
+            disabled={uploading}
+            aria-describedby="version-note"
+            className={`${inputClass} min-w-[11rem]`}
+          >
             {lesson.versions.map((v) => <option key={v.id} value={v.id}>Version {v.versionNo}, {WORDS[v.status]}</option>)}
           </select>
+          <p id="version-note" role="status" className="mt-1 min-h-4 text-xs text-ink-soft">
+            {uploading ? 'Switching versions is paused while a video upload is running.' : switching ? 'Loading version…' : ''}
+          </p>
         </div>
       </div>
+      {switchError && <p role="alert" className="mb-4 rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">Could not open that version: {switchError}</p>}
 
       <Tabs tab={tab} onTab={setTab} />
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      {/* While the next version loads the current one stays on screen, but cannot be used (inert), so nothing acts on the wrong version. */}
+      <div aria-busy={switching} inert={switching} className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-6">
           {/* The edit panel stays mounted (hidden) on the Preview tab, so a running video upload is not cut off. */}
-          <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" hidden={tab !== 'edit'} className="space-y-6">
-            <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} />
-            <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} />
-            <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} />
+          <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" tabIndex={0} hidden={tab !== 'edit'} className="space-y-6">
+            <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
             <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} />
           </div>
-          {tab === 'preview' && (
-            <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview">
-              <LessonPreview lesson={lesson} version={version} />
-            </div>
-          )}
+          <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" tabIndex={0} hidden={tab !== 'preview'}>
+            {tab === 'preview' && <LessonPreview lesson={lesson} version={version} />}
+          </div>
         </div>
         <div className="min-w-0 lg:sticky lg:top-4">
-          <PublishBar lesson={lesson} version={version} onChanged={refresh} onSelect={select} onRemoved={afterRemoved} />
+          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} onChanged={refresh} onSelect={select} onOpen={requestSelect} onRemoved={afterRemoved} />
         </div>
       </div>
+
+      {pendingSwitch && (
+        <ConfirmDialog
+          title="Switch version?"
+          confirmLabel="Discard changes and switch"
+          busyLabel="Switching…"
+          onConfirm={() => { const id = pendingSwitch; setPendingSwitch(null); select(id); }}
+          onClose={() => setPendingSwitch(null)}
+        >
+          <p>You have changes that are not saved{guards.details ? ' in the details' : ''}{guards.details && guards.transcript ? ' and' : ''}{guards.transcript ? ' in the transcript' : ''}. Switching version discards them.</p>
+        </ConfirmDialog>
+      )}
     </>
   );
 }
