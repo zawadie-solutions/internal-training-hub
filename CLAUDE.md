@@ -6,7 +6,7 @@ Internal Training Hub: a private web app for Zawadie Solutions where new employe
 
 ## Current state
 
-**Milestone: M2 Accounts, built and merged into `main`.** M1 (plan tasks 1 to 8) is merged too. Do not start M3 until the developer says so.
+**Milestone: M3 Content, built on branch `m3-content`, waiting for developer review** (plan `docs/plans/2026-12-02-m3-content.md`; its Step 4, the real Mux check, is a checklist in `README.md` that needs the developer's Mux Development environment). M1 and M2 are merged into `main`. Do not start M4 until the developer has reviewed M3 and says so.
 
 **Deployment (developer decision, 2 December):** the app is developed and run on localhost (`npm run dev:api`, http://localhost:3000) and uploaded to Hostinger only after the whole app is complete. M1 plan task 9 (the hPanel checks: health live, cron running, uploads surviving a redeploy) is therefore postponed to that upload. Until then the Hostinger limits in the spec (120 second requests, 120 processes, cron rules, redeploy overwriting `hbuilds/`) are assumptions, not proven, so keep following them. Do not push or deploy unless the developer asks.
 
@@ -64,7 +64,8 @@ npm run worker      # one cron run
 - Video never passes through the server. The browser uploads straight to Mux using a server-created direct upload; webhooks at `POST /api/webhooks/mux` (signature checked on the raw body, event IDs stored, slow work queued) update status, and a reconcile job covers missed events. Playback is signed only, with tokens issued after a permission check.
 - Documents and screenshots live in `UPLOAD_DIR`, shared by app and worker, outside `hbuilds/` and `public_html/` because every push redeploys and overwrites them. They are served only through authenticated routes.
 - Sessions are a random cookie value whose keyed hash is the key in the `sessions` table (8 hour idle expiry, extended on use). Signed-in changes must carry the CSRF token returned by login and `GET /api/auth/me`, and any `Origin` header must be one of `allowedOrigins`. Invite and reset tokens are keyed hashes, single use, and the emailed link keeps the token after `#`. Emails are `send_email` jobs (`server/handlers/`); with no SMTP settings, development writes them to `UPLOAD_DIR/dev-mail`. `SESSION_SECRET` is the hashing key.
-- Mux and OpenAI each sit behind one module (`server/video/`, `server/ai/`).
+- Mux and OpenAI each sit behind one module (`server/video/`, `server/ai/`). The Mux adapter (`server/video/mux.js`) is optional locally (no `MUX_TOKEN_ID`: video endpoints answer 503), required in production (all five `MUX_*`; `MUX_TEST_ASSETS=true` refused) and replaced by a fake (`tests/helpers/fakeVideo.js`) in tests. Our RS256 playback signer puts `kid` in header and payload (unconfirmed against real Mux).
+- The Mux webhook route is mounted before the JSON parser (raw body for the signature) and stores event IDs. Documents and screenshots are in `UPLOAD_DIR/materials` under random names and are served only by `/api/materials/:id/download`, with `nosniff` and a sandbox policy. `scripts/worker.js` schedules `reconcile_videos` (10 minutes) and `cleanup` (daily) itself, only if none is queued or running. With Mux set up the CSP adds `style-src-elem 'self' 'unsafe-inline'` only; `style-src` and `script-src` stay strict (the Mux Player still logs console errors for inline style attributes and the blocked Google Cast script; see roadmap Q12, Q13).
 - Configuration comes only from environment variables; startup fails with a clear message if a required one is missing. `.env.example` is committed with empty secrets.
 
 Planned layout:
@@ -75,7 +76,7 @@ server/            app, config, db, migrate, jobs, worker, storage
 server/routes/     one file per endpoint group (spec section 11)
 server/services/   permissions, auth, publishing, progress
 server/middleware/ session, CSRF, roles
-server/handlers/   job handlers (send_email)
+server/handlers/   job handlers (send_email, fetch_transcript, extract_document, reconcile_videos, cleanup)
 server/video/      Mux adapter
 server/ai/         V2 only
 scripts/           worker.js (cron), migrate.js
@@ -90,7 +91,9 @@ MySQL cannot roll back table changes, so write migration statements that are saf
 - Access is denied unless a rule allows it. The server checks session, role and ownership on every request (matrix in spec section 4); unassigned content returns 403 or 404. Every content endpoint needs cross-team and unassigned access tests.
 - A learner can open a course assigned directly or through a bundle; the earliest due date applies; revoking keeps progress.
 - Content is versioned (Draft, In review, Published, Archived). Learners see published versions only, and editing a published lesson creates a new draft. Transcripts, and in V2 AI descriptions and questions, may be corrected on a published version.
-- Versions may share media. Delete a file or Mux asset only when no version refers to it.
+- Versions may share media: a new draft copies the video row and material rows (same Mux asset, same stored file). Delete a file or Mux asset only when no row refers to it.
+- Content endpoints (M3): answer 404 for anything the person may not manage and 403 for a role that never may (learners, until M4). "Own teams" for a lead means teams they lead. One rule lives in `server/services/permissions.js`.
+- Publishing needs a title, a video or an SOP, a ready video if there is one, and a checked transcript if it has one; submit for review first. Transcripts may be corrected on a published version. Draft-changing routes call `lockDraftVersion` (`server/services/versionLock.js`); lock order is the lesson row, then the version row.
 - Completion belongs to a lesson version, and a lesson counts as complete if any version was completed. Lesson completion and course progress are computed in one function so every screen agrees.
 - The server merges watched ranges, caps them to video length and rejects growth faster than twice real time.
 - Invite and reset links are secrets: store tokens only as hashes, keep links out of logs and clear job payloads after sending.
