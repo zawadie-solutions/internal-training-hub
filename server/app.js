@@ -33,16 +33,19 @@ export function createApp({ db, config, storage, clientDir, video }) {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Mux Player and the Mux uploader need these hosts (hosts inferred from Mux's documentation, which has no CSP page;
-  // confirmed in a real browser at the M3 review). Nothing is added when Mux is not set up.
+  // Mux's documented content security policy (https://www.mux.com/docs/core/content-security-policy): HLS manifests and
+  // segments come from several *.mux.com hosts, posters from image.mux.com, direct uploads go to Google storage through
+  // a form post. The only wildcard is Mux's own domain, and nothing is added when Mux is not set up. Mux Data
+  // (*.litix.io) is deliberately NOT allowed: it is switched off with disableTracking, so its console errors are accepted.
   const mux = config.mux
     ? {
-        media: ['blob:', 'https://stream.mux.com'],
+        media: ['blob:', 'https://*.mux.com'],
         img: ['https://image.mux.com'],
-        connect: ['https://stream.mux.com', 'https://storage.googleapis.com'],
+        connect: ['https://*.mux.com', 'https://storage.googleapis.com'],
+        form: ['https://*.mux.com', 'https://storage.googleapis.com'],
         worker: ['blob:'],
       }
-    : { media: [], img: [], connect: [], worker: [] };
+    : { media: [], img: [], connect: [], form: [], worker: [] };
 
   app.use(helmet({
     contentSecurityPolicy: {
@@ -57,6 +60,7 @@ export function createApp({ db, config, storage, clientDir, video }) {
         mediaSrc: ["'self'", ...mux.media],
         imgSrc: ["'self'", 'data:', ...mux.img],
         connectSrc: ["'self'", ...mux.connect],
+        ...(mux.form.length ? { formAction: ["'self'", ...mux.form] } : {}),
         ...(mux.worker.length ? { workerSrc: ["'self'", ...mux.worker] } : {}),
         upgradeInsecureRequests: config.production ? [] : null,
       },

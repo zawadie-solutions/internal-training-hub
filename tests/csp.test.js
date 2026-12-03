@@ -18,17 +18,18 @@ describe('content security policy (spec section 12: allows Mux, nothing more)', 
     const policy = await policyOf(withMux);
     expect(directive(policy, 'media-src')).toMatch(/'self'/);
     expect(directive(policy, 'media-src')).toMatch(/blob:/);
-    expect(directive(policy, 'media-src')).toMatch(/https:\/\/stream\.mux\.com/);
-    expect(directive(policy, 'img-src')).toMatch(/https:\/\/image\.mux\.com/);
-    expect(directive(policy, 'img-src')).toMatch(/data:/);
-    expect(directive(policy, 'connect-src')).toMatch(/https:\/\/stream\.mux\.com/);
-    expect(directive(policy, 'connect-src')).toMatch(/https:\/\/storage\.googleapis\.com/);
-    expect(directive(policy, 'worker-src')).toMatch(/blob:/);
+    expect(directive(policy, 'media-src')).toBe("media-src 'self' blob: https://*.mux.com");
+    expect(directive(policy, 'img-src')).toBe("img-src 'self' data: https://image.mux.com");
+    expect(directive(policy, 'connect-src')).toBe("connect-src 'self' https://*.mux.com https://storage.googleapis.com");
+    expect(directive(policy, 'worker-src')).toBe("worker-src 'self' blob:");
+    expect(directive(policy, 'form-action')).toBe("form-action 'self' https://*.mux.com https://storage.googleapis.com");
+    expect(policy).not.toMatch(/litix/);
   });
 
   test('it stays strict: no wildcard host, no unsafe-eval, no unsafe-inline for scripts, default-src self, no framing', async () => {
     const policy = await policyOf(withMux);
-    expect(policy).not.toMatch(/\s\*[\s;]|https:\/\/\*(\s|;|$)/);
+    // The only wildcard is Mux's own domain (Mux's documented policy).
+    expect(policy.match(/[^\s;]*\*[^\s;]*/g).every((w) => w === 'https://*.mux.com')).toBe(true);
     expect(policy).not.toContain("'unsafe-eval'");
     expect(directive(policy, 'script-src')).not.toContain("'unsafe-inline'");
     expect(directive(policy, 'default-src')).toBe("default-src 'self'");
@@ -50,13 +51,15 @@ describe('content security policy (spec section 12: allows Mux, nothing more)', 
 });
 
 // Helmet's defaults use only 'self', 'none' and data:; nothing in them is unsafe-inline or unsafe-eval.
-const ALLOWED = new Set(["'self'", "'none'", 'blob:', 'data:', 'https://stream.mux.com', 'https://image.mux.com', 'https://storage.googleapis.com']);
+const ALLOWED = new Set(["'self'", "'none'", 'blob:', 'data:']);
+// Mux's documented content security policy page; only when Mux is set up.
+const MUX_ONLY = new Set(['https://*.mux.com', 'https://image.mux.com', 'https://storage.googleapis.com']);
 // Pairs of [directive, source]. 'unsafe-inline' is allowed only for <style> elements (style-src-elem), and only with Mux.
 const pairsOf = (policy) => policy.split(';').map((d) => d.trim()).filter(Boolean)
   .flatMap((d) => { const [name, ...sources] = d.split(/\s+/); return sources.map((s) => [name, s]); });
 const sourcesOf = (policy) => pairsOf(policy).map(([, s]) => s);
 const rejected = (policy, { mux }) => pairsOf(policy).filter(([name, s]) => !(
-  ALLOWED.has(s) || (s === "'unsafe-inline'" && name === 'style-src-elem' && mux)));
+  ALLOWED.has(s) || (MUX_ONLY.has(s) && mux) || (s === "'unsafe-inline'" && name === 'style-src-elem' && mux)));
 
 describe('content security policy: exact allow-list', () => {
   test('style-src is exactly self, with and without Mux', async () => {
@@ -84,7 +87,12 @@ describe('content security policy: exact allow-list', () => {
 
   test('the allow-list check would reject a wildcard host, an extra host, and unsafe-inline anywhere but style-src-elem with Mux', () => {
     const bad = (policy, mux = true) => rejected(policy, { mux }).length > 0;
-    expect(bad("img-src 'self' https://*.mux.com")).toBe(true);
+    expect(bad("img-src 'self' https://*.example.com")).toBe(true);
+    expect(bad("img-src 'self' https://*.litix.io")).toBe(true);
+    expect(bad("img-src 'self' *")).toBe(true);
+    expect(bad("img-src 'self' https://*.mux.com")).toBe(false);
+    expect(bad("img-src 'self' https://*.mux.com", false)).toBe(true);
+    expect(bad("img-src 'self' https://stream.mux.com")).toBe(true);
     expect(bad("connect-src 'self' https://evil.example")).toBe(true);
     expect(bad("style-src 'self' 'unsafe-inline'")).toBe(true);
     expect(bad("script-src 'self' 'unsafe-inline'")).toBe(true);
