@@ -5,6 +5,7 @@ import { useAuth } from '../auth.jsx';
 import Icon from '../components/Icon.jsx';
 import LessonPreview from '../components/lesson/LessonPreview.jsx';
 import PublishBar from '../components/lesson/PublishBar.jsx';
+import TranscriptPanel from '../components/lesson/TranscriptPanel.jsx';
 import VideoPanel from '../components/lesson/VideoPanel.jsx';
 import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
 import StatusWord from '../components/StatusWord.jsx';
@@ -245,6 +246,7 @@ export default function LessonEditor() {
           <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" hidden={tab !== 'edit'} className="space-y-6">
             <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} />
             <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} />
+            <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} />
           </div>
           {tab === 'preview' && (
             <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview">
