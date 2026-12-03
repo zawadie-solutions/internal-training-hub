@@ -15,7 +15,8 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
   const production = value('NODE_ENV') === 'production';
 
   const required = ['APP_URL', 'DB_HOST', 'DB_NAME', 'DB_USER', 'UPLOAD_DIR', 'SESSION_SECRET'];
-  if (production) required.push('DB_PASSWORD', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM');
+  const MUX_NAMES = ['MUX_TOKEN_ID', 'MUX_TOKEN_SECRET', 'MUX_WEBHOOK_SECRET', 'MUX_SIGNING_KEY_ID', 'MUX_SIGNING_PRIVATE_KEY'];
+  if (production) required.push('DB_PASSWORD', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM', ...MUX_NAMES);
   const missing = required.filter((name) => !value(name));
   if (missing.length) {
     throw new ConfigError(`Missing required environment variable(s): ${missing.join(', ')}. See .env.example.`);
@@ -42,6 +43,24 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
   if (replaced) throw new ConfigError(`UPLOAD_DIR must not be inside ${replaced}: Hostinger overwrites it on every deploy.`);
 
   if (value('SMTP_HOST') && !value('MAIL_FROM')) throw new ConfigError('MAIL_FROM is required when SMTP_HOST is set.');
+
+  let mux = null;
+  if (value('MUX_TOKEN_ID')) {
+    const missingMux = MUX_NAMES.filter((name) => !value(name));
+    if (missingMux.length) throw new ConfigError(`MUX_TOKEN_ID is set, so these are required too: ${missingMux.join(', ')}.`);
+    const testAssets = value('MUX_TEST_ASSETS') === 'true';
+    if (production && testAssets) throw new ConfigError('MUX_TEST_ASSETS must not be true in production: test videos are watermarked and last 10 seconds.');
+    mux = {
+      tokenId: value('MUX_TOKEN_ID'),
+      tokenSecret: value('MUX_TOKEN_SECRET'),
+      webhookSecret: value('MUX_WEBHOOK_SECRET'),
+      signingKeyId: value('MUX_SIGNING_KEY_ID'),
+      signingPrivateKey: value('MUX_SIGNING_PRIVATE_KEY'),
+      testAssets,
+    };
+  }
+  const maxVideosText = value('MUX_MAX_VIDEOS') || '10';
+  if (!/^\d+$/.test(maxVideosText)) throw new ConfigError('MUX_MAX_VIDEOS must be a whole number (0 means no limit).');
 
   return {
     production,
@@ -72,5 +91,7 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
       : null,
     // The browser addresses allowed to send changes. Vite's dev server is allowed only outside production.
     allowedOrigins: [new URL(appUrl).origin, ...(production ? [] : ['http://localhost:5173'])],
+    mux,
+    maxStoredVideos: Number(maxVideosText),
   };
 }

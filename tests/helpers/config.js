@@ -9,5 +9,7 @@ export const testConfig = (overrides = {}) => ({
   allowedEmailDomains: [],
   smtp: null,
   allowedOrigins: ['http://localhost:3000'],
+  mux: null,
+  maxStoredVideos: 10,
   ...overrides,
 });

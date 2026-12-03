@@ -27,7 +27,42 @@ describe('configuration (spec section 13)', () => {
       allowedEmailDomains: [],
       smtp: null,
       allowedOrigins: ['http://localhost:3000', 'http://localhost:5173'],
+      mux: null,
+      maxStoredVideos: 10,
     });
+  });
+
+  test('Mux is optional locally: no MUX_TOKEN_ID means no Mux and a default storage limit of 10', () => {
+    const config = load();
+    expect(config.mux).toBeNull();
+    expect(config.maxStoredVideos).toBe(10);
+  });
+
+  test('once MUX_TOKEN_ID is set, the other Mux values are required and named', () => {
+    expect(() => load({ MUX_TOKEN_ID: 'id' })).toThrow(/MUX_TOKEN_SECRET, MUX_WEBHOOK_SECRET, MUX_SIGNING_KEY_ID, MUX_SIGNING_PRIVATE_KEY/);
+    const mux = { MUX_TOKEN_ID: 'id', MUX_TOKEN_SECRET: 's', MUX_WEBHOOK_SECRET: 'w', MUX_SIGNING_KEY_ID: 'k', MUX_SIGNING_PRIVATE_KEY: 'cGVt' };
+    expect(load(mux).mux).toEqual({
+      tokenId: 'id', tokenSecret: 's', webhookSecret: 'w', signingKeyId: 'k', signingPrivateKey: 'cGVt', testAssets: false,
+    });
+    expect(load({ ...mux, MUX_TEST_ASSETS: 'true' }).mux.testAssets).toBe(true);
+  });
+
+  test('production requires every Mux value and refuses test assets', () => {
+    const base = {
+      NODE_ENV: 'production', APP_URL: 'https://training.example.com', DB_PASSWORD: 'x',
+      SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASSWORD: 'p', MAIL_FROM: 'Hub <hub@example.com>',
+    };
+    expect(() => load(base)).toThrow(/MUX_TOKEN_ID, MUX_TOKEN_SECRET, MUX_WEBHOOK_SECRET, MUX_SIGNING_KEY_ID, MUX_SIGNING_PRIVATE_KEY/);
+    const mux = { MUX_TOKEN_ID: 'id', MUX_TOKEN_SECRET: 's', MUX_WEBHOOK_SECRET: 'w', MUX_SIGNING_KEY_ID: 'k', MUX_SIGNING_PRIVATE_KEY: 'cGVt' };
+    expect(load({ ...base, ...mux }).mux.tokenId).toBe('id');
+    expect(() => load({ ...base, ...mux, MUX_TEST_ASSETS: 'true' })).toThrow(/MUX_TEST_ASSETS/);
+  });
+
+  test('MUX_MAX_VIDEOS is a whole number, 0 means no limit', () => {
+    expect(load({ MUX_MAX_VIDEOS: '25' }).maxStoredVideos).toBe(25);
+    expect(load({ MUX_MAX_VIDEOS: '0' }).maxStoredVideos).toBe(0);
+    expect(() => load({ MUX_MAX_VIDEOS: 'many' })).toThrow(/MUX_MAX_VIDEOS/);
+    expect(() => load({ MUX_MAX_VIDEOS: '-1' })).toThrow(/MUX_MAX_VIDEOS/);
   });
 
   test('names every missing value', () => {
@@ -37,7 +72,10 @@ describe('configuration (spec section 13)', () => {
 
   test('production needs a database password, https and a mailbox', () => {
     expect(() => load({ NODE_ENV: 'production' })).toThrow(/DB_PASSWORD, SMTP_HOST, SMTP_USER, SMTP_PASSWORD, MAIL_FROM/);
-    const mail = { DB_PASSWORD: 'x', SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASSWORD: 'p', MAIL_FROM: 'Hub <hub@example.com>' };
+    const mail = {
+      DB_PASSWORD: 'x', SMTP_HOST: 'smtp.example.com', SMTP_USER: 'u', SMTP_PASSWORD: 'p', MAIL_FROM: 'Hub <hub@example.com>',
+      MUX_TOKEN_ID: 'id', MUX_TOKEN_SECRET: 's', MUX_WEBHOOK_SECRET: 'w', MUX_SIGNING_KEY_ID: 'k', MUX_SIGNING_PRIVATE_KEY: 'cGVt',
+    };
     expect(() => load({ NODE_ENV: 'production', ...mail })).toThrow(/https/);
     const prod = load({ NODE_ENV: 'production', APP_URL: 'https://training.example.com', ...mail });
     expect(prod.allowedOrigins).toEqual(['https://training.example.com']);
