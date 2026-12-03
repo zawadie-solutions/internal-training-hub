@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import { createApp } from '../server/app.js';
+import express from 'express';
+import { createApp, errorHandler } from '../server/app.js';
 import { migrate } from '../server/migrate.js';
 import { testConfig } from './helpers/config.js';
 import { createScratchDb } from './helpers/db.js';
@@ -74,5 +75,33 @@ describe('web app', () => {
     expect(headers['content-security-policy']).toContain("default-src 'self'");
     expect(headers['x-content-type-options']).toBe('nosniff');
     expect(headers['x-powered-by']).toBeUndefined();
+  });
+});
+
+describe('error handler', () => {
+  const appThatThrows = (error) => {
+    const tiny = express();
+    tiny.get('/api/boom', (_req, _res, next) => next(error));
+    tiny.use(errorHandler);
+    return tiny;
+  };
+
+  test('answers an error that carries a publicMessage with exactly that status and message', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = Object.assign(new Error('token abc123 invalid'), { status: 503, publicMessage: 'The video service is busy.' });
+    const res = await request(appThatThrows(error)).get('/api/boom');
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: 'The video service is busy.' });
+    expect(JSON.stringify(res.body)).not.toContain('abc123');
+    expect(log).toHaveBeenCalledWith('[app] video request refused:', 'token abc123 invalid');
+    log.mockRestore();
+  });
+
+  test('keeps answering any other failure with a generic 500', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await request(appThatThrows(new Error('secret detail'))).get('/api/boom');
+    expect(res.status).toBe(500);
+    expect(res.body.error).not.toContain('secret');
+    log.mockRestore();
   });
 });

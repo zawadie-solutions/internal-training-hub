@@ -11,7 +11,20 @@ import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
 import { createSessions } from './services/sessions.js';
 
-export function createApp({ db, config, storage, clientDir }) {
+export function errorHandler(err, _req, res, next) {
+  if (res.headersSent) return next(err);
+  if (err.publicMessage && err.status >= 400 && err.status < 600) {
+    console.error('[app] video request refused:', err.message);
+    return res.status(err.status).json({ error: err.publicMessage });
+  }
+  const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+  if (status === 500) console.error('[app] request failed:', err.message);
+  return res.status(status).json({
+    error: status === 500 ? 'Something went wrong. Try again shortly.' : 'The request could not be read.',
+  });
+}
+
+export function createApp({ db, config, storage, clientDir, video }) {
   const app = express();
   app.set('trust proxy', 1);
 
@@ -33,6 +46,7 @@ export function createApp({ db, config, storage, clientDir }) {
   app.use('/api/users', usersRouter({ db, config }));
   app.use('/api/teams', teamsRouter({ db }));
   app.locals.db = db;
+  app.locals.video = video; // for the content routers added in later tasks
   app.use('/api/courses', coursesRouter({ db }));
   app.use('/api/lessons', lessonsRouter({ db }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
@@ -42,13 +56,6 @@ export function createApp({ db, config, storage, clientDir }) {
     app.get('/{*page}', (_req, res) => res.sendFile('index.html', { root: clientDir }));
   }
 
-  app.use((err, _req, res, next) => {
-    if (res.headersSent) return next(err);
-    const status = err.status >= 400 && err.status < 500 ? err.status : 500;
-    if (status === 500) console.error('[app] request failed:', err.message);
-    res.status(status).json({
-      error: status === 500 ? 'Something went wrong. Try again shortly.' : 'The request could not be read.',
-    });
-  });
+  app.use(errorHandler);
   return app;
 }

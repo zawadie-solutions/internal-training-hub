@@ -1,0 +1,33 @@
+/** An in-memory stand-in for the Mux adapter. Records every call; failNext(method, error) makes the next call throw. */
+export function fakeVideo({ available = true } = {}) {
+  const calls = [];
+  const failures = new Map();
+  let uploads = 0;
+  const run = (name, args, result) => {
+    calls.push({ name, args });
+    if (failures.has(name)) { const error = failures.get(name); failures.delete(name); throw error; }
+    return typeof result === 'function' ? result() : result;
+  };
+  const video = {
+    available,
+    calls,
+    assets: new Map(),            // assetId -> normalized asset a test wants getAsset to return
+    uploadsById: new Map(),       // uploadId -> { id, status, assetId, url }
+    failNext: (name, error) => failures.set(name, error),
+    callsTo: (name) => calls.filter((c) => c.name === name),
+    createUpload: async (args) => run('createUpload', args, () => {
+      uploads += 1;
+      const upload = { id: `up_${uploads}`, status: 'waiting', assetId: null, url: `https://storage.example/upload-${uploads}` };
+      video.uploadsById.set(upload.id, upload);
+      return { uploadId: upload.id, url: upload.url };
+    }),
+    getUpload: async (id) => run('getUpload', [id], () => video.uploadsById.get(id) ?? { id, status: 'timed_out', assetId: null, url: null }),
+    cancelUpload: async (id) => run('cancelUpload', [id], undefined),
+    getAsset: async (id) => run('getAsset', [id], () => video.assets.get(id) ?? null),
+    deleteAsset: async (id) => run('deleteAsset', [id], undefined),
+    verifyWebhook: async (raw, headers) => run('verifyWebhook', [raw, headers], () => JSON.parse(Buffer.from(raw).toString('utf8'))),
+    signPlayback: async (playbackId, seconds) => run('signPlayback', [playbackId, seconds], { playback: `v-${playbackId}`, thumbnail: `t-${playbackId}`, storyboard: `s-${playbackId}` }),
+    transcriptUrl: async (playbackId, trackId) => run('transcriptUrl', [playbackId, trackId], `https://stream.example/${playbackId}/text/${trackId}.vtt?token=x`),
+  };
+  return video;
+}

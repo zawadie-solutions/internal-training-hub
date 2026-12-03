@@ -5,6 +5,7 @@ import { createDb } from './db.js';
 import { migrate } from './migrate.js';
 import { ensureBootstrapAdmin } from './services/bootstrap.js';
 import { checkUploadDir } from './storage.js';
+import { createMuxVideo } from './video/mux.js';
 
 try {
   const config = loadConfig();
@@ -15,7 +16,7 @@ try {
   if (bootstrap !== 'skipped') console.log(`[start] first admin invitation ${bootstrap}; the worker sends the email`);
   const storage = await checkUploadDir(config.uploadDir);
   const clientDir = path.join(APP_ROOT, 'client', 'dist');
-  createApp({ db, config, storage, clientDir }).listen(config.port, (err) => {
+  createApp({ db, config, storage, clientDir, video: createMuxVideo(config) }).listen(config.port, (err) => {
     if (err) throw err;
     console.log(`[start] listening on port ${config.port}`);
   });
