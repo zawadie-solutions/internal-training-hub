@@ -108,6 +108,12 @@ describe('assets, uploads and deletion', () => {
     await expect(video.deleteAsset('gone')).resolves.toBeUndefined();
   });
 
+  test('getUpload returns null for an upload Mux does not know, and still surfaces other failures (FR-VID-01)', async () => {
+    const retrieving = (error) => createMuxVideo(config(), { client: { video: { uploads: { retrieve: vi.fn(async () => { throw error; }) } } } }).getUpload('up_gone');
+    await expect(retrieving(Object.assign(new Error('not found'), { status: 404 }))).resolves.toBeNull();
+    await expect(retrieving(Object.assign(new Error('x'), { status: 401 }))).rejects.toMatchObject({ status: 502 });
+  });
+
   test('cancelUpload ignores an upload that already finished', async () => {
     const client = { video: { uploads: { cancel: vi.fn(async () => { throw Object.assign(new Error('not waiting'), { status: 400 }); }) } } };
     await expect(createMuxVideo(config(), { client }).cancelUpload('up_1')).resolves.toBeUndefined();

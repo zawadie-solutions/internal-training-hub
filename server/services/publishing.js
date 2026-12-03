@@ -138,15 +138,18 @@ export async function deleteDraft(db, access, userId, { video, uploadDir }) {
   if (Number(versions) < 2) throw conflict('The first version of a lesson cannot be deleted. Edit it instead.');
 
   // Step 1: under the version lock, mark the video errored (it can no longer be published). Step 2: Mux. Step 3 is the
-  // transaction below. If Mux fails or step 3 refuses, the version stays and its video stays errored: the lead can delete again or upload anew.
+  // transaction below. If Mux fails or step 3 refuses, the version stays and its video stays errored: the lead can only delete again
+  // (a new upload is refused while the video row exists).
   const videoRow = await beginVideoRemoval(db, access.versionId);
   if (videoRow) await removeMuxMedia(db, video, videoRow);
-  const files = (await db.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
+  let files = [];
   await db.transaction(async (tx) => {
     await lockLesson(tx, access.lessonId);                  // lesson row first, then the version row (see move)
     await lockDraftVersion(tx, access.versionId);          // still a draft? it may have been submitted while Mux was called
     const [{ remaining }] = await tx.query('SELECT COUNT(*) AS remaining FROM lesson_versions WHERE lesson_id = ?', [access.lessonId]);
     if (Number(remaining) < 2) throw conflict('The first version of a lesson cannot be deleted. Edit it instead.');
+    // Read under the locks, so a material added while Mux was being called is in the list (the delete cascades to it).
+    files = (await tx.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
     await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript and materials
     await audit(tx, userId, 'version.delete', 'version', access.versionId, { lessonId: access.lessonId });
   });

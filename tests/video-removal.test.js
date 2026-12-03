@@ -17,6 +17,7 @@ beforeEach(async () => {
   await t.db.query('DELETE FROM audit_log');
   ({ lessonId, versionId } = await createLesson(t.db, courseA, 'Verify the file'));
   t.video.calls.length = 0;
+  t.video.clearAnswers();
 });
 
 const q = (sql, params) => t.db.query(sql, params);
@@ -151,6 +152,120 @@ describe('video delete right after an upload finished (FR-VID-01)', () => {
   });
 });
 const uploadOnlyFor = (vid, uploadId) => t.db.query("INSERT INTO videos (lesson_version_id, status, mux_upload_id) VALUES (?, 'uploading', ?)", [vid, uploadId]);
+
+describe('Mux no longer knows the upload (FR-VID-01, FR-PUB-01)', () => {
+  const uploadOnly = (vid, uploadId, over = {}) => addVideo(vid, { status: 'uploading', mux_asset_id: null, mux_playback_id: null, mux_track_id: null, transcript_status: 'none', transcript_checked_at: null, mux_upload_id: uploadId, ...over });
+
+  test('deleting a video whose upload Mux answers 404 for succeeds, with nothing to cancel', async () => {
+    const id = await uploadOnly(versionId, 'up_gone');
+    t.video.answerNext('getUpload', null);
+    expect((await leadA.delete(`/api/videos/${id}`, { confirm: true })).status).toBe(204);
+    expect(await q('SELECT 1 FROM videos WHERE id = ?', [id])).toHaveLength(0);
+    expect(t.video.callsTo('deleteAsset')).toHaveLength(0);
+    expect(await audits('video.delete')).toBe(1);
+  });
+
+  test('deleting a draft whose video upload Mux answers 404 for succeeds', async () => {
+    const draft = await secondVersion();
+    await uploadOnly(draft, 'up_gone2');
+    t.video.answerNext('getUpload', null);
+    expect((await leadA.delete(versionUrl(draft), { confirm: true })).status).toBe(204);
+    expect(await q('SELECT 1 FROM lesson_versions WHERE id = ?', [draft])).toHaveLength(0);
+  });
+
+  test('the reconcile job marks a video whose upload Mux no longer has as errored, in plain words', async () => {
+    const id = await uploadOnly(versionId, 'up_gone3');
+    await q('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [id]);
+    t.video.answerNext('getUpload', null);
+    const { reconcileVideosHandler } = await import('../server/handlers/reconcileVideos.js');
+    await reconcileVideosHandler({ video: t.video })({}, { db: t.db });
+    const [row] = await q('SELECT status, error_message FROM videos WHERE id = ?', [id]);
+    expect(row).toEqual({ status: 'errored', error_message: 'Mux no longer has this upload. Upload the video again.' });
+  });
+});
+
+describe('the "being deleted" row (FR-VID-01)', () => {
+  test('uploading a new video while the row is errored and being deleted says to delete it again', async () => {
+    const id = await addVideo(versionId, { mux_asset_id: 'as_stuck' });
+    t.video.failNext('deleteAsset', new VideoServiceError(502, 'The video service could not be reached. Try again shortly.'));
+    await leadA.delete(`/api/videos/${id}`, { confirm: true });
+    const res = await leadA.post('/api/videos', { versionId });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('This video is being deleted. Delete it again to remove it, then upload a new one.');
+  });
+
+  test('an ordinary existing video keeps the old message', async () => {
+    await addVideo(versionId);
+    const res = await leadA.post('/api/videos', { versionId });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('This version already has a video. Delete it first.');
+  });
+});
+
+describe('video.delete audit (FR-VID-01)', () => {
+  const auditRows = async () => (await q("SELECT details FROM audit_log WHERE action = 'video.delete'")).map((r) => (typeof r.details === 'string' ? JSON.parse(r.details) : r.details));
+
+  test('records the asset that was deleted, also one found through the upload', async () => {
+    const id = await addVideo(versionId, { status: 'uploading', mux_asset_id: null, mux_playback_id: null, mux_track_id: null, transcript_status: 'none', transcript_checked_at: null, mux_upload_id: 'up_f' });
+    t.video.uploadsById.set('up_f', { id: 'up_f', status: 'asset_created', assetId: 'as_found', url: null });
+    expect((await leadA.delete(`/api/videos/${id}`, { confirm: true })).status).toBe(204);
+    expect((await auditRows())[0]).toMatchObject({ assetId: 'as_found' });
+  });
+
+  test('records the asset id of a plain delete', async () => {
+    const id = await addVideo(versionId, { mux_asset_id: 'as_plain' });
+    await leadA.delete(`/api/videos/${id}`, { confirm: true });
+    expect((await auditRows())[0]).toMatchObject({ assetId: 'as_plain' });
+  });
+
+  test('two concurrent deletes of the same video write one audit entry and both answer 204', async () => {
+    const id = await addVideo(versionId, { mux_asset_id: 'as_twice' });
+    let second;
+    t.video.onCall('deleteAsset', async () => { second = await leadA.delete(`/api/videos/${id}`, { confirm: true }); });
+    const first = await leadA.delete(`/api/videos/${id}`, { confirm: true });
+    expect(first.status).toBe(204);
+    expect(second.status).toBe(204);
+    expect(await audits('video.delete')).toBe(1);
+  });
+});
+
+describe('a cancel that was refused means the upload finished meanwhile (FR-VID-01)', () => {
+  test('the asset that now exists is deleted', async () => {
+    const id = await addVideo(versionId, { status: 'uploading', mux_asset_id: null, mux_playback_id: null, mux_track_id: null, transcript_status: 'none', transcript_checked_at: null, mux_upload_id: 'up_race' });
+    t.video.answerNext('getUpload',
+      { id: 'up_race', status: 'waiting', assetId: null, url: 'https://storage.example/x' },
+      { id: 'up_race', status: 'asset_created', assetId: 'as_race', url: null });
+    t.video.failNext('cancelUpload', Object.assign(new Error('not waiting'), { status: 400 }));
+    expect((await leadA.delete(`/api/videos/${id}`, { confirm: true })).status).toBe(204);
+    expect(t.video.callsTo('getUpload')).toHaveLength(2);
+    expect(t.video.callsTo('deleteAsset')[0].args).toEqual(['as_race']);
+  });
+
+  test('a cancel that worked does not delete anything', async () => {
+    const id = await addVideo(versionId, { status: 'uploading', mux_asset_id: null, mux_playback_id: null, mux_track_id: null, transcript_status: 'none', transcript_checked_at: null, mux_upload_id: 'up_ok' });
+    t.video.uploadsById.set('up_ok', { id: 'up_ok', status: 'waiting', assetId: null, url: 'https://storage.example/x' });
+    expect((await leadA.delete(`/api/videos/${id}`, { confirm: true })).status).toBe(204);
+    expect(t.video.callsTo('deleteAsset')).toHaveLength(0);
+  });
+});
+
+describe('deleting a draft: files read inside the final transaction (FR-PUB-02, FR-DOC-01)', () => {
+  test('a material uploaded while Mux was being called is removed from disk with the draft', async () => {
+    const { materialsDir } = await import('../server/storage.js');
+    const { access, writeFile } = await import('node:fs/promises');
+    const path = (await import('node:path')).default;
+    const dir = await materialsDir(t.config.uploadDir);
+    const late = `${'7'.repeat(32)}.txt`;
+    await writeFile(path.join(dir, late), 'text');
+    const draft = await secondVersion();
+    await addVideo(draft, { mux_asset_id: 'as_late' });
+    t.video.onCall('deleteAsset', async () => {
+      await q("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'sop', ?, 'late.txt', 'text/plain', 1, 1, 'ready')", [draft, late]);
+    });
+    expect((await leadA.delete(versionUrl(draft), { confirm: true })).status).toBe(204);
+    await expect(access(path.join(dir, late))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
 
 describe('POST /api/videos checks the draft inside the transaction (FR-VID-01)', () => {
   test('a version submitted between the pre-check and the insert gets no video row and answers 409', async () => {

@@ -51,15 +51,20 @@ describe('content security policy (spec section 12: allows Mux, nothing more)', 
 });
 
 // Helmet's defaults use only 'self', 'none' and data:; nothing in them is unsafe-inline or unsafe-eval.
-const ALLOWED = new Set(["'self'", "'none'", 'blob:', 'data:']);
-// Mux's documented content security policy page; only when Mux is set up.
-const MUX_ONLY = new Set(['https://*.mux.com', 'https://image.mux.com', 'https://storage.googleapis.com']);
+const ALLOWED = new Set(["'self'", "'none'", 'data:']);
+// Mux's documented content security policy page; only when Mux is set up, and only in the directives that need them.
+const MUX_ONLY = {
+  'https://*.mux.com': ['media-src', 'connect-src', 'img-src', 'form-action'],
+  'https://image.mux.com': ['img-src'],
+  'https://storage.googleapis.com': ['connect-src', 'form-action'],
+  'blob:': ['media-src', 'worker-src'],
+};
 // Pairs of [directive, source]. 'unsafe-inline' is allowed only for <style> elements (style-src-elem), and only with Mux.
 const pairsOf = (policy) => policy.split(';').map((d) => d.trim()).filter(Boolean)
   .flatMap((d) => { const [name, ...sources] = d.split(/\s+/); return sources.map((s) => [name, s]); });
 const sourcesOf = (policy) => pairsOf(policy).map(([, s]) => s);
 const rejected = (policy, { mux }) => pairsOf(policy).filter(([name, s]) => !(
-  ALLOWED.has(s) || (MUX_ONLY.has(s) && mux) || (s === "'unsafe-inline'" && name === 'style-src-elem' && mux)));
+  ALLOWED.has(s) || (s === 'blob:' && name === 'worker-src') || (mux && MUX_ONLY[s]?.includes(name)) || (s === "'unsafe-inline'" && name === 'style-src-elem' && mux)));
 
 describe('content security policy: exact allow-list', () => {
   test('style-src is exactly self, with and without Mux', async () => {
@@ -72,6 +77,14 @@ describe('content security policy: exact allow-list', () => {
     expect(directive(policy, 'style-src-elem')).toBe("style-src-elem 'self' 'unsafe-inline'");
     expect(directive(policy, 'script-src')).not.toContain("'unsafe-inline'");
     expect(directive(policy, 'script-src-attr')).not.toContain("'unsafe-inline'");
+  });
+
+  test('script-src and script-src-attr are exact: no Mux host, no wildcard, with or without Mux', async () => {
+    for (const t of [withMux, without]) {
+      const policy = await policyOf(t);
+      expect(directive(policy, 'script-src')).toBe("script-src 'self'");
+      expect(directive(policy, 'script-src-attr')).toBe("script-src-attr 'none'");
+    }
   });
 
   test('without Mux there is no style-src-elem directive and nothing is inline', async () => {
@@ -98,6 +111,18 @@ describe('content security policy: exact allow-list', () => {
     expect(bad("script-src 'self' 'unsafe-inline'")).toBe(true);
     expect(bad("style-src-elem 'self' 'unsafe-inline'", false)).toBe(true);
     expect(bad("style-src-elem 'self' 'unsafe-inline'")).toBe(false);
+  });
+
+  test('the allow-list check rejects a Mux host in a directive that should not carry it', () => {
+    const bad = (policy) => rejected(policy, { mux: true }).length > 0;
+    expect(bad("script-src 'self' https://*.mux.com")).toBe(true);
+    expect(bad("script-src-attr 'self' https://*.mux.com")).toBe(true);
+    expect(bad("default-src 'self' https://*.mux.com")).toBe(true);
+    expect(bad("script-src 'self' blob:")).toBe(true);
+    expect(bad("img-src 'self' https://storage.googleapis.com")).toBe(true);
+    expect(bad("media-src 'self' blob: https://*.mux.com")).toBe(false);
+    expect(bad("worker-src 'self' blob:")).toBe(false);
+    expect(bad("form-action 'self' https://*.mux.com https://storage.googleapis.com")).toBe(false);
   });
 
   test('upgrade-insecure-requests is absent in development and present in production', async () => {

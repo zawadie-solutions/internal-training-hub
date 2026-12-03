@@ -91,8 +91,10 @@ export function createMuxVideo(config, { client } = {}) {
     }),
 
     getUpload: (uploadId) => call(async () => {
-      const upload = await mux.video.uploads.retrieve(uploadId);
-      return { id: upload.id, status: upload.status, assetId: upload.asset_id ?? null, url: upload.url ?? null };
+      try {
+        const upload = await mux.video.uploads.retrieve(uploadId);
+        return { id: upload.id, status: upload.status, assetId: upload.asset_id ?? null, url: upload.url ?? null };
+      } catch (err) { if (gone(err)) return null; throw err; }   // an upload Mux does not know (other environment, purged)
     }),
 
     // Only a waiting upload can be cancelled: 400 (not waiting), 404 (gone) and 409 (already cancelled) mean there is nothing to do.

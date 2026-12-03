@@ -29,6 +29,10 @@ async function examine(db, video, row) {
   let assetId = row.mux_asset_id;
   if (!assetId && row.mux_upload_id) {
     const upload = await video.getUpload(row.mux_upload_id);
+    if (!upload) {
+      await db.query("UPDATE videos SET status = 'errored', error_message = 'Mux no longer has this upload. Upload the video again.' WHERE id = ?", [row.id]);
+      return;
+    }
     if (upload.status === 'asset_created' && upload.assetId) assetId = upload.assetId;
     else if (['errored', 'cancelled', 'timed_out'].includes(upload.status)) {
       await db.query("UPDATE videos SET status = 'errored', error_message = ? WHERE id = ?",

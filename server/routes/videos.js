@@ -4,14 +4,22 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { enqueue } from '../jobs.js';
 import { audit } from '../services/audit.js';
 import { contentAccess } from '../services/permissions.js';
-import { beginVideoRemoval, removeMuxMedia } from '../services/videoRemoval.js';
+import { beginVideoRemoval, DELETING_MESSAGE, removeMuxMedia } from '../services/videoRemoval.js';
 import { lockDraftVersion } from '../services/versionLock.js';
 import { assertRoomForVideo, storedVideoCount, videoJson } from '../services/videos.js';
 import { toId } from '../validate.js';
 
 const notSetUp = (res) => res.status(503).json({ error: 'Video is not set up on this server.' });
-const alreadyHasVideo = (res) => res.status(409).json({ error: 'This version already has a video. Delete it first.' });
 const readVideo = async (db, id) => (await db.query('SELECT * FROM videos WHERE id = ?', [id]))[0];
+// A row left behind by a failed deletion carries the "being deleted" marker: say that deleting it again is the way on.
+const alreadyHasVideo = async (db, res, versionId) => {
+  const [existing] = await db.query('SELECT error_message FROM videos WHERE lesson_version_id = ?', [versionId]);
+  return res.status(409).json({
+    error: existing?.error_message === DELETING_MESSAGE
+      ? 'This video is being deleted. Delete it again to remove it, then upload a new one.'
+      : 'This version already has a video. Delete it first.',
+  });
+};
 const SEGMENT_TEXT_MAX = 2000;
 
 async function transcriptOf(db, videoId) {
@@ -38,7 +46,7 @@ export function videosRouter({ db, config, video }) {
     const access = await contentAccess(db, req.auth.user, 'version', req.body?.versionId);
     if (!access) return res.status(404).json({ error: 'Not found.' });
     if (access.versionStatus !== 'draft') return res.status(409).json({ error: 'Only a draft can be changed. Start a new draft first.' });
-    if ((await db.query('SELECT 1 FROM videos WHERE lesson_version_id = ?', [access.versionId])).length) return alreadyHasVideo(res);
+    if ((await db.query('SELECT 1 FROM videos WHERE lesson_version_id = ?', [access.versionId])).length) return alreadyHasVideo(db, res, access.versionId);
     await assertRoomForVideo(db, config); // VideoLimitError answers 409 with its message
 
     // The checks above are a quick first look; the draft check that counts runs under the version lock, in the same
@@ -51,7 +59,7 @@ export function videosRouter({ db, config, video }) {
         return created.insertId;
       });
     } catch (err) {
-      if (err.code === 'ER_DUP_ENTRY') return alreadyHasVideo(res);
+      if (err.code === 'ER_DUP_ENTRY') return alreadyHasVideo(db, res, access.versionId);
       throw err;
     }
     try {
@@ -136,14 +144,16 @@ export function videosRouter({ db, config, video }) {
     }
     if (!video.available) return notSetUp(res);
     // Three steps (see videoRemoval.js): mark the row errored under the version lock, then call Mux, then delete the row
-    // under the lock again. If Mux fails or the version was submitted meanwhile, the row stays errored: delete it again or upload anew.
+    // under the lock again. If Mux fails or the version was submitted meanwhile, the row stays errored: delete it again
+    // (a new upload is refused while the row exists).
     const row = await beginVideoRemoval(db, req.access.versionId);
     if (!row) return res.status(404).json({ error: 'Not found.' });
-    await removeMuxMedia(db, video, row);
+    const deletedAssetId = await removeMuxMedia(db, video, row);
     await db.transaction(async (tx) => {
       await lockDraftVersion(tx, row.lesson_version_id);
-      await tx.query('DELETE FROM videos WHERE id = ?', [row.id]);
-      await audit(tx, req.auth.user.id, 'video.delete', 'video', row.id, { versionId: row.lesson_version_id, assetId: row.mux_asset_id ?? null });
+      const result = await tx.query('DELETE FROM videos WHERE id = ?', [row.id]);
+      // A concurrent request may have deleted the row already: the answer stays 204, but only one audit entry is written.
+      if (result.affectedRows) await audit(tx, req.auth.user.id, 'video.delete', 'video', row.id, { versionId: row.lesson_version_id, assetId: deletedAssetId });
     });
     return res.status(204).end();
   });

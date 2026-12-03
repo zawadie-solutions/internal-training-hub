@@ -4,10 +4,12 @@ export function fakeVideo({ available = true } = {}) {
   const failures = new Map();
   let uploads = 0;
   const hooks = new Map();
+  const answers = new Map();      // name -> queue of answers that replace the normal result, one per call
   const run = async (name, args, result) => {
     calls.push({ name, args });
     if (hooks.has(name)) { const hook = hooks.get(name); hooks.delete(name); await hook(...args); }
     if (failures.has(name)) { const error = failures.get(name); failures.delete(name); throw error; }
+    if (answers.get(name)?.length) return answers.get(name).shift();
     return typeof result === 'function' ? result() : result;
   };
   const video = {
@@ -17,6 +19,9 @@ export function fakeVideo({ available = true } = {}) {
     uploadsById: new Map(),       // uploadId -> { id, status, assetId, url }
     onCall: (name, fn) => hooks.set(name, fn),   // runs fn(...args) once, inside the next call to `name`, before it answers
     failNext: (name, error) => failures.set(name, error),
+    // The next calls to `name` answer with these values in order (null stands for Mux answering 404: the adapter returns null for a gone upload or asset).
+    answerNext: (name, ...values) => answers.set(name, [...(answers.get(name) ?? []), ...values]),
+    clearAnswers: () => { answers.clear(); failures.clear(); hooks.clear(); },
     callsTo: (name) => calls.filter((c) => c.name === name),
     createUpload: async (args) => run('createUpload', args, () => {
       uploads += 1;
@@ -25,7 +30,10 @@ export function fakeVideo({ available = true } = {}) {
       return { uploadId: upload.id, url: upload.url };
     }),
     getUpload: async (id) => run('getUpload', [id], () => video.uploadsById.get(id) ?? { id, status: 'timed_out', assetId: null, url: null }),
-    cancelUpload: async (id) => run('cancelUpload', [id], undefined),
+    // Like the adapter: a refusal that means "nothing to cancel" (400 not waiting, 404 gone, 409 already cancelled) is swallowed.
+    cancelUpload: async (id) => {
+      try { return await run('cancelUpload', [id], undefined); } catch (err) { if (![400, 404, 409].includes(err?.status)) throw err; return undefined; }
+    },
     getAsset: async (id) => run('getAsset', [id], () => video.assets.get(id) ?? null),
     deleteAsset: async (id) => run('deleteAsset', [id], undefined),
     verifyWebhook: async (raw, headers) => run('verifyWebhook', [raw, headers], () => JSON.parse(Buffer.from(raw).toString('utf8'))),
