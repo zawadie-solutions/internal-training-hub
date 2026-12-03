@@ -147,6 +147,20 @@ export function materialsRouter({ db, config }) {
     return res.json({ material: materialJson(await readMaterial(db, row.id)) });
   });
 
+  // Extraction status is not content editing, so any version state is allowed. The UPDATE is the check: only one of two
+  // simultaneous retries changes the row, and only that one queues the job.
+  router.post('/:id/retry', loadAccess('material'), async (req, res) => {
+    const id = req.access.materialId;
+    const changed = await db.transaction(async (tx) => {
+      const result = await tx.query("UPDATE materials SET status = 'processing', extract_error = NULL WHERE id = ? AND type = 'sop' AND status IN ('failed', 'no_text')", [id]);
+      if (result.affectedRows !== 1) return false;
+      await enqueue(tx, 'extract_document', { materialId: id });
+      return true;
+    });
+    if (!changed) return res.status(409).json({ error: 'Only an SOP whose text extraction failed can be tried again.' });
+    return res.json({ material: materialJson(await readMaterial(db, id)) });
+  });
+
   router.delete('/:id', loadAccess('material'), async (req, res) => {
     if (req.access.versionStatus !== 'draft') return needsDraft(res);
     const row = await readMaterial(db, req.access.materialId);

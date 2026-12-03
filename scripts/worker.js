@@ -1,5 +1,6 @@
 import { loadConfig } from '../server/config.js';
 import { createDb } from '../server/db.js';
+import { extractDocumentHandler } from '../server/handlers/extractDocument.js';
 import { fetchTranscriptHandler } from '../server/handlers/fetchTranscript.js';
 import { reconcileVideosHandler } from '../server/handlers/reconcileVideos.js';
 import { sendEmailHandler } from '../server/handlers/sendEmail.js';
@@ -18,6 +19,7 @@ try {
     send_email: sendEmailHandler({ mailer: createMailer(config), config }),
     fetch_transcript: fetchTranscriptHandler({ video }),
     reconcile_videos: reconcileVideosHandler({ video }),
+    extract_document: extractDocumentHandler({ uploadDir: config.uploadDir }),
   };
   // A failure here must not stop the worker from sending the emails that are waiting.
   if (video.available) {

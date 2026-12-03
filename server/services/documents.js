@@ -1,5 +1,7 @@
-import { open } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { fileTypeFromFile } from 'file-type';
+import mammoth from 'mammoth';
+import { PDFParse } from 'pdf-parse';
 
 export class DocumentError extends Error {
   constructor(status, publicMessage) {
@@ -48,4 +50,62 @@ export async function inspectFile(filePath, originalName, type) {
     throw new DocumentError(400, `That file is not plain text. Use a ${WORDS[type]} file.`);
   }
   return { ext, mime: allowed[ext] };
+}
+
+const CHUNK_MAX = 2000;
+
+/** Splits text at paragraph boundaries into pieces of at most CHUNK_MAX characters. */
+function splitText(text) {
+  const pieces = [];
+  let current = '';
+  const flush = () => { if (current.trim()) pieces.push(current.trim()); current = ''; };
+  for (const paragraph of text.replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
+    const p = paragraph.trim();
+    if (!p) continue;
+    if (p.length > CHUNK_MAX) {
+      flush();
+      for (let rest = p; rest.length; ) {
+        let cut = rest.length <= CHUNK_MAX ? rest.length : rest.lastIndexOf(' ', CHUNK_MAX);
+        if (cut <= 0) cut = Math.min(CHUNK_MAX, rest.length);
+        pieces.push(rest.slice(0, cut).trim());
+        rest = rest.slice(cut).trim();
+      }
+    } else if (current && current.length + p.length + 2 > CHUNK_MAX) { flush(); current = p; }
+    else current = current ? `${current}\n\n${p}` : p;
+  }
+  flush();
+  return pieces;
+}
+
+function splitMarkdown(text) {
+  const chunks = [];
+  let heading = '';
+  let body = [];
+  const flush = () => {
+    const joined = body.join('\n').trim();
+    if (joined) for (const piece of splitText(joined)) chunks.push({ heading, text: piece });
+    body = [];
+  };
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const match = /^#{1,6}\s+(.*\S)\s*$/.exec(line);
+    if (match) { flush(); heading = match[1].slice(0, 200); } else body.push(line);
+  }
+  flush();
+  return chunks;
+}
+
+/** Text of an uploaded SOP as { chunks: [{ heading, text }], hasText }. Throws when the file is not a readable document. */
+export async function extractChunks(filePath, ext) {
+  let chunks;
+  if (ext === 'txt') chunks = splitText(await readFile(filePath, 'utf8')).map((text) => ({ heading: '', text }));
+  else if (ext === 'md') chunks = splitMarkdown(await readFile(filePath, 'utf8'));
+  else if (ext === 'docx') chunks = splitText((await mammoth.extractRawText({ path: filePath })).value).map((text) => ({ heading: '', text }));
+  else if (ext === 'pdf') {
+    const parser = new PDFParse({ data: await readFile(filePath) });
+    try {
+      const result = await parser.getText();
+      chunks = result.pages.flatMap((page) => splitText(page.text ?? '').map((text) => ({ heading: `Page ${page.num}`, text })));
+    } finally { await parser.destroy(); }
+  } else throw new Error(`No text extraction for .${ext}`);
+  return { chunks, hasText: chunks.length > 0 };
 }
