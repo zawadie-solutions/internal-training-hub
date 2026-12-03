@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
@@ -84,6 +84,19 @@ describe('video delete: a version submitted during the Mux call can never be pub
     const { applyAsset } = await import('../server/services/videoEvents.js');
     await applyAsset(t.db, { id: 'as_z', status: 'ready', passthrough: String(id), uploadId: null, durationSeconds: 5, playbackId: 'pb', errorMessage: null, tracks: [] });
     expect((await q('SELECT status FROM videos WHERE id = ?', [id]))[0].status).toBe('errored');
+  });
+});
+
+describe('error log label', () => {
+  test('a refused request is logged under a generic label, not as a video request', async () => {
+    const id = await addVideo(versionId, { mux_asset_id: 'as_log' });
+    t.video.failNext('deleteAsset', new VideoServiceError(502, 'The video service could not be reached. Try again shortly.'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await leadA.delete(`/api/videos/${id}`, { confirm: true });
+      expect(log.mock.calls.map((c) => c[0])).toContain('[app] request refused:');
+      expect(log.mock.calls.map((c) => c[0])).not.toContain('[app] video request refused:');
+    } finally { log.mockRestore(); }
   });
 });
 

@@ -99,6 +99,23 @@ describe('fetch_transcript job (FR-DOC-03)', () => {
     log.mockRestore();
   });
 
+  test('unchecking is refused on a version that is not a draft (409), checking and corrections stay allowed', async () => {
+    await run(okFetch());
+    await t.db.query("UPDATE videos SET transcript_checked_at = UTC_TIMESTAMP(3) WHERE id = ?", [videoId]);
+    for (const status of ['in_review', 'published', 'archived']) {
+      await t.db.query('UPDATE lesson_versions SET status = ? WHERE id = ?', [status, versionId]);
+      const res = await leadA.put(`/api/videos/${videoId}/transcript`, { segments: [], checked: false });
+      expect(res.status, status).toBe(409);
+      expect(res.body.error).toMatch(/draft/i);
+      expect((await state()).transcript_checked_at, status).not.toBeNull();
+    }
+    await t.db.query("UPDATE lesson_versions SET status = 'published' WHERE id = ?", [versionId]);
+    expect((await leadA.put(`/api/videos/${videoId}/transcript`, { segments: [], checked: true })).status).toBe(200);
+    await t.db.query("UPDATE lesson_versions SET status = 'draft' WHERE id = ?", [versionId]);
+    expect((await leadA.put(`/api/videos/${videoId}/transcript`, { segments: [], checked: false })).status).toBe(200);
+    expect((await state()).transcript_checked_at).toBeNull();
+  });
+
   test('the download has a timeout signal', async () => {
     const fetchFn = okFetch();
     await run(fetchFn);

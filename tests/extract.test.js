@@ -55,6 +55,25 @@ describe('extractChunks (FR-DOC-03)', () => {
     expect(chunks.map((c) => c.text).join('\n')).toMatch(/Open the loan file\.\s+Click Verify\./);
   });
 
+  test('a Word document that expands beyond the limit is refused before it is read', async () => {
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+    zip.file('word/document.xml', Buffer.alloc(200_000, 'a'));       // compresses to a few hundred bytes
+    zip.file('word/other.xml', Buffer.alloc(200_000, 'b'));
+    const bomb = await file('bomb.docx', await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+    const saved = EXTRACT_LIMITS.docxBytes;
+    try {
+      EXTRACT_LIMITS.docxBytes = 300_000;
+      await expect(extractChunks(bomb, 'docx')).rejects.toThrow(/expands to more than the system can read/);
+      EXTRACT_LIMITS.docxBytes = 500_000;
+      await expect(extractChunks(await file('ok.docx', await makeDocx(['Fine.'])), 'docx')).resolves.toMatchObject({ hasText: true });
+    } finally { EXTRACT_LIMITS.docxBytes = saved; }
+    expect(saved).toBe(100 * 1024 * 1024);
+    const { ExtractError } = await import('../server/services/documents.js');
+    EXTRACT_LIMITS.docxBytes = 300_000;
+    try { await expect(extractChunks(bomb, 'docx')).rejects.toBeInstanceOf(ExtractError); } finally { EXTRACT_LIMITS.docxBytes = saved; }
+  });
+
   test('a PDF gives one piece per page, named by page', async () => {
     const { chunks } = await extractChunks(await file('a.pdf', makePdf('Step one is to open the file')), 'pdf');
     expect(chunks).toHaveLength(1);

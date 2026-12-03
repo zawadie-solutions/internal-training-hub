@@ -36,6 +36,16 @@ describe('POST /api/webhooks/mux (spec section 8)', () => {
     expect(await t.db.query('SELECT 1 FROM webhook_events')).toHaveLength(0);
   });
 
+  test('an event without an id is answered 200 and ignored: nothing is stored or processed', async () => {
+    const event = uploadAssetCreated('up_1', 'as_1', String(videoId));
+    delete event.id;
+    const res = await post(event);
+    expect(res.status).toBe(200);
+    expect(await t.db.query('SELECT 1 FROM webhook_events')).toHaveLength(0);
+    expect((await video()).status).toBe('uploading');
+    expect((await video()).mux_asset_id).toBeNull();
+  });
+
   test('any error thrown while verifying, not only a signature error, is answered 400', async () => {
     const odd = Object.assign(new Error('socket hang up'), { status: 500, publicMessage: 'x' });
     t.video.failNext('verifyWebhook', odd);

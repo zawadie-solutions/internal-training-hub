@@ -33,6 +33,11 @@ Then click <c.highlight>Verify</c>.
     expect(parseVtt(vtt)).toEqual([{ startMs: 0, endMs: 1000, text: 'Hi there' }]);
   });
 
+  test('a NOTE block after two or more blank lines is never read as a cue', () => {
+    const vtt = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFirst\n\n\nNOTE\n00:00:09.000 --> 00:00:10.000\nnot a cue\n\n \n\t\nSTYLE\n00:00:11.000 --> 00:00:12.000\nnor this\n';
+    expect(parseVtt(vtt)).toEqual([{ startMs: 0, endMs: 1000, text: 'First' }]);
+  });
+
   test('treats a line of only spaces or tabs as a block break', () => {
     const vtt = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFirst\n \t \n00:00:02.000 --> 00:00:03.000\nSecond\n';
     expect(parseVtt(vtt)).toEqual([{ startMs: 0, endMs: 1000, text: 'First' }, { startMs: 2000, endMs: 3000, text: 'Second' }]);

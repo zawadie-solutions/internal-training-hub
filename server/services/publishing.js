@@ -88,14 +88,15 @@ export async function createDraft(db, lessonId, userId) {
  * One state change. Lock order in every publishing transaction: the lesson row first, then the version row. The
  * material routes lock only the version row (lockDraftVersion), so the two cannot wait on each other in a cycle.
  */
+const PAST = { submit: 'submitted', revert: 'returned to draft', publish: 'published', archive: 'archived' };
 async function move(db, access, userId, { from, to, action, extra }) {
   return db.transaction(async (tx) => {
     const lesson = await lockLesson(tx, access.lessonId);
     const [row] = await tx.query('SELECT status FROM lesson_versions WHERE id = ? FOR UPDATE', [access.versionId]);
-    if (row.status !== from) throw conflict(`Only a version that is ${from.replace('_', ' ')} can be ${action}${action.endsWith('e') ? 'd' : 'ed'}.`);
-    await extra?.(tx, lesson);
+    if (row.status !== from) throw conflict(`Only a version that is ${from.replace('_', ' ')} can be ${PAST[action]}.`);
+    const details = await extra?.(tx, lesson);
     await tx.query('UPDATE lesson_versions SET status = ? WHERE id = ?', [to, access.versionId]);
-    await audit(tx, userId, `version.${action}`, 'version', access.versionId, { lessonId: access.lessonId });
+    await audit(tx, userId, `version.${action}`, 'version', access.versionId, { lessonId: access.lessonId, ...details });
   });
 }
 
@@ -117,6 +118,8 @@ export async function publishVersion(db, access, userId) {
       }
       await tx.query('UPDATE lesson_versions SET published_by = ?, published_at = UTC_TIMESTAMP(3) WHERE id = ?', [userId, access.versionId]);
       await tx.query('UPDATE lessons SET published_version_id = ? WHERE id = ?', [access.versionId, access.lessonId]);
+      // The auto-archive of the previous version would otherwise be unaudited.
+      return { replaced: lesson.published_version_id && lesson.published_version_id !== access.versionId ? lesson.published_version_id : null };
     },
   });
 }

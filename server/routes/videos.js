@@ -94,6 +94,10 @@ export function videosRouter({ db, config, video }) {
       }
       edits.push({ id, text });
     }
+    // Unchecking is for drafts only: a published or in-review version must not become unreviewed.
+    if (checked === false && req.access.versionStatus !== 'draft') {
+      return res.status(409).json({ error: 'Only a draft can be marked as not checked. Start a new draft first.' });
+    }
     let refusal = null;
     await db.transaction(async (tx) => {
       // Lock the row first so a transcript download cannot replace the segments while this save runs.

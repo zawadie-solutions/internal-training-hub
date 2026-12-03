@@ -45,6 +45,11 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
   if (value('SMTP_HOST') && !value('MAIL_FROM')) throw new ConfigError('MAIL_FROM is required when SMTP_HOST is set.');
 
   let mux = null;
+  if (!value('MUX_TOKEN_ID')) {
+    // Mux is keyed on the token ID. Other Mux values without it are almost certainly a mistake: say so (names only, never values).
+    const stray = MUX_NAMES.filter((name) => name !== 'MUX_TOKEN_ID' && value(name));
+    if (stray.length) console.warn(`[config] ${stray.join(', ')} ${stray.length === 1 ? 'is' : 'are'} set but MUX_TOKEN_ID is empty, so Mux is off. Set MUX_TOKEN_ID to turn video on.`);
+  }
   if (value('MUX_TOKEN_ID')) {
     const missingMux = MUX_NAMES.filter((name) => !value(name));
     if (missingMux.length) throw new ConfigError(`MUX_TOKEN_ID is set, so these are required too: ${missingMux.join(', ')}.`);

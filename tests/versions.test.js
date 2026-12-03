@@ -3,6 +3,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { createUser } from './helpers/accounts.js';
+import { materialsDir } from '../server/storage.js';
+import { access, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
 let t, w, admin, leadA, leadB, learner, courseA, lessonId, versionId;
 beforeAll(async () => {
@@ -60,6 +64,15 @@ describe('FR-PUB-01: states', () => {
     expect((await q("SELECT action FROM audit_log WHERE action IN ('version.submit','version.revert')")).length).toBeGreaterThanOrEqual(2);
   });
 
+  test('a refused state change says what is needed in plain past tense', async () => {
+    const message = async (call) => (await call).body.error;
+    expect(await message(leadA.post(url(versionId, '/revert'), {}))).toBe('Only a version that is in review can be returned to draft.');
+    expect(await message(leadA.post(url(versionId, '/archive'), {}))).toBe('Only a version that is published can be archived.');
+    await leadA.post(url(versionId, '/submit'), {});
+    expect(await message(leadA.post(url(versionId, '/submit'), {}))).toBe('Only a version that is draft can be submitted.');
+    expect(await message(leadA.post(url(versionId, '/archive'), {}))).toBe('Only a version that is published can be archived.');
+  });
+
   test('title and summary are edited on a draft and cleaned', async () => {
     const res = await leadA.patch(url(), { title: '  New   title ', summary: 'What this covers' });
     expect(res.body.version).toMatchObject({ title: 'New title', summary: 'What this covers' });
@@ -112,6 +125,29 @@ describe('FR-PUB-02: publishing rules', () => {
     expect(res.body.problems[0].message).toEqual(expect.any(String));
     expect(await status()).toBe('in_review');
     expect((await lesson()).published_version_id).toBeNull();
+  });
+
+  test('the publish audit entry records the version it replaced (null for a first publication)', async () => {
+    await publishable();
+    await leadA.post(url(versionId, '/publish'), {});
+    const draftId = (await leadA.post(`/api/lessons/${lessonId}/versions`, {})).body.version.id;
+    await leadA.post(url(draftId, '/submit'), {});
+    expect((await leadA.post(url(draftId, '/publish'), {})).status).toBe(200);
+    const details = async (id) => JSON.parse((await q("SELECT details FROM audit_log WHERE action = 'version.publish' AND target_id = ?", [id]))[0].details);
+    expect(await details(versionId)).toEqual({ lessonId, replaced: null });
+    expect(await details(draftId)).toEqual({ lessonId, replaced: versionId });
+    expect(await status(versionId)).toBe('archived');
+  });
+
+  test('publishedBy is null when the person who published has been deleted', async () => {
+    const other = await createUser(t.db, { role: 'admin', name: 'Gone Admin' });
+    const gone = await signedIn(t.app, other.email);
+    await publishable();
+    expect((await gone.post(url(versionId, '/publish'), {})).status).toBe(200);
+    await q('DELETE FROM users WHERE id = ?', [other.id]);
+    const res = await leadA.get(url());
+    expect(res.status).toBe(200);
+    expect(res.body.version).toMatchObject({ status: 'published', publishedBy: null });
   });
 
   test('an SOP alone is enough content, with no video', async () => {
@@ -169,6 +205,16 @@ describe('FR-PUB-01: editing a published lesson creates a new draft', () => {
     const again = await leadA.post(`/api/lessons/${lessonId}/versions`, {});
     expect(again.status).toBe(409);
     expect(again.body.error).toMatch(/already has a draft/i);
+  });
+
+  test('the one-open-version rule also holds while the open version is in review', async () => {
+    await publishFirst();
+    const draftId = (await leadA.post(`/api/lessons/${lessonId}/versions`, {})).body.version.id;
+    expect((await leadA.post(url(draftId, '/submit'), {})).status).toBe(200);
+    const again = await leadA.post(`/api/lessons/${lessonId}/versions`, {});
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatch(/already has a draft or a version in review/i);
+    expect(await q('SELECT 1 FROM lesson_versions WHERE lesson_id = ?', [lessonId])).toHaveLength(2);
   });
 
   test('publishing the new draft archives the old version and moves the published pointer', async () => {
@@ -253,6 +299,33 @@ describe('deleting a draft (spec section 8: never delete what another version us
     t.video.failNext('deleteAsset', new VideoServiceError(502, 'The video service could not be reached. Try again shortly.'));
     expect((await leadA.delete(url(draftId), { confirm: true })).status).toBe(502);
     expect(await q('SELECT 1 FROM lesson_versions WHERE id = ?', [draftId])).toHaveLength(1);
+  });
+});
+
+describe('deleting a draft: stored files and version ids from another lesson', () => {
+  test('a stored file used only by the deleted draft is removed from disk, a shared one stays', async () => {
+    const dir = await materialsDir(t.config.uploadDir);
+    const shared = `${'1'.repeat(32)}.txt`;
+    const own = `${'2'.repeat(32)}.txt`;
+    for (const name of [shared, own]) await writeFile(path.join(dir, name), 'text');
+    await addSop(versionId, shared);
+    await q("UPDATE lesson_versions SET status = 'published' WHERE id = ?", [versionId]);
+    await q('UPDATE lessons SET published_version_id = ? WHERE id = ?', [versionId, lessonId]);
+    const draftId = (await leadA.post(`/api/lessons/${lessonId}/versions`, {})).body.version.id;
+    await addSop(draftId, own);
+    expect((await leadA.delete(url(draftId), { confirm: true })).status).toBe(204);
+    await expect(access(path.join(dir, own))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(access(path.join(dir, shared))).resolves.toBeUndefined();
+  });
+
+  test('every mutating version endpoint answers 404 for a version of another lesson, and changes nothing', async () => {
+    const other = await createLesson(t.db, courseA, 'Another lesson');
+    const wrong = url(other.versionId);
+    const calls = [['patch', wrong, { title: 'x' }], ['post', `${wrong}/submit`, {}], ['post', `${wrong}/revert`, {}], ['post', `${wrong}/publish`, {}],
+      ['post', `${wrong}/archive`, {}], ['delete', wrong, { confirm: true }]];
+    for (const [method, path_, body] of calls) expect((await leadA[method](path_, body)).status, `${method} ${path_}`).toBe(404);
+    expect(await status(other.versionId)).toBe('draft');
+    expect((await q('SELECT title FROM lesson_versions WHERE id = ?', [other.versionId]))[0].title).toBe('Another lesson');
   });
 });
 

@@ -1,5 +1,6 @@
 import { open, readFile } from 'node:fs/promises';
 import { fileTypeFromFile } from 'file-type';
+import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import { PDFParse } from 'pdf-parse';
 
@@ -55,7 +56,7 @@ export async function inspectFile(filePath, originalName, type) {
 const CHUNK_MAX = 2000;
 
 /** Bounds on one extraction. An object so tests can lower them; nothing else changes it. */
-export const EXTRACT_LIMITS = { pages: 300, chars: 2_000_000, chunks: 5000, millis: 60_000 };
+export const EXTRACT_LIMITS = { pages: 300, chars: 2_000_000, chunks: 5000, millis: 60_000, docxBytes: 100 * 1024 * 1024 };
 
 /** A document the system will not read (too big, too slow, not readable): failed at once, never retried. */
 export class ExtractError extends Error {}
@@ -132,6 +133,11 @@ async function extract(filePath, ext) {
   if (ext === 'txt') chunks = splitText(await readText(filePath), budget).map((text) => ({ heading: '', text }));
   else if (ext === 'md') chunks = splitMarkdown(await readText(filePath), budget);
   else if (ext === 'docx') {
+    // A Word file is a zip: refuse one that would expand beyond the limit before anything is decompressed (zip bomb).
+    const zip = await JSZip.loadAsync(await readFile(filePath));
+    let expanded = 0;
+    for (const entry of Object.values(zip.files)) expanded += entry._data?.uncompressedSize ?? 0;
+    if (expanded > EXTRACT_LIMITS.docxBytes) throw new ExtractError('This document expands to more than the system can read.');
     const { value } = await mammoth.extractRawText({ path: filePath });
     if (value.length > EXTRACT_LIMITS.chars) throw tooMuchText();
     chunks = splitText(value, budget).map((text) => ({ heading: '', text }));

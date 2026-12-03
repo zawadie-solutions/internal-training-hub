@@ -7,7 +7,7 @@ const clean = (line) => line.replace(/<[^>]*>/g, '').replace(/&(?:amp|lt|gt|quot
 /** Reads WebVTT into timed text. Anything that is not a cue (header, NOTE, STYLE, ids) is skipped. */
 export function parseVtt(text) {
   const segments = [];
-  for (const block of String(text).replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/)) {
+  for (const block of String(text).replace(/\r\n?/g, '\n').split(/\n(?:[ \t]*\n)+/)) {
     const lines = block.split('\n');
     const at = lines.findIndex((line) => TIMING.test(line));
     if (at === -1 || /^(?:NOTE|STYLE)(?:[ \t]|$)/.test(lines[0])) continue;

@@ -95,15 +95,16 @@ export function materialsRouter({ db, config }) {
     const { type } = req.body ?? {};
     if (!TYPES.includes(type)) return bad(res, 'Choose SOP or screenshot.');
     const wanted = Array.isArray(req.body?.materialIds) ? req.body.materialIds.map(toId) : null;
-    const current = (await db.query('SELECT id FROM materials WHERE lesson_version_id = ? AND type = ?', [req.access.versionId, type])).map((r) => r.id);
-    if (!wanted || wanted.length !== current.length || new Set(wanted).size !== wanted.length || !wanted.every((id) => current.includes(id))) {
-      return bad(res, 'List every file of that type exactly once.');
-    }
+    let listed = true;
     await db.transaction(async (tx) => {
       await lockDraftVersion(tx, req.access.versionId);
+      // Read after the lock: an upload that committed while this request waited is part of the list, so no position is duplicated.
+      const current = (await tx.query('SELECT id FROM materials WHERE lesson_version_id = ? AND type = ?', [req.access.versionId, type])).map((r) => r.id);
+      if (!wanted || wanted.length !== current.length || new Set(wanted).size !== wanted.length || !wanted.every((id) => current.includes(id))) { listed = false; return; }
       for (const [i, id] of wanted.entries()) await tx.query('UPDATE materials SET position = ? WHERE id = ?', [i + 1, id]);
       await audit(tx, req.auth.user.id, 'material.update', 'version', req.access.versionId, { reordered: type });
     });
+    if (!listed) return bad(res, 'List every file of that type exactly once.');
     const rows = await db.query('SELECT * FROM materials WHERE lesson_version_id = ? AND type = ? ORDER BY position', [req.access.versionId, type]);
     return res.json({ materials: rows.map(materialJson) });
   });

@@ -19,7 +19,7 @@ import { createSessions } from './services/sessions.js';
 export function errorHandler(err, _req, res, next) {
   if (res.headersSent) return next(err);
   if (err.publicMessage && err.status >= 400 && err.status < 600) {
-    console.error('[app] video request refused:', err.message);
+    console.error('[app] request refused:', err.message);
     return res.status(err.status).json({ error: err.publicMessage });
   }
   const status = err.status >= 400 && err.status < 500 ? err.status : 500;

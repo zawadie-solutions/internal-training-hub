@@ -365,6 +365,18 @@ describe('I1: the draft check holds inside the transaction (a status change duri
     expect(await filesIn('materials')).toContain(name);
   });
 
+  test('the list is read after the lock: a file added while the reorder waits makes it fail instead of leaving a duplicate position', async () => {
+    const [one, two] = [await addShot(), await addShot()];
+    const gate = holdNextTransaction();
+    const pending = leadA.put(`/api/materials/order/${versionA}`, { type: 'screenshot', materialIds: [two.id, one.id] }).then((r) => r);
+    await gate.entered;
+    await t.db.query("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'screenshot', ?, 'c.png', 'image/png', 1, 3, 'ready')", [versionA, `${'c'.repeat(32)}.png`]);
+    gate.release();
+    const res = await pending;
+    expect(res.status).toBe(400);
+    expect((await t.db.query('SELECT position FROM materials WHERE lesson_version_id = ? ORDER BY id', [versionA])).map((r) => r.position)).toEqual([1, 2, 3]);
+  });
+
   test('a reorder in flight answers 409 and keeps the order', async () => {
     const [one, two] = [await addShot(), await addShot()];
     const gate = holdNextTransaction();

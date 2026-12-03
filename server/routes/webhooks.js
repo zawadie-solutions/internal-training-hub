@@ -13,6 +13,8 @@ export function muxWebhook({ db, video }) {
       // Whatever the SDK threw (bad signature, unreadable body, missing header), it is a refusal, never a server error.
       return res.status(400).json({ error: 'Invalid signature.' });
     }
+    // An event without an id cannot be deduplicated: never store or process it.
+    if (event?.id === undefined || event?.id === null || event.id === '') return res.json({ ok: true, ignored: true });
     try {
       await db.transaction(async (tx) => {
         const stored = await tx.query('INSERT IGNORE INTO webhook_events (provider, event_id) VALUES (?, ?)', ['mux', String(event.id)]);

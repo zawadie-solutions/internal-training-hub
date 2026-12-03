@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { ConfigError, loadConfig } from '../server/config.js';
 
 const appRoot = path.resolve(os.tmpdir(), 'ith-app');
@@ -45,6 +45,25 @@ describe('configuration (spec section 13)', () => {
       tokenId: 'id', tokenSecret: 's', webhookSecret: 'w', signingKeyId: 'k', signingPrivateKey: 'cGVt', testAssets: false,
     });
     expect(load({ ...mux, MUX_TEST_ASSETS: 'true' }).mux.testAssets).toBe(true);
+  });
+
+  test('Mux values set without MUX_TOKEN_ID log one warning that names them (never their values) and says Mux is off', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(load({ MUX_TOKEN_SECRET: 'super-secret-value', MUX_WEBHOOK_SECRET: 'whsec_hidden' }).mux).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0][0]);
+      expect(line).toContain('MUX_TOKEN_SECRET');
+      expect(line).toContain('MUX_WEBHOOK_SECRET');
+      expect(line).not.toContain('MUX_SIGNING_KEY_ID');
+      expect(line).toMatch(/MUX_TOKEN_ID is empty/);
+      expect(line).toMatch(/Mux is off/);
+      expect(line).not.toMatch(/super-secret-value|whsec_hidden/);
+      warn.mockClear();
+      load();                                              // nothing set: no warning
+      load({ MUX_MAX_VIDEOS: '5' });                       // not a credential: no warning
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
   });
 
   test('production requires every Mux value and refuses test assets', () => {
