@@ -51,7 +51,12 @@ describe('content security policy (spec section 12: allows Mux, nothing more)', 
 
 // Helmet's defaults use only 'self', 'none' and data:; nothing in them is unsafe-inline or unsafe-eval.
 const ALLOWED = new Set(["'self'", "'none'", 'blob:', 'data:', 'https://stream.mux.com', 'https://image.mux.com', 'https://storage.googleapis.com']);
-const sourcesOf = (policy) => policy.split(';').map((d) => d.trim()).filter(Boolean).flatMap((d) => d.split(/\s+/).slice(1));
+// Pairs of [directive, source]. 'unsafe-inline' is allowed only for <style> elements (style-src-elem), and only with Mux.
+const pairsOf = (policy) => policy.split(';').map((d) => d.trim()).filter(Boolean)
+  .flatMap((d) => { const [name, ...sources] = d.split(/\s+/); return sources.map((s) => [name, s]); });
+const sourcesOf = (policy) => pairsOf(policy).map(([, s]) => s);
+const rejected = (policy, { mux }) => pairsOf(policy).filter(([name, s]) => !(
+  ALLOWED.has(s) || (s === "'unsafe-inline'" && name === 'style-src-elem' && mux)));
 
 describe('content security policy: exact allow-list', () => {
   test('style-src is exactly self, with and without Mux', async () => {
@@ -59,17 +64,32 @@ describe('content security policy: exact allow-list', () => {
     expect(directive(await policyOf(without), 'style-src')).toBe("style-src 'self'");
   });
 
-  test('every source in every directive is on the allow-list (no other host, no wildcard, no unsafe-*)', async () => {
-    for (const t of [withMux, without]) {
-      for (const source of sourcesOf(await policyOf(t))) expect(ALLOWED.has(source), source).toBe(true);
-    }
+  test('with Mux, style elements (and only they) may be inline, because Mux custom elements inject <style>', async () => {
+    const policy = await policyOf(withMux);
+    expect(directive(policy, 'style-src-elem')).toBe("style-src-elem 'self' 'unsafe-inline'");
+    expect(directive(policy, 'script-src')).not.toContain("'unsafe-inline'");
+    expect(directive(policy, 'script-src-attr')).not.toContain("'unsafe-inline'");
   });
 
-  test('the allow-list check would reject a subdomain wildcard or an extra host', () => {
-    const bad = (policy) => sourcesOf(policy).some((s) => !ALLOWED.has(s));
+  test('without Mux there is no style-src-elem directive and nothing is inline', async () => {
+    const policy = await policyOf(without);
+    expect(directive(policy, 'style-src-elem')).toBe('');
+    expect(policy).not.toContain("'unsafe-inline'");
+  });
+
+  test('every source in every directive is on the allow-list (no other host, no wildcard, no unsafe-* except inline style elements with Mux)', async () => {
+    expect(rejected(await policyOf(withMux), { mux: true })).toEqual([]);
+    expect(rejected(await policyOf(without), { mux: false })).toEqual([]);
+  });
+
+  test('the allow-list check would reject a wildcard host, an extra host, and unsafe-inline anywhere but style-src-elem with Mux', () => {
+    const bad = (policy, mux = true) => rejected(policy, { mux }).length > 0;
     expect(bad("img-src 'self' https://*.mux.com")).toBe(true);
     expect(bad("connect-src 'self' https://evil.example")).toBe(true);
     expect(bad("style-src 'self' 'unsafe-inline'")).toBe(true);
+    expect(bad("script-src 'self' 'unsafe-inline'")).toBe(true);
+    expect(bad("style-src-elem 'self' 'unsafe-inline'", false)).toBe(true);
+    expect(bad("style-src-elem 'self' 'unsafe-inline'")).toBe(false);
   });
 
   test('upgrade-insecure-requests is absent in development and present in production', async () => {

@@ -48,6 +48,11 @@ export function createApp({ db, config, storage, clientDir, video }) {
     contentSecurityPolicy: {
       directives: {
         styleSrc: ["'self'"],
+        // Mux's custom elements (<mux-uploader>, <mux-player>) inject <style> elements into their shadow DOM, which
+        // style-src 'self' blocks (the uploader then renders unstyled). Only <style> elements get 'unsafe-inline', and
+        // only when Mux is set up; style-src (attributes, other sources) and script-src stay strict. The player also asks
+        // for Google's Cast script (gstatic): that stays blocked by script-src 'self' and shows as a console error.
+        ...(config.mux ? { styleSrcElem: ["'self'", "'unsafe-inline'"] } : {}),
         fontSrc: ["'self'"],
         mediaSrc: ["'self'", ...mux.media],
         imgSrc: ["'self'", 'data:', ...mux.img],
