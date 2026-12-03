@@ -33,11 +33,26 @@ export function createApp({ db, config, storage, clientDir, video }) {
   const app = express();
   app.set('trust proxy', 1);
 
+  // Mux Player and the Mux uploader need these hosts (hosts inferred from Mux's documentation, which has no CSP page;
+  // confirmed in a real browser at the M3 review). Nothing is added when Mux is not set up.
+  const mux = config.mux
+    ? {
+        media: ['blob:', 'https://stream.mux.com'],
+        img: ['https://image.mux.com'],
+        connect: ['https://stream.mux.com', 'https://storage.googleapis.com'],
+        worker: ['blob:'],
+      }
+    : { media: [], img: [], connect: [], worker: [] };
+
   app.use(helmet({
     contentSecurityPolicy: {
       directives: {
         styleSrc: ["'self'"],
         fontSrc: ["'self'"],
+        mediaSrc: ["'self'", ...mux.media],
+        imgSrc: ["'self'", 'data:', ...mux.img],
+        connectSrc: ["'self'", ...mux.connect],
+        ...(mux.worker.length ? { workerSrc: ["'self'", ...mux.worker] } : {}),
         upgradeInsecureRequests: config.production ? [] : null,
       },
     },

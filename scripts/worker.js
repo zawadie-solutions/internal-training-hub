@@ -1,5 +1,6 @@
 import { loadConfig } from '../server/config.js';
 import { createDb } from '../server/db.js';
+import { cleanupHandler } from '../server/handlers/cleanup.js';
 import { extractDocumentHandler } from '../server/handlers/extractDocument.js';
 import { fetchTranscriptHandler } from '../server/handlers/fetchTranscript.js';
 import { reconcileVideosHandler } from '../server/handlers/reconcileVideos.js';
@@ -20,11 +21,15 @@ try {
     fetch_transcript: fetchTranscriptHandler({ video }),
     reconcile_videos: reconcileVideosHandler({ video }),
     extract_document: extractDocumentHandler({ uploadDir: config.uploadDir }),
+    cleanup: cleanupHandler({ uploadDir: config.uploadDir }),
   };
   // A failure here must not stop the worker from sending the emails that are waiting.
-  if (video.available) {
-    try { await ensureRecurring(db, [{ type: 'reconcile_videos', everySeconds: 600 }]); } catch (err) { console.error(`[worker] recurring jobs not queued: ${err.message}`); }
-  }
+  try {
+    await ensureRecurring(db, [
+      ...(video.available ? [{ type: 'reconcile_videos', everySeconds: 600 }] : []),
+      { type: 'cleanup', everySeconds: 86400 },
+    ]);
+  } catch (err) { console.error(`[worker] recurring jobs not queued: ${err.message}`); }
   const { done, failed } = await runWorker({ db, handlers });
   if (done || failed) console.log(`[worker] done ${done}, failed ${failed}`);
 } catch (err) {
