@@ -95,7 +95,9 @@ export function coursesRouter({ db }) {
     const title = cleanName(req.body?.title);
     if (!title || title.length > 200) return bad(res, 'Enter a lesson title of up to 200 characters.');
     const lessonId = await db.transaction(async (tx) => {
-      const [{ next }] = await tx.query('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM lessons WHERE course_id = ? FOR UPDATE', [req.access.courseId]);
+      // Lock the course row first: with no lessons yet there is no row to lock in `lessons`, so concurrent adds would collide.
+      await tx.query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [req.access.courseId]);
+      const [{ next }] = await tx.query('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM lessons WHERE course_id = ?', [req.access.courseId]);
       const lesson = await tx.query('INSERT INTO lessons (course_id, position) VALUES (?, ?)', [req.access.courseId, next]);
       await tx.query("INSERT INTO lesson_versions (lesson_id, version_no, title, created_by) VALUES (?, 1, ?, ?)", [lesson.insertId, title, req.auth.user.id]);
       await audit(tx, req.auth.user.id, 'lesson.create', 'lesson', lesson.insertId, { courseId: req.access.courseId });
@@ -109,13 +111,16 @@ export function coursesRouter({ db }) {
     const ids = req.body?.lessonIds;
     if (!Array.isArray(ids) || ids.length > 500) return bad(res, 'lessonIds must be a list.');
     const wanted = ids.map(toId);
-    const current = (await db.query('SELECT id FROM lessons WHERE course_id = ?', [req.access.courseId])).map((r) => r.id);
-    const sameSet = wanted.length === current.length && new Set(wanted).size === wanted.length && wanted.every((id) => current.includes(id));
-    if (!sameSet) return bad(res, 'List every lesson of this course exactly once.');
-    await db.transaction(async (tx) => {
+    const done = await db.transaction(async (tx) => {
+      await tx.query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [req.access.courseId]);
+      const current = (await tx.query('SELECT id FROM lessons WHERE course_id = ?', [req.access.courseId])).map((r) => r.id);
+      const sameSet = wanted.length === current.length && new Set(wanted).size === wanted.length && wanted.every((id) => current.includes(id));
+      if (!sameSet) return false;
       for (const [index, id] of wanted.entries()) await tx.query('UPDATE lessons SET position = ? WHERE id = ?', [index + 1, id]);
       await audit(tx, req.auth.user.id, 'lesson.reorder', 'course', req.access.courseId, { lessonIds: wanted });
+      return true;
     });
+    if (!done) return bad(res, 'List every lesson of this course exactly once.');
     return res.json({ lessons: await lessonsOfCourse(db, req.access.courseId) });
   });
 

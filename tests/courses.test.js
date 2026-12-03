@@ -16,7 +16,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await t?.drop(); });
 
-const audits = (action) => t.db.query('SELECT actor_id, target_id FROM audit_log WHERE action = ? ORDER BY id', [action]);
+const audits = (action) => t.db.query('SELECT actor_id, target_id, details FROM audit_log WHERE action = ? ORDER BY id', [action]);
 
 describe('permission rules (spec section 4)', () => {
   test('an admin manages every team, a lead only the teams they lead, a learner none', async () => {
@@ -83,6 +83,9 @@ describe('FR-CRS-01: courses', () => {
     const res = await leadA.patch(`/api/courses/${id}`, { title: 'Renamed', status: 'archived' });
     expect(res.status).toBe(200);
     expect(res.body.course).toMatchObject({ title: 'Renamed', status: 'archived' });
+    const [entry] = (await audits('course.update')).slice(-1);
+    expect(entry).toMatchObject({ actor_id: w.leadA.id, target_id: id });
+    expect(JSON.parse(entry.details).fields.sort()).toEqual(['status', 'title']);
     expect((await leadA.patch(`/api/courses/${id}`, {})).status).toBe(400);
     expect((await leadA.patch(`/api/courses/${id}`, { status: 'deleted' })).status).toBe(400);
   });
@@ -125,6 +128,9 @@ describe('FR-CRS-01: lessons', () => {
     const res = await leadA.patch(`/api/lessons/${lessonA.lessonId}`, { isRequired: false });
     expect(res.status).toBe(200);
     expect(res.body.lesson.isRequired).toBe(false);
+    const [entry] = (await audits('lesson.update')).slice(-1);
+    expect(entry).toMatchObject({ actor_id: w.leadA.id, target_id: lessonA.lessonId });
+    expect(JSON.parse(entry.details)).toEqual({ isRequired: false });
     expect((await leadA.patch(`/api/lessons/${lessonA.lessonId}`, { isRequired: 'no' })).status).toBe(400);
     expect((await leadA.patch(`/api/lessons/${lessonA.lessonId}`, {})).status).toBe(400);
     await leadA.patch(`/api/lessons/${lessonA.lessonId}`, { isRequired: true });
@@ -155,5 +161,40 @@ describe('FR-CRS-01: lessons', () => {
     const res = await admin.get(`/api/lessons/${lessonA.lessonId}`);
     expect(res.body.lesson.id).toBe(lessonA.lessonId);
     expect(res.body.lesson.versions[0].versionNo).toBe(1);
+  });
+
+  test('a lead gets 404 for a nonexistent course or lesson id on every :id route', async () => {
+    const calls = [['get', '/api/courses/999999'], ['patch', '/api/courses/999999', { title: 'x' }],
+      ['post', '/api/courses/999999/lessons', { title: 'x' }], ['put', '/api/courses/999999/lessons/order', { lessonIds: [] }],
+      ['get', '/api/lessons/999999'], ['patch', '/api/lessons/999999', { isRequired: true }]];
+    for (const [method, url, body] of calls) {
+      const res = method === 'get' ? await leadA.get(url) : await leadA[method](url, body);
+      expect(res.status, `${method} ${url}`).toBe(404);
+    }
+  });
+});
+
+describe('FR-CRS-01: concurrent lesson changes', () => {
+  const positions = async (course) => (await t.db.query('SELECT position FROM lessons WHERE course_id = ? ORDER BY position', [course])).map((r) => r.position);
+
+  test.each([2, 5])('%i parallel first-lesson adds all succeed with positions 1..N', async (n) => {
+    const course = await createCourse(t.db, w.teamA.id, `Race ${n}`);
+    const results = await Promise.all(Array.from({ length: n }, (_, i) => leadA.post(`/api/courses/${course}/lessons`, { title: `L${i}` })));
+    expect(results.map((r) => r.status)).toEqual(Array(n).fill(201));
+    expect(await positions(course)).toEqual(Array.from({ length: n }, (_, i) => i + 1));
+  });
+
+  test('a reorder racing an add succeeds with the full list or answers 400, never a duplicate position', async () => {
+    for (let round = 0; round < 3; round++) {
+      const course = await createCourse(t.db, w.teamA.id, `Reorder race ${round}`);
+      const [a, b] = [await createLesson(t.db, course, 'A'), await createLesson(t.db, course, 'B')];
+      const [reorder, add] = await Promise.all([
+        leadA.put(`/api/courses/${course}/lessons/order`, { lessonIds: [b.lessonId, a.lessonId] }),
+        leadA.post(`/api/courses/${course}/lessons`, { title: 'C' }),
+      ]);
+      expect(add.status).toBe(201);
+      expect([200, 400]).toContain(reorder.status);
+      expect(await positions(course)).toEqual([1, 2, 3]);
+    }
   });
 });
