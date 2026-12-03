@@ -1,0 +1,259 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { api, ApiError } from '../api.js';
+import { useAuth } from '../auth.jsx';
+import Icon from '../components/Icon.jsx';
+import LessonPreview from '../components/lesson/LessonPreview.jsx';
+import PublishBar from '../components/lesson/PublishBar.jsx';
+import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
+import StatusWord from '../components/StatusWord.jsx';
+import { card, inputClass, labelClass, primaryButton } from '../components/ui.js';
+import { useUnsavedWarning } from '../useUnsavedWarning.js';
+
+const OPEN = ['draft', 'in_review'];
+const WORDS = { draft: 'Draft', in_review: 'In review', published: 'Published', archived: 'Archived' };
+
+/** The version to show: the one in the address if it belongs to this lesson, else the open one, the published one, the latest. */
+function pickVersion(lesson, wanted) {
+  const byId = lesson.versions.find((v) => String(v.id) === String(wanted));
+  return (byId
+    ?? lesson.versions.find((v) => OPEN.includes(v.status))
+    ?? lesson.versions.find((v) => v.id === lesson.publishedVersionId)
+    ?? lesson.versions[0])?.id ?? null;
+}
+
+function DetailsCard({ lessonId, version, onChanged }) {
+  const editable = version.status === 'draft';
+  const [title, setTitle] = useState(version.title);
+  const [summary, setSummary] = useState(version.summary ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+
+  const dirty = editable && (title !== version.title || summary !== (version.summary ?? ''));
+  useUnsavedWarning(dirty);
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    if (!title.trim()) { setError('Enter a title of up to 200 characters.'); return; }
+    setBusy(true);
+    setError('');
+    setSaved('');
+    try {
+      await api(`/lessons/${lessonId}/versions/${version.id}`, { method: 'PATCH', body: { title, summary } });
+      await onChanged();
+      setSaved('Details saved.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="details-heading" className={card}>
+      <h2 id="details-heading" className="mb-4 flex items-center gap-2 text-lg font-bold"><Icon name="description" className="text-primary" />Details</h2>
+      {editable ? (
+        <form onSubmit={onSubmit} className="space-y-4">
+          {error && <p role="alert" className="rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{error}</p>}
+          <div>
+            <label htmlFor="lesson-title" className={labelClass}>Title</label>
+            <input id="lesson-title" value={title} onChange={(e) => { setTitle(e.target.value); setSaved(''); }} maxLength={200} required className={inputClass} />
+          </div>
+          <div>
+            <label htmlFor="lesson-summary" className={labelClass}>Summary</label>
+            <textarea id="lesson-summary" value={summary} onChange={(e) => { setSummary(e.target.value); setSaved(''); }} maxLength={2000} rows={4} className={inputClass} />
+            <p className="mt-1 text-xs text-ink-soft">What learners will get from this lesson. Up to 2000 characters.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Saving…' : 'Save details'}</button>
+            <span role="status" className="text-sm font-semibold text-success">{saved}</span>
+            {dirty && <span className="text-sm text-ink-soft">You have unsaved changes.</span>}
+          </div>
+        </form>
+      ) : (
+        <div className="space-y-3">
+          <p className="rounded-sm border border-line bg-surface-low px-3 py-2 text-ink-soft">
+            This version is {WORDS[version.status].toLowerCase()}. Start a new draft to change it.
+          </p>
+          <dl className="space-y-3">
+            <div><dt className="text-sm font-semibold">Title</dt><dd className="break-words">{version.title}</dd></div>
+            <div><dt className="text-sm font-semibold">Summary</dt><dd className="whitespace-pre-line break-words">{version.summary || 'No summary.'}</dd></div>
+          </dl>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const TABS = [{ id: 'edit', label: 'Edit' }, { id: 'preview', label: 'Preview' }];
+
+function Tabs({ tab, onTab }) {
+  function onKey(event) {
+    const dir = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!dir) return;
+    event.preventDefault();
+    const next = TABS[(TABS.findIndex((t) => t.id === tab) + dir + TABS.length) % TABS.length].id;
+    onTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  }
+  return (
+    <div role="tablist" aria-label="Lesson sections" className="mb-5 flex gap-1 border-b border-line">
+      {TABS.map((t) => (
+        <button
+          key={t.id}
+          id={`tab-${t.id}`}
+          type="button"
+          role="tab"
+          aria-selected={tab === t.id}
+          aria-controls={`panel-${t.id}`}
+          tabIndex={tab === t.id ? 0 : -1}
+          onClick={() => onTab(t.id)}
+          onKeyDown={onKey}
+          className={`-mb-px rounded-t-sm border-b-2 px-4 py-2 font-semibold ${tab === t.id ? 'border-primary text-primary' : 'border-transparent text-ink-soft hover:text-ink'}`}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function LessonEditor() {
+  const { lessonId } = useParams();
+  const { user } = useAuth();
+  const allowed = user.role === 'admin' || user.role === 'team_lead';
+  const [search, setSearch] = useSearchParams();
+  const [lesson, setLesson] = useState(null);
+  const [course, setCourse] = useState(null);
+  const [version, setVersion] = useState(null);
+  const [error, setError] = useState('');
+  const [versionError, setVersionError] = useState('');
+  const [denied, setDenied] = useState(false);
+  const [tab, setTab] = useState('edit');
+  const lessonSeq = useRef(0);
+  const versionSeq = useRef(0);
+
+  const selectedId = lesson ? pickVersion(lesson, search.get('version')) : null;
+
+  const loadLesson = useCallback(async () => {
+    const mine = ++lessonSeq.current;
+    try {
+      const { lesson: result } = await api(`/lessons/${lessonId}`);
+      if (mine !== lessonSeq.current) return;
+      setLesson(result);
+      setError('');
+    } catch (err) {
+      if (mine !== lessonSeq.current) return;
+      // Another team's lesson and a missing one look the same to a lead.
+      if (err instanceof ApiError && [403, 404].includes(err.status)) setDenied(true);
+      else setError(err.message);
+    }
+  }, [lessonId]);
+
+  const loadVersion = useCallback(async (versionId) => {
+    if (!versionId) return;
+    const mine = ++versionSeq.current;
+    try {
+      const { version: result } = await api(`/lessons/${lessonId}/versions/${versionId}`);
+      if (mine !== versionSeq.current) return;
+      setVersion(result);
+      setVersionError('');
+    } catch (err) {
+      if (mine !== versionSeq.current) return;
+      if (err instanceof ApiError && [403, 404].includes(err.status)) setDenied(true);
+      else setVersionError(err.message);
+    }
+  }, [lessonId]);
+
+  useEffect(() => {
+    setLesson(null);
+    setCourse(null);
+    setVersion(null);
+    setDenied(false);
+    setError('');
+    if (allowed) loadLesson();
+    return () => { lessonSeq.current += 1; versionSeq.current += 1; };
+  }, [allowed, loadLesson]);
+
+  // The breadcrumb needs the course name; if that call fails the page still works.
+  useEffect(() => {
+    if (!lesson?.courseId) return undefined;
+    let cancelled = false;
+    api(`/courses/${lesson.courseId}`).then((r) => { if (!cancelled) setCourse(r.course); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [lesson?.courseId]);
+
+  useEffect(() => {
+    setVersion((v) => (v && v.id === selectedId ? v : null));
+    if (selectedId) loadVersion(selectedId);
+  }, [selectedId, loadVersion]);
+
+  const refresh = useCallback(() => Promise.all([loadLesson(), loadVersion(selectedId)]), [loadLesson, loadVersion, selectedId]);
+  const reloadVersionOnly = useCallback(() => loadVersion(selectedId), [loadVersion, selectedId]);
+  const select = useCallback((id) => {
+    setSearch(id ? { version: String(id) } : {}, { replace: false });
+  }, [setSearch]);
+  const afterRemoved = useCallback(async () => {
+    setVersion(null);
+    versionSeq.current += 1; // the deleted version must not be loaded again
+    setSearch({}, { replace: true });
+    await loadLesson();
+  }, [loadLesson, setSearch]);
+
+  if (!allowed || denied) return <NoAccess />;
+  if (error && !lesson) return <ErrorState message={error} onRetry={() => { setError(''); loadLesson(); }} />;
+  if (!lesson) return <Loading label="Loading lesson…" />;
+  if (versionError && !version) return <ErrorState message={versionError} onRetry={() => { setVersionError(''); loadVersion(selectedId); }} />;
+  if (!version) return <Loading label="Loading lesson…" />;
+
+  const courseTitle = course?.title ?? 'Course';
+
+  return (
+    <>
+      <nav aria-label="Breadcrumb" className="mb-3 flex flex-wrap items-center gap-1 text-sm text-ink-soft">
+        <Link to="/manage" className="font-semibold text-primary underline-offset-2 hover:underline">Media Hub</Link>
+        <Icon name="chevron_right" className="!text-base" />
+        <Link to={`/manage/courses/${lesson.courseId}`} className="min-w-0 truncate font-semibold text-primary underline-offset-2 hover:underline">{courseTitle}</Link>
+        <Icon name="chevron_right" className="!text-base" />
+        <span aria-current="page" className="min-w-0 truncate">Lesson</span>
+      </nav>
+
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 max-w-3xl">
+          <h1 className="break-words text-3xl font-bold tracking-tight">{version.title || 'Untitled lesson'}</h1>
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-ink-soft">
+            <span>Version {version.versionNo}</span>
+            <StatusWord status={version.status} />
+            {lesson.publishedVersionId && lesson.publishedVersionId !== version.id && <span className="text-xs">Learners see a different version.</span>}
+          </p>
+        </div>
+        <div>
+          <label htmlFor="version-select" className={labelClass}>Version</label>
+          <select id="version-select" value={selectedId} onChange={(e) => select(e.target.value)} className={`${inputClass} min-w-[11rem]`}>
+            {lesson.versions.map((v) => <option key={v.id} value={v.id}>Version {v.versionNo}, {WORDS[v.status]}</option>)}
+          </select>
+        </div>
+      </div>
+
+      <Tabs tab={tab} onTab={setTab} />
+
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-6">
+          {tab === 'edit' ? (
+            <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" className="space-y-6">
+              <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} />
+            </div>
+          ) : (
+            <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview">
+              <LessonPreview lesson={lesson} version={version} />
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 lg:sticky lg:top-4">
+          <PublishBar lesson={lesson} version={version} onChanged={refresh} onSelect={select} onRemoved={afterRemoved} />
+        </div>
+      </div>
+    </>
+  );
+}

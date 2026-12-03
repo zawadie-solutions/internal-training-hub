@@ -1,4 +1,5 @@
 /** Class strings shared by the in-app screens (theme tokens; sign-in screens keep their own). */
+export const card = 'rounded-md border border-line bg-surface p-5';
 export const inputClass =
   'w-full rounded-sm border border-line bg-surface px-3 py-2 text-ink placeholder:text-ink-soft';
 export const labelClass = 'mb-1 block text-sm font-semibold';

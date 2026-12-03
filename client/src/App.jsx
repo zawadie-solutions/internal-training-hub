@@ -9,6 +9,7 @@ import Login from './pages/auth/Login.jsx';
 import SetNewPassword from './pages/auth/SetNewPassword.jsx';
 import CoursePage from './pages/CoursePage.jsx';
 import Home from './pages/Home.jsx';
+import LessonEditor from './pages/LessonEditor.jsx';
 import MediaHub from './pages/MediaHub.jsx';
 import People from './pages/People.jsx';
 import Teams from './pages/Teams.jsx';
@@ -19,11 +20,6 @@ function Reset() {
   const location = useLocation();
   const token = useMemo(() => takeHashToken(), [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
   return token ? <SetNewPassword /> : <ForgotPassword />;
-}
-
-// Temporary: the lesson editor is built in Task 13.
-function LessonEditor() {
-  return <h1 className="text-3xl font-bold tracking-tight">Lesson editor</h1>;
 }
 
 function NotFound() {
