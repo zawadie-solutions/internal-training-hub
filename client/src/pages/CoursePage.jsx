@@ -23,31 +23,32 @@ function progressNote(lesson, current) {
   return current.status === 'in_review' ? 'Published, with a newer version in review' : 'Published, with a draft in progress';
 }
 
-function RequiredSwitch({ lesson, onChange }) {
-  const id = `required-${lesson.id}`;
+function RequiredSwitch({ lesson, title, disabled, onChange }) {
   return (
     <div className="flex items-center gap-2">
-      <input
-        id={id}
-        type="checkbox"
-        role="switch"
-        checked={lesson.isRequired}
-        onChange={(e) => onChange(lesson, e.target.checked)}
-        className="peer sr-only"
-      />
-      <label htmlFor={id} className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+      {/* The input sits inside the label, so the label shows the focus ring (has-[:focus-visible]) around the track and text. */}
+      <label className="flex cursor-pointer items-center gap-2 rounded-sm text-sm font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-70">
+        <input
+          id={`required-${lesson.id}`}
+          type="checkbox"
+          role="switch"
+          checked={lesson.isRequired}
+          disabled={disabled}
+          onChange={(e) => onChange(lesson, e.target.checked)}
+          className="sr-only"
+        />
         <span
           aria-hidden="true"
-          className={`relative inline-block h-5 w-9 shrink-0 rounded-full border border-ink-soft transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3.5 after:rounded-full after:bg-white after:shadow after:transition-transform after:content-[''] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary ${lesson.isRequired ? 'bg-primary-fill after:translate-x-4' : 'bg-surface-high'}`}
+          className={`relative inline-block h-5 w-9 shrink-0 rounded-full border border-ink-soft transition-colors after:absolute after:left-0.5 after:top-0.5 after:size-3.5 after:rounded-full after:bg-white after:shadow after:transition-transform after:content-[''] ${lesson.isRequired ? 'bg-primary-fill after:translate-x-4' : 'bg-surface-high'}`}
         />
-        Required lesson
+        <span>Required lesson<span className="sr-only">: {title}</span></span>
       </label>
       <span className="rounded-sm border border-line bg-surface-low px-2 py-0.5 text-xs font-semibold text-ink-soft">{lesson.isRequired ? 'Required' : 'Optional'}</span>
     </div>
   );
 }
 
-function LessonRow({ lesson, index, count, onMove, onRequired }) {
+function LessonRow({ lesson, index, count, toggling, onMove, onRequired }) {
   const current = currentVersion(lesson);
   const note = progressNote(lesson, current);
   return (
@@ -63,7 +64,7 @@ function LessonRow({ lesson, index, count, onMove, onRequired }) {
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 md:shrink-0 md:justify-end">
-        <RequiredSwitch lesson={lesson} onChange={onRequired} />
+        <RequiredSwitch lesson={lesson} title={current?.title ?? 'Untitled lesson'} disabled={toggling} onChange={onRequired} />
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" id={`up-${lesson.id}`} onClick={() => onMove(index, -1)} disabled={index === 0} className={smallButton}>
             <Icon name="arrow_upward" className="!text-base" />Move up<span className="sr-only">: {current?.title}</span>
@@ -95,15 +96,21 @@ export default function CoursePage() {
   const [title, setTitle] = useState('');
   const [titleError, setTitleError] = useState('');
   const [adding, setAdding] = useState(false);
+  const [toggling, setToggling] = useState(() => new Set());
+  const togglingRef = useRef(new Set());
+  const loadSeq = useRef(0);
   const moving = useRef(false);
   const pendingFocus = useRef(null);
   const heading = useRef(null);
 
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current;
     setError('');
     try {
-      setData(await api(`/courses/${courseId}`));
+      const result = await api(`/courses/${courseId}`);
+      if (mine === loadSeq.current) setData(result);
     } catch (err) {
+      if (mine !== loadSeq.current) return; // a newer load (or leaving the page) made this answer stale
       // A lead cannot tell another team's course from a missing one, so both show the no-access state.
       if (err instanceof ApiError && [403, 404].includes(err.status)) setDenied(true);
       else setError(err.message);
@@ -113,6 +120,7 @@ export default function CoursePage() {
     setData(null);
     setDenied(false);
     if (allowed) load();
+    return () => { loadSeq.current += 1; };
   }, [allowed, load]);
 
   // After a move, put focus back on the same button (or its twin when the lesson reached an end).
@@ -132,7 +140,7 @@ export default function CoursePage() {
   const { course, lessons } = data;
 
   async function onMove(index, delta) {
-    if (moving.current) return;
+    if (moving.current || togglingRef.current.size) return;
     const target = index + delta;
     if (target < 0 || target >= lessons.length) return;
     moving.current = true;
@@ -154,13 +162,22 @@ export default function CoursePage() {
   }
 
   async function onRequired(lesson, isRequired) {
+    if (moving.current || togglingRef.current.has(lesson.id)) return;
+    togglingRef.current.add(lesson.id);
+    setToggling(new Set(togglingRef.current));
     setActionError('');
     try {
       const { lesson: updated } = await api(`/lessons/${lesson.id}`, { method: 'PATCH', body: { isRequired } });
-      setData((d) => ({ ...d, lessons: d.lessons.map((l) => (l.id === updated.id ? updated : l)) }));
+      // Only the flag is taken from the answer: the rest of the row (position, versions) stays as the screen has it.
+      setData((d) => ({ ...d, lessons: d.lessons.map((l) => (l.id === updated.id ? { ...l, isRequired: updated.isRequired } : l)) }));
       setAnnouncement(`${currentVersion(updated)?.title ?? 'Lesson'} is now ${isRequired ? 'required' : 'optional'}`);
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      togglingRef.current.delete(lesson.id);
+      setToggling(new Set(togglingRef.current));
+      // A disabled input drops focus; put it back on the same switch.
+      requestAnimationFrame(() => document.getElementById(`required-${lesson.id}`)?.focus());
     }
   }
 
@@ -180,6 +197,7 @@ export default function CoursePage() {
 
   async function onAddLesson(event) {
     event.preventDefault();
+    if (!title.trim()) { setTitleError('Enter a lesson title of up to 200 characters.'); return; }
     setAdding(true);
     setTitleError('');
     try {
@@ -232,7 +250,7 @@ export default function CoursePage() {
       ) : (
         <ol className="space-y-3">
           {lessons.map((lesson, index) => (
-            <LessonRow key={lesson.id} lesson={lesson} index={index} count={lessons.length} onMove={onMove} onRequired={onRequired} />
+            <LessonRow key={lesson.id} lesson={lesson} index={index} count={lessons.length} toggling={toggling.has(lesson.id)} onMove={onMove} onRequired={onRequired} />
           ))}
         </ol>
       )}

@@ -4,21 +4,10 @@ import { api, ApiError } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import CourseDialog from '../components/CourseDialog.jsx';
 import Icon from '../components/Icon.jsx';
+import Notice from '../components/Notice.jsx';
 import { EmptyState, ErrorState, Loading, NoAccess } from '../components/States.jsx';
 import StatusWord from '../components/StatusWord.jsx';
 import { primaryButton, smallButton } from '../components/ui.js';
-
-export function Notice({ title, children }) {
-  return (
-    <div role="status" className="flex items-start gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-amber-800">
-      <Icon name="warning" className="mt-0.5 shrink-0 text-amber-600" />
-      <div className="min-w-0">
-        {title && <p className="font-bold text-amber-900">{title}</p>}
-        <p>{children}</p>
-      </div>
-    </div>
-  );
-}
 
 function CourseCard({ course }) {
   return (
@@ -61,19 +50,28 @@ export default function MediaHub() {
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
   const [dialog, setDialog] = useState(false);
+  const loadSeq = useRef(0);
   const heading = useRef(null);
 
   const load = useCallback(async () => {
+    const mine = ++loadSeq.current;
     setError('');
     try {
-      const [{ courses }, usage, { teams }] = await Promise.all([api('/courses'), api('/videos/usage'), api('/teams')]);
-      setData({ courses, usage, teams });
+      // /teams only supplies the colour swatches (and the admin's team list): if it fails the page still renders.
+      const [{ courses }, usage, teamsAnswer] = await Promise.all([
+        api('/courses'), api('/videos/usage'), api('/teams').catch(() => null),
+      ]);
+      if (mine === loadSeq.current) setData({ courses, usage, teams: teamsAnswer?.teams ?? null });
     } catch (err) {
+      if (mine !== loadSeq.current) return;
       if (err instanceof ApiError && err.status === 403) setDenied(true);
       else setError(err.message);
     }
   }, []);
-  useEffect(() => { if (allowed) load(); }, [allowed, load]);
+  useEffect(() => {
+    if (allowed) load();
+    return () => { loadSeq.current += 1; };
+  }, [allowed, load]);
 
   if (!allowed || denied) return <NoAccess />;
 
@@ -82,8 +80,9 @@ export default function MediaHub() {
     load();
   }
 
-  const ledIds = new Set(myTeams.filter((t) => t.isLead).map((t) => t.id));
-  const creatable = data ? (user.role === 'admin' ? data.teams : data.teams.filter((t) => ledIds.has(t.id))) : [];
+  // A lead's teams come from the sign-in data; an admin's from /teams (or, if that failed, the teams of the listed courses).
+  const knownTeams = data?.teams ?? [...new Map((data?.courses ?? []).map((c) => [c.teamId, { id: c.teamId, name: c.teamName }])).values()];
+  const creatable = !data ? [] : user.role === 'admin' ? knownTeams : myTeams.filter((t) => t.isLead);
 
   const newButton = (
     <button type="button" onClick={() => setDialog(true)} className={primaryButton}>
@@ -102,7 +101,7 @@ export default function MediaHub() {
   } else {
     body = (
       <div className="space-y-8">
-        {groupByTeam(data.courses, data.teams).map((group) => (
+        {groupByTeam(data.courses, data.teams ?? []).map((group) => (
           <section key={group.id} aria-labelledby={`team-${group.id}`}>
             <h2 id={`team-${group.id}`} className="mb-3 flex items-center gap-2 text-xl font-bold">
               {group.colour && <span aria-hidden="true" className="size-3 shrink-0 rounded-full border border-line" style={{ backgroundColor: group.colour }} />}
@@ -126,11 +125,6 @@ export default function MediaHub() {
         </div>
         {data?.courses.length > 0 && newButton}
       </div>
-      {error && data && (
-        <p role="alert" className="mb-4 rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">
-          The list may be out of date: {error}
-        </p>
-      )}
       {usage && (
         <div className="mb-6 space-y-3">
           <p className="flex items-center gap-2 font-semibold">
@@ -145,6 +139,7 @@ export default function MediaHub() {
       {dialog && (
         <CourseDialog
           teams={creatable}
+          isAdmin={user.role === 'admin'}
           onClose={() => setDialog(false)}
           onSaved={(course) => { setDialog(false); navigate(`/manage/courses/${course.id}`); }}
         />

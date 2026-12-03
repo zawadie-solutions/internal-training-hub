@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import Dialog from './Dialog.jsx';
 import { inputClass, labelClass, primaryButton, secondaryButton } from './ui.js';
@@ -7,7 +8,7 @@ import { inputClass, labelClass, primaryButton, secondaryButton } from './ui.js'
  * Create (no `course`) or edit (`course`) a course. `teams` are the teams the person may create for;
  * editing never moves a course to another team, so the team is shown as text then.
  */
-export default function CourseDialog({ course, teams = [], onClose, onSaved }) {
+export default function CourseDialog({ course, teams = [], isAdmin = false, onClose, onSaved }) {
   const [title, setTitle] = useState(course?.title ?? '');
   const [description, setDescription] = useState(course?.description ?? '');
   const [teamId, setTeamId] = useState(teams.length === 1 ? String(teams[0].id) : '');
@@ -18,6 +19,7 @@ export default function CourseDialog({ course, teams = [], onClose, onSaved }) {
 
   async function onSubmit(event) {
     event.preventDefault();
+    if (!title.trim()) { setError('Enter a course title of up to 200 characters.'); return; }
     setBusy(true);
     setError('');
     try {
@@ -35,7 +37,11 @@ export default function CourseDialog({ course, teams = [], onClose, onSaved }) {
     <Dialog title={course ? 'Edit course' : 'New course'} onClose={onClose}>
       {noTeam ? (
         <div className="space-y-4">
-          <p>You do not lead a team yet, so you cannot create a course. Ask an administrator.</p>
+          {isAdmin ? (
+            <p>There are no teams yet. Create a team first (<Link to="/teams" className="font-semibold text-primary underline">Teams page</Link>).</p>
+          ) : (
+            <p>You do not lead a team yet, so you cannot create a course. Ask an administrator.</p>
+          )}
           <div className="flex justify-end">
             <button type="button" data-autofocus onClick={onClose} className={secondaryButton}>Close</button>
           </div>
