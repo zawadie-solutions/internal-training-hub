@@ -2,6 +2,7 @@ import { deleteStoredFile } from '../storage.js';
 import { materialJson } from '../routes/materials.js';
 import { audit } from './audit.js';
 import { lockDraftVersion } from './versionLock.js';
+import { beginVideoRemoval, removeMuxMedia } from './videoRemoval.js';
 import { videoJson } from './videos.js';
 
 export class PublishError extends Error {
@@ -133,13 +134,10 @@ export async function deleteDraft(db, access, userId, { video, uploadDir }) {
   const [{ versions }] = await db.query('SELECT COUNT(*) AS versions FROM lesson_versions WHERE lesson_id = ?', [access.lessonId]);
   if (Number(versions) < 2) throw conflict('The first version of a lesson cannot be deleted. Edit it instead.');
 
-  const [videoRow] = await db.query('SELECT id, mux_asset_id, mux_upload_id FROM videos WHERE lesson_version_id = ?', [access.versionId]);
-  if (videoRow?.mux_asset_id) {
-    const [{ others }] = await db.query('SELECT COUNT(*) AS others FROM videos WHERE mux_asset_id = ? AND id <> ?', [videoRow.mux_asset_id, videoRow.id]);
-    if (Number(others) === 0) await video.deleteAsset(videoRow.mux_asset_id);          // Mux first: if it fails the version stays
-  } else if (videoRow?.mux_upload_id) {
-    await video.cancelUpload(videoRow.mux_upload_id);
-  }
+  // Step 1: under the version lock, mark the video errored (it can no longer be published). Step 2: Mux. Step 3 is the
+  // transaction below. If Mux fails or step 3 refuses, the version stays and its video stays errored: the lead can delete again or upload anew.
+  const videoRow = await beginVideoRemoval(db, access.versionId);
+  if (videoRow) await removeMuxMedia(db, video, videoRow);
   const files = (await db.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
   await db.transaction(async (tx) => {
     await lockLesson(tx, access.lessonId);                  // lesson row first, then the version row (see move)

@@ -3,8 +3,10 @@ export function fakeVideo({ available = true } = {}) {
   const calls = [];
   const failures = new Map();
   let uploads = 0;
-  const run = (name, args, result) => {
+  const hooks = new Map();
+  const run = async (name, args, result) => {
     calls.push({ name, args });
+    if (hooks.has(name)) { const hook = hooks.get(name); hooks.delete(name); await hook(...args); }
     if (failures.has(name)) { const error = failures.get(name); failures.delete(name); throw error; }
     return typeof result === 'function' ? result() : result;
   };
@@ -13,6 +15,7 @@ export function fakeVideo({ available = true } = {}) {
     calls,
     assets: new Map(),            // assetId -> normalized asset a test wants getAsset to return
     uploadsById: new Map(),       // uploadId -> { id, status, assetId, url }
+    onCall: (name, fn) => hooks.set(name, fn),   // runs fn(...args) once, inside the next call to `name`, before it answers
     failNext: (name, error) => failures.set(name, error),
     callsTo: (name) => calls.filter((c) => c.name === name),
     createUpload: async (args) => run('createUpload', args, () => {

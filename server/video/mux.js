@@ -95,9 +95,11 @@ export function createMuxVideo(config, { client } = {}) {
       return { id: upload.id, status: upload.status, assetId: upload.asset_id ?? null, url: upload.url ?? null };
     }),
 
-    cancelUpload: async (uploadId) => {
-      try { await mux.video.uploads.cancel(uploadId); } catch { /* only a waiting upload can be cancelled; any other state is fine */ }
-    },
+    // Only a waiting upload can be cancelled: 400 (not waiting), 404 (gone) and 409 (already cancelled) mean there is nothing to do.
+    // Everything else (credentials, 429, network) is a real failure and goes through the usual error mapping.
+    cancelUpload: (uploadId) => call(async () => {
+      try { await mux.video.uploads.cancel(uploadId); } catch (err) { if (![400, 404, 409].includes(err?.status)) throw err; }
+    }),
 
     getAsset: (assetId) => call(async () => {
       try { return normalizeAsset(await mux.video.assets.retrieve(assetId)); } catch (err) { if (gone(err)) return null; throw err; }

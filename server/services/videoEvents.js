@@ -1,11 +1,12 @@
 import { enqueue } from '../jobs.js';
 import { normalizeAsset } from '../video/mux.js';
+import { DELETING_MESSAGE } from './videoRemoval.js';
 
 const STATE_ORDER = { uploading: 0, processing: 1, ready: 2, errored: 2 };
 
 async function findVideos(db, { passthrough, assetId, uploadId }) {
   const rows = await db.query(
-    `SELECT id, status, transcript_status, mux_track_id, transcript_checked_at FROM videos
+    `SELECT id, status, transcript_status, mux_track_id, transcript_checked_at, error_message FROM videos
      WHERE id = ? OR (? IS NOT NULL AND mux_asset_id = ?) OR (? IS NOT NULL AND mux_upload_id = ?)`,
     [Number(passthrough) || 0, assetId ?? null, assetId ?? null, uploadId ?? null, uploadId ?? null]);
   return rows;
@@ -16,6 +17,7 @@ export async function applyAsset(db, asset) {
   const rows = await findVideos(db, { passthrough: asset.passthrough, assetId: asset.id, uploadId: asset.uploadId });
   const captionTrack = asset.tracks.find((t) => t.type === 'text' && t.textSource === 'generated_vod') ?? null;
   for (const row of rows) {
+    if (row.error_message === DELETING_MESSAGE) continue;     // being deleted: a late event must not bring it back
     const next = asset.status === 'ready' ? 'ready' : asset.status === 'errored' ? 'errored' : 'processing';
     // An earlier state never overwrites a later one (events can arrive out of order).
     const status = STATE_ORDER[next] >= STATE_ORDER[row.status] ? next : row.status;

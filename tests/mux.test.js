@@ -112,6 +112,14 @@ describe('assets, uploads and deletion', () => {
     const client = { video: { uploads: { cancel: vi.fn(async () => { throw Object.assign(new Error('not waiting'), { status: 400 }); }) } } };
     await expect(createMuxVideo(config(), { client }).cancelUpload('up_1')).resolves.toBeUndefined();
   });
+
+  test('cancelUpload swallows only 400, 404 and 409, and surfaces credentials, rate-limit and network failures', async () => {
+    const failing = (error) => createMuxVideo(config(), { client: { video: { uploads: { cancel: vi.fn(async () => { throw error; }) } } } }).cancelUpload('up_1');
+    for (const status of [400, 404, 409]) await expect(failing(Object.assign(new Error('x'), { status }))).resolves.toBeUndefined();
+    await expect(failing(Object.assign(new Error('x'), { status: 401 }))).rejects.toMatchObject({ status: 502, publicMessage: expect.stringMatching(/credentials/) });
+    await expect(failing(Object.assign(new Error('x'), { status: 429 }))).rejects.toMatchObject({ status: 503 });
+    await expect(failing(new Error('socket hang up'))).rejects.toBeInstanceOf(VideoServiceError);
+  });
 });
 
 describe('signed playback (spec section 8)', () => {

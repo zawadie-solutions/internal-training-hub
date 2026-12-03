@@ -4,6 +4,8 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { enqueue } from '../jobs.js';
 import { audit } from '../services/audit.js';
 import { contentAccess } from '../services/permissions.js';
+import { beginVideoRemoval, removeMuxMedia } from '../services/videoRemoval.js';
+import { lockDraftVersion } from '../services/versionLock.js';
 import { assertRoomForVideo, storedVideoCount, videoJson } from '../services/videos.js';
 import { toId } from '../validate.js';
 
@@ -39,10 +41,15 @@ export function videosRouter({ db, config, video }) {
     if ((await db.query('SELECT 1 FROM videos WHERE lesson_version_id = ?', [access.versionId])).length) return alreadyHasVideo(res);
     await assertRoomForVideo(db, config); // VideoLimitError answers 409 with its message
 
+    // The checks above are a quick first look; the draft check that counts runs under the version lock, in the same
+    // transaction as the insert, so a version submitted in between gets no video row (409 through DraftRequiredError).
     let videoId;
     try {
-      const created = await db.query('INSERT INTO videos (lesson_version_id, created_by) VALUES (?, ?)', [access.versionId, req.auth.user.id]);
-      videoId = created.insertId;
+      videoId = await db.transaction(async (tx) => {
+        await lockDraftVersion(tx, access.versionId);
+        const created = await tx.query('INSERT INTO videos (lesson_version_id, created_by) VALUES (?, ?)', [access.versionId, req.auth.user.id]);
+        return created.insertId;
+      });
     } catch (err) {
       if (err.code === 'ER_DUP_ENTRY') return alreadyHasVideo(res);
       throw err;
@@ -124,15 +131,13 @@ export function videosRouter({ db, config, video }) {
       return res.status(409).json({ error: 'The video of a version that is in review, published or archived cannot be deleted. Start a new draft first.' });
     }
     if (!video.available) return notSetUp(res);
-    const row = await readVideo(db, req.access.videoId);
-    // Delete from Mux first, and only when no other version refers to the same asset: if Mux fails, the row stays.
-    if (row.mux_asset_id) {
-      const [{ others }] = await db.query('SELECT COUNT(*) AS others FROM videos WHERE mux_asset_id = ? AND id <> ?', [row.mux_asset_id, row.id]);
-      if (Number(others) === 0) await video.deleteAsset(row.mux_asset_id);
-    } else if (row.mux_upload_id) {
-      await video.cancelUpload(row.mux_upload_id);
-    }
+    // Three steps (see videoRemoval.js): mark the row errored under the version lock, then call Mux, then delete the row
+    // under the lock again. If Mux fails or the version was submitted meanwhile, the row stays errored: delete it again or upload anew.
+    const row = await beginVideoRemoval(db, req.access.versionId);
+    if (!row) return res.status(404).json({ error: 'Not found.' });
+    await removeMuxMedia(db, video, row);
     await db.transaction(async (tx) => {
+      await lockDraftVersion(tx, row.lesson_version_id);
       await tx.query('DELETE FROM videos WHERE id = ?', [row.id]);
       await audit(tx, req.auth.user.id, 'video.delete', 'video', row.id, { versionId: row.lesson_version_id, assetId: row.mux_asset_id ?? null });
     });
