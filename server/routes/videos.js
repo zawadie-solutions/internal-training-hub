@@ -1,0 +1,84 @@
+import { Router } from 'express';
+import { loadAccess } from '../middleware/content.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import { audit } from '../services/audit.js';
+import { contentAccess } from '../services/permissions.js';
+import { assertRoomForVideo, storedVideoCount, videoJson } from '../services/videos.js';
+
+const notSetUp = (res) => res.status(503).json({ error: 'Video is not set up on this server.' });
+const alreadyHasVideo = (res) => res.status(409).json({ error: 'This version already has a video. Delete it first.' });
+const readVideo = async (db, id) => (await db.query('SELECT * FROM videos WHERE id = ?', [id]))[0];
+
+export function videosRouter({ db, config, video }) {
+  const router = Router();
+  router.use(requireAuth, requireRole('admin', 'team_lead'));
+
+  router.get('/usage', async (_req, res) => {
+    res.json({ available: video.available, stored: await storedVideoCount(db), limit: config.maxStoredVideos || null });
+  });
+
+  // The version id arrives in the body, not the address, so this handler calls contentAccess directly (the same rule as loadAccess).
+  router.post('/', async (req, res) => {
+    if (!video.available) return notSetUp(res);
+    const access = await contentAccess(db, req.auth.user, 'version', req.body?.versionId);
+    if (!access) return res.status(404).json({ error: 'Not found.' });
+    if (access.versionStatus !== 'draft') return res.status(409).json({ error: 'Only a draft can be changed. Start a new draft first.' });
+    if ((await db.query('SELECT 1 FROM videos WHERE lesson_version_id = ?', [access.versionId])).length) return alreadyHasVideo(res);
+    await assertRoomForVideo(db, config); // VideoLimitError answers 409 with its message
+
+    let videoId;
+    try {
+      const created = await db.query('INSERT INTO videos (lesson_version_id, created_by) VALUES (?, ?)', [access.versionId, req.auth.user.id]);
+      videoId = created.insertId;
+    } catch (err) {
+      if (err.code === 'ER_DUP_ENTRY') return alreadyHasVideo(res);
+      throw err;
+    }
+    try {
+      const upload = await video.createUpload({ videoId, corsOrigin: config.appUrl });
+      await db.query('UPDATE videos SET mux_upload_id = ? WHERE id = ?', [upload.uploadId, videoId]);
+      await audit(db, req.auth.user.id, 'video.create', 'video', videoId, { versionId: access.versionId });
+      return res.status(201).json({ video: videoJson(await readVideo(db, videoId)), uploadUrl: upload.url });
+    } catch (err) {
+      await db.query('DELETE FROM videos WHERE id = ?', [videoId]);
+      throw err;
+    }
+  });
+
+  router.get('/:id', loadAccess('video'), async (req, res) => {
+    res.json({ video: videoJson(await readVideo(db, req.access.videoId)) });
+  });
+
+  router.post('/:id/upload-url', loadAccess('video'), async (req, res) => {
+    if (!video.available) return notSetUp(res);
+    const row = await readVideo(db, req.access.videoId);
+    const upload = row.mux_upload_id ? await video.getUpload(row.mux_upload_id) : null;
+    if (!upload || upload.status !== 'waiting' || !upload.url) {
+      return res.status(409).json({ error: 'This upload is no longer waiting. Check the video status instead.' });
+    }
+    return res.json({ uploadUrl: upload.url });
+  });
+
+  router.delete('/:id', loadAccess('video'), async (req, res) => {
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'Confirm the deletion to continue.' });
+    if (req.access.versionStatus !== 'draft') {
+      return res.status(409).json({ error: 'The video of a version that is in review, published or archived cannot be deleted. Start a new draft first.' });
+    }
+    if (!video.available) return notSetUp(res);
+    const row = await readVideo(db, req.access.videoId);
+    // Delete from Mux first, and only when no other version refers to the same asset: if Mux fails, the row stays.
+    if (row.mux_asset_id) {
+      const [{ others }] = await db.query('SELECT COUNT(*) AS others FROM videos WHERE mux_asset_id = ? AND id <> ?', [row.mux_asset_id, row.id]);
+      if (Number(others) === 0) await video.deleteAsset(row.mux_asset_id);
+    } else if (row.mux_upload_id) {
+      await video.cancelUpload(row.mux_upload_id);
+    }
+    await db.transaction(async (tx) => {
+      await tx.query('DELETE FROM videos WHERE id = ?', [row.id]);
+      await audit(tx, req.auth.user.id, 'video.delete', 'video', row.id, { versionId: row.lesson_version_id, assetId: row.mux_asset_id ?? null });
+    });
+    return res.status(204).end();
+  });
+
+  return router;
+}

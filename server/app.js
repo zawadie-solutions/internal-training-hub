@@ -9,6 +9,7 @@ import { healthRouter } from './routes/health.js';
 import { lessonsRouter } from './routes/lessons.js';
 import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
+import { videosRouter } from './routes/videos.js';
 import { muxWebhook } from './routes/webhooks.js';
 import { createSessions } from './services/sessions.js';
 
@@ -52,6 +53,7 @@ export function createApp({ db, config, storage, clientDir, video }) {
   app.locals.video = video; // for the content routers added in later tasks
   app.use('/api/courses', coursesRouter({ db }));
   app.use('/api/lessons', lessonsRouter({ db }));
+  app.use('/api/videos', videosRouter({ db, config, video }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {
