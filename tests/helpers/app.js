@@ -1,3 +1,4 @@
+import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../../server/app.js';
@@ -13,7 +14,8 @@ const clientDir = path.join(os.tmpdir(), 'ith-no-client');
 export async function createTestApp(overrides = {}, { video = fakeVideo() } = {}) {
   const scratch = await createScratchDb();
   await migrate(scratch.db);
-  const config = testConfig(overrides);
-  const appWith = (more = {}) => createApp({ db: scratch.db, config: testConfig({ ...overrides, ...more }), storage, clientDir, video });
+  const uploadDir = overrides.uploadDir ?? await mkdtemp(path.join(os.tmpdir(), 'ith-uploads-'));
+  const config = testConfig({ ...overrides, uploadDir });
+  const appWith = (more = {}) => createApp({ db: scratch.db, config: testConfig({ ...overrides, uploadDir, ...more }), storage, clientDir, video });
   return { app: appWith(), appWith, db: scratch.db, config, video, drop: scratch.drop };
 }

@@ -7,6 +7,7 @@ import { authRouter } from './routes/auth.js';
 import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
 import { lessonsRouter } from './routes/lessons.js';
+import { materialsRouter } from './routes/materials.js';
 import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
 import { videosRouter } from './routes/videos.js';
@@ -54,6 +55,7 @@ export function createApp({ db, config, storage, clientDir, video }) {
   app.use('/api/courses', coursesRouter({ db }));
   app.use('/api/lessons', lessonsRouter({ db }));
   app.use('/api/videos', videosRouter({ db, config, video }));
+  app.use('/api/materials', materialsRouter({ db, config }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {
