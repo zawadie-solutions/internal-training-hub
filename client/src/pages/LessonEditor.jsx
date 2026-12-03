@@ -5,6 +5,7 @@ import { useAuth } from '../auth.jsx';
 import Icon from '../components/Icon.jsx';
 import LessonPreview from '../components/lesson/LessonPreview.jsx';
 import PublishBar from '../components/lesson/PublishBar.jsx';
+import VideoPanel from '../components/lesson/VideoPanel.jsx';
 import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
 import StatusWord from '../components/StatusWord.jsx';
 import { card, inputClass, labelClass, primaryButton } from '../components/ui.js';
@@ -240,11 +241,12 @@ export default function LessonEditor() {
 
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-6">
-          {tab === 'edit' ? (
-            <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" className="space-y-6">
-              <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} />
-            </div>
-          ) : (
+          {/* The edit panel stays mounted (hidden) on the Preview tab, so a running video upload is not cut off. */}
+          <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" hidden={tab !== 'edit'} className="space-y-6">
+            <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} />
+            <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} />
+          </div>
+          {tab === 'preview' && (
             <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview">
               <LessonPreview lesson={lesson} version={version} />
             </div>
