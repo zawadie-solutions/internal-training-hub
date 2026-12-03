@@ -1,0 +1,156 @@
+import { deleteStoredFile } from '../storage.js';
+import { materialJson } from '../routes/materials.js';
+import { audit } from './audit.js';
+import { lockDraftVersion } from './versionLock.js';
+import { videoJson } from './videos.js';
+
+export class PublishError extends Error {
+  constructor(status, publicMessage, problems = undefined) {
+    super(publicMessage);
+    this.status = status;
+    this.publicMessage = publicMessage;
+    this.problems = problems;
+  }
+}
+const conflict = (message) => new PublishError(409, message);
+
+/** What stops this version from being published (FR-PUB-02), in the order a lead would fix them. */
+export async function publishProblems(db, versionId) {
+  const [version] = await db.query('SELECT title FROM lesson_versions WHERE id = ?', [versionId]);
+  const [video] = await db.query('SELECT status, transcript_status, transcript_checked_at FROM videos WHERE lesson_version_id = ?', [versionId]);
+  const [{ sops }] = await db.query("SELECT COUNT(*) AS sops FROM materials WHERE lesson_version_id = ? AND type = 'sop'", [versionId]);
+  const problems = [];
+  if (!version.title.trim()) problems.push({ code: 'title', message: 'Give the lesson a title.' });
+  if (!video && Number(sops) === 0) problems.push({ code: 'no_content', message: 'Add a video or an SOP.' });
+  if (video) {
+    if (video.status !== 'ready') problems.push({ code: 'video_not_ready', message: video.status === 'errored' ? 'The video could not be processed. Upload it again.' : 'Wait until the video has finished processing.' });
+    else if (video.transcript_status !== 'ready') problems.push({ code: 'transcript_not_ready', message: 'The transcript is not ready yet. If it failed, try again.' });
+    else if (!video.transcript_checked_at) problems.push({ code: 'transcript_not_checked', message: 'Read the transcript, correct any internal terms and mark it as checked.' });
+  }
+  return problems;
+}
+
+export async function versionDetail(db, versionId) {
+  const [v] = await db.query(
+    `SELECT v.id, v.lesson_id, v.version_no, v.title, v.summary, v.status, v.published_at, u.name AS published_by
+     FROM lesson_versions v LEFT JOIN users u ON u.id = v.published_by WHERE v.id = ?`, [versionId]);
+  const [video] = await db.query('SELECT * FROM videos WHERE lesson_version_id = ?', [versionId]);
+  const materials = await db.query('SELECT * FROM materials WHERE lesson_version_id = ? ORDER BY type, position, id', [versionId]);
+  return {
+    id: v.id, lessonId: v.lesson_id, versionNo: v.version_no, title: v.title, summary: v.summary, status: v.status,
+    publishedAt: v.published_at ?? null, publishedBy: v.published_by ?? null,
+    video: video ? videoJson(video) : null,
+    materials: materials.map(materialJson),
+    problems: await publishProblems(db, versionId),
+  };
+}
+
+const lockLesson = (tx, lessonId) => tx.query('SELECT id, published_version_id FROM lessons WHERE id = ? FOR UPDATE', [lessonId]).then((r) => r[0]);
+
+/** A new draft of the lesson, sharing the previous version's media. */
+export async function createDraft(db, lessonId, userId) {
+  return db.transaction(async (tx) => {
+    const lesson = await lockLesson(tx, lessonId);
+    const [{ open }] = await tx.query("SELECT COUNT(*) AS open FROM lesson_versions WHERE lesson_id = ? AND status IN ('draft', 'in_review')", [lessonId]);
+    if (Number(open) > 0) throw conflict('This lesson already has a draft or a version in review. Finish or delete it first.');
+    const [source] = await tx.query(
+      `SELECT id, title, summary, version_no FROM lesson_versions WHERE lesson_id = ?
+       ORDER BY (id = ?) DESC, version_no DESC LIMIT 1`, [lessonId, lesson.published_version_id ?? 0]);
+    const [{ next }] = await tx.query('SELECT MAX(version_no) + 1 AS next FROM lesson_versions WHERE lesson_id = ?', [lessonId]);
+    const created = await tx.query('INSERT INTO lesson_versions (lesson_id, version_no, title, summary, created_by) VALUES (?, ?, ?, ?, ?)', [lessonId, next, source.title, source.summary, userId]);
+    const draftId = created.insertId;
+    const [video] = await tx.query('SELECT * FROM videos WHERE lesson_version_id = ?', [source.id]);
+    if (video) {
+      // Both transcript timestamps are copied: a copy that lost them would let a late transcript download overwrite corrections.
+      const copy = await tx.query(
+        `INSERT INTO videos (lesson_version_id, mux_upload_id, mux_asset_id, mux_playback_id, mux_track_id, status, transcript_status,
+           error_message, duration_seconds, transcript_checked_at, transcript_edited_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [draftId, video.mux_upload_id, video.mux_asset_id, video.mux_playback_id, video.mux_track_id, video.status, video.transcript_status,
+          video.error_message, video.duration_seconds, video.transcript_checked_at, video.transcript_edited_at, userId]);
+      await tx.query('INSERT INTO transcript_segments (video_id, position, start_ms, end_ms, text) SELECT ?, position, start_ms, end_ms, text FROM transcript_segments WHERE video_id = ?', [copy.insertId, video.id]);
+    }
+    for (const m of await tx.query('SELECT * FROM materials WHERE lesson_version_id = ?', [source.id])) {
+      const copy = await tx.query(
+        `INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, caption, position, status, extract_error,
+           pii_confirmed_at, ai_description, description_approved_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [draftId, m.type, m.stored_name, m.original_name, m.mime, m.size, m.caption, m.position, m.status, m.extract_error,
+          m.pii_confirmed_at, m.ai_description, m.description_approved_at, userId]);
+      await tx.query('INSERT INTO material_chunks (material_id, position, heading_or_page, text) SELECT ?, position, heading_or_page, text FROM material_chunks WHERE material_id = ?', [copy.insertId, m.id]);
+    }
+    await audit(tx, userId, 'version.create', 'version', draftId, { lessonId, from: source.id });
+    return draftId;
+  });
+}
+
+/**
+ * One state change. Lock order in every publishing transaction: the lesson row first, then the version row. The
+ * material routes lock only the version row (lockDraftVersion), so the two cannot wait on each other in a cycle.
+ */
+async function move(db, access, userId, { from, to, action, extra }) {
+  return db.transaction(async (tx) => {
+    const lesson = await lockLesson(tx, access.lessonId);
+    const [row] = await tx.query('SELECT status FROM lesson_versions WHERE id = ? FOR UPDATE', [access.versionId]);
+    if (row.status !== from) throw conflict(`Only a version that is ${from.replace('_', ' ')} can be ${action}${action.endsWith('e') ? 'd' : 'ed'}.`);
+    await extra?.(tx, lesson);
+    await tx.query('UPDATE lesson_versions SET status = ? WHERE id = ?', [to, access.versionId]);
+    await audit(tx, userId, `version.${action}`, 'version', access.versionId, { lessonId: access.lessonId });
+  });
+}
+
+export const submitVersion = (db, access, userId) => move(db, access, userId, { from: 'draft', to: 'in_review', action: 'submit' });
+export const revertVersion = (db, access, userId) => move(db, access, userId, { from: 'in_review', to: 'draft', action: 'revert' });
+
+export async function publishVersion(db, access, userId) {
+  // Checked first and outside the lock so a draft answers 409 before the list of problems.
+  const [row] = await db.query('SELECT status FROM lesson_versions WHERE id = ?', [access.versionId]);
+  if (row.status !== 'in_review') throw conflict('Only a version that is in review can be published. Submit it for review first.');
+  await move(db, access, userId, {
+    from: 'in_review', to: 'published', action: 'publish',
+    extra: async (tx, lesson) => {
+      // Checked again under the lock, so what is published is what was checked.
+      const problems = await publishProblems(tx, access.versionId);
+      if (problems.length) throw new PublishError(422, 'This lesson cannot be published yet.', problems);
+      if (lesson.published_version_id && lesson.published_version_id !== access.versionId) {
+        await tx.query("UPDATE lesson_versions SET status = 'archived' WHERE id = ? AND status = 'published'", [lesson.published_version_id]);
+      }
+      await tx.query('UPDATE lesson_versions SET published_by = ?, published_at = UTC_TIMESTAMP(3) WHERE id = ?', [userId, access.versionId]);
+      await tx.query('UPDATE lessons SET published_version_id = ? WHERE id = ?', [access.versionId, access.lessonId]);
+    },
+  });
+}
+
+export const archiveVersion = (db, access, userId) => move(db, access, userId, {
+  from: 'published', to: 'archived', action: 'archive',
+  extra: (tx, lesson) => (lesson.published_version_id === access.versionId
+    ? tx.query('UPDATE lessons SET published_version_id = NULL WHERE id = ?', [access.lessonId]) : undefined),
+});
+
+/** Deletes a draft. A Mux asset or a stored file goes only when no other version row refers to it. */
+export async function deleteDraft(db, access, userId, { video, uploadDir }) {
+  const [version] = await db.query('SELECT status FROM lesson_versions WHERE id = ?', [access.versionId]);
+  if (version.status !== 'draft') throw conflict('Only a draft can be deleted.');
+  const [{ versions }] = await db.query('SELECT COUNT(*) AS versions FROM lesson_versions WHERE lesson_id = ?', [access.lessonId]);
+  if (Number(versions) < 2) throw conflict('The first version of a lesson cannot be deleted. Edit it instead.');
+
+  const [videoRow] = await db.query('SELECT id, mux_asset_id, mux_upload_id FROM videos WHERE lesson_version_id = ?', [access.versionId]);
+  if (videoRow?.mux_asset_id) {
+    const [{ others }] = await db.query('SELECT COUNT(*) AS others FROM videos WHERE mux_asset_id = ? AND id <> ?', [videoRow.mux_asset_id, videoRow.id]);
+    if (Number(others) === 0) await video.deleteAsset(videoRow.mux_asset_id);          // Mux first: if it fails the version stays
+  } else if (videoRow?.mux_upload_id) {
+    await video.cancelUpload(videoRow.mux_upload_id);
+  }
+  const files = (await db.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
+  await db.transaction(async (tx) => {
+    await lockLesson(tx, access.lessonId);                  // lesson row first, then the version row (see move)
+    await lockDraftVersion(tx, access.versionId);          // still a draft? it may have been submitted while Mux was called
+    const [{ remaining }] = await tx.query('SELECT COUNT(*) AS remaining FROM lesson_versions WHERE lesson_id = ?', [access.lessonId]);
+    if (Number(remaining) < 2) throw conflict('The first version of a lesson cannot be deleted. Edit it instead.');
+    await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript and materials
+    await audit(tx, userId, 'version.delete', 'version', access.versionId, { lessonId: access.lessonId });
+  });
+  for (const name of files) {
+    const [{ others }] = await db.query('SELECT COUNT(*) AS others FROM materials WHERE stored_name = ?', [name]);
+    if (Number(others) === 0) await deleteStoredFile(uploadDir, name);
+  }
+}
