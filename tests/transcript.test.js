@@ -1,7 +1,8 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { fetchTranscriptHandler } from '../server/handlers/fetchTranscript.js';
-import { MAX_RETRIES } from '../server/jobs.js';
+import { enqueue, MAX_RETRIES } from '../server/jobs.js';
+import { runWorker } from '../server/worker.js';
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
@@ -34,7 +35,7 @@ describe('fetch_transcript job (FR-DOC-03)', () => {
     const fetchFn = okFetch();
     await run(fetchFn);
     expect(t.video.callsTo('transcriptUrl')[0].args).toEqual(['pb_1', 'tr_1']);
-    expect(fetchFn).toHaveBeenCalledWith('https://stream.example/pb_1/text/tr_1.vtt?token=x');
+    expect(fetchFn).toHaveBeenCalledWith('https://stream.example/pb_1/text/tr_1.vtt?token=x', { signal: expect.any(AbortSignal) });
     expect((await segments()).map((s) => [s.position, s.start_ms, s.end_ms, s.text])).toEqual([[1, 0, 2000, 'Open the file'], [2, 2000, 5000, 'Click Verify']]);
     expect((await state()).transcript_status).toBe('ready');
   });
@@ -61,10 +62,49 @@ describe('fetch_transcript job (FR-DOC-03)', () => {
     expect((await state()).transcript_status).toBe('failed');
   });
 
-  test('the error message names no token or URL', async () => {
-    const bad = vi.fn(async () => { throw new Error('connect ETIMEDOUT'); });
+  test('the error message, the stored job error and the log name no token or URL', async () => {
+    const bad = vi.fn(async () => { throw new Error('fetch failed for https://stream.example/pb/text/tr.vtt?token=SECRET'); });
     const error = await run(bad).catch((e) => e);
-    expect(error.message).not.toMatch(/token=|stream\./);
+    expect(error.message).not.toMatch(/SECRET|stream\.example/);
+    await t.db.query('DELETE FROM jobs');
+    await enqueue(t.db, 'fetch_transcript', { videoId });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await runWorker({ db: t.db, handlers: { fetch_transcript: fetchTranscriptHandler({ video: t.video, fetchFn: bad }) } });
+    const [job] = await t.db.query("SELECT last_error FROM jobs WHERE type = 'fetch_transcript'");
+    expect(job.last_error).toMatch(/fetch failed/);
+    expect(job.last_error).not.toMatch(/SECRET|stream\.example/);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/SECRET|stream\.example/);
+    log.mockRestore();
+  });
+
+  test('the download has a timeout signal', async () => {
+    const fetchFn = okFetch();
+    await run(fetchFn);
+    expect(fetchFn.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test('a correction made without ticking checked survives a later fetch', async () => {
+    await run(okFetch());
+    await t.db.query("UPDATE videos SET transcript_status = 'ready' WHERE id = ?", [videoId]);
+    const { segments: before } = (await leadA.get(`/api/videos/${videoId}/transcript`)).body;
+    expect((await leadA.put(`/api/videos/${videoId}/transcript`, { segments: [{ id: before[0].id, text: 'Open the loan file' }] })).status).toBe(200);
+    expect((await state()).transcript_checked_at).toBeNull();
+    await run(okFetch('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSomething else\n'));
+    expect((await segments()).map((s) => s.text)).toEqual(['Open the loan file', 'Click Verify']);
+  });
+
+  test('a correction made while a download is in flight survives it', async () => {
+    await run(okFetch());
+    const { segments: before } = (await leadA.get(`/api/videos/${videoId}/transcript`)).body;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const slow = vi.fn(async () => { await gate; return { ok: true, status: 200, text: async () => 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSomething else\n' }; });
+    const running = run(slow);
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    expect((await leadA.put(`/api/videos/${videoId}/transcript`, { segments: [{ id: before[0].id, text: 'Open the loan file' }] })).status).toBe(200);
+    release();
+    await running;
+    expect((await segments()).map((s) => s.text)).toEqual(['Open the loan file', 'Click Verify']);
   });
 
   test('does nothing for a video that no longer exists or has no caption track yet', async () => {
@@ -137,5 +177,13 @@ describe('transcript endpoints (FR-DOC-03, spec section 4)', () => {
     const jobs = await t.db.query("SELECT payload FROM jobs WHERE type = 'fetch_transcript'");
     expect(jobs.map((j) => JSON.parse(j.payload))).toEqual([{ videoId }]);
     expect((await leadB.post(`/api/videos/${videoId}/transcript/retry`, {})).status).toBe(404);
+  });
+
+  test('a double retry queues one job and answers 409 the second time', async () => {
+    await t.db.query('DELETE FROM jobs');
+    await t.db.query("UPDATE videos SET transcript_status = 'failed' WHERE id = ?", [videoId]);
+    const results = await Promise.all([1, 2].map(() => leadA.post(`/api/videos/${videoId}/transcript/retry`, {})));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(1);
   });
 });

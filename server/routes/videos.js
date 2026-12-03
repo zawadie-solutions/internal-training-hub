@@ -87,27 +87,34 @@ export function videosRouter({ db, config, video }) {
       }
       edits.push({ id, text });
     }
-    const [video] = await db.query('SELECT transcript_status FROM videos WHERE id = ?', [req.access.videoId]);
-    if (video.transcript_status !== 'ready') return res.status(409).json({ error: 'The transcript is not ready yet.' });
-    if (edits.length) {
-      const own = await db.query(`SELECT id FROM transcript_segments WHERE video_id = ? AND id IN (${edits.map(() => '?').join(',')})`, [req.access.videoId, ...edits.map((e) => e.id)]);
-      if (own.length !== edits.length) return res.status(400).json({ error: 'A segment does not belong to this transcript.' });
-    }
+    let refusal = null;
     await db.transaction(async (tx) => {
+      // Lock the row first so a transcript download cannot replace the segments while this save runs.
+      const [video] = await tx.query('SELECT transcript_status FROM videos WHERE id = ? FOR UPDATE', [req.access.videoId]);
+      if (video.transcript_status !== 'ready') { refusal = [409, 'The transcript is not ready yet.']; return; }
+      if (edits.length) {
+        const own = await tx.query(`SELECT id FROM transcript_segments WHERE video_id = ? AND id IN (${edits.map(() => '?').join(',')})`, [req.access.videoId, ...edits.map((e) => e.id)]);
+        if (own.length !== edits.length) { refusal = [400, 'A segment does not belong to this transcript.']; return; }
+        await tx.query('UPDATE videos SET transcript_edited_at = UTC_TIMESTAMP(3) WHERE id = ?', [req.access.videoId]);
+      }
       for (const e of edits) await tx.query('UPDATE transcript_segments SET text = ? WHERE id = ? AND video_id = ?', [e.text, e.id, req.access.videoId]);
       if (checked !== undefined) await tx.query(`UPDATE videos SET transcript_checked_at = ${checked ? 'UTC_TIMESTAMP(3)' : 'NULL'} WHERE id = ?`, [req.access.videoId]);
       await audit(tx, req.auth.user.id, 'transcript.edit', 'video', req.access.videoId, { segmentsChanged: edits.length, ...(checked === undefined ? {} : { checked }) });
     });
+    if (refusal) return res.status(refusal[0]).json({ error: refusal[1] });
     return res.json(await transcriptOf(db, req.access.videoId));
   });
 
   router.post('/:id/transcript/retry', loadAccess('video'), async (req, res) => {
-    const [video] = await db.query('SELECT transcript_status FROM videos WHERE id = ?', [req.access.videoId]);
-    if (video.transcript_status !== 'failed') return res.status(409).json({ error: 'Only a failed transcript can be tried again.' });
+    let started = false;
     await db.transaction(async (tx) => {
-      await tx.query("UPDATE videos SET transcript_status = 'pending' WHERE id = ?", [req.access.videoId]);
+      // One atomic step decides who retries: a second call finds the status already changed.
+      const result = await tx.query("UPDATE videos SET transcript_status = 'pending' WHERE id = ? AND transcript_status = 'failed'", [req.access.videoId]);
+      if (!result.affectedRows) return;
+      started = true;
       await enqueue(tx, 'fetch_transcript', { videoId: req.access.videoId });
     });
+    if (!started) return res.status(409).json({ error: 'Only a failed transcript can be tried again.' });
     return res.json({ video: videoJson(await readVideo(db, req.access.videoId)) });
   });
 

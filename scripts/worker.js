@@ -19,7 +19,10 @@ try {
     fetch_transcript: fetchTranscriptHandler({ video }),
     reconcile_videos: reconcileVideosHandler({ video }),
   };
-  if (video.available) await ensureRecurring(db, [{ type: 'reconcile_videos', everySeconds: 600 }]);
+  // A failure here must not stop the worker from sending the emails that are waiting.
+  if (video.available) {
+    try { await ensureRecurring(db, [{ type: 'reconcile_videos', everySeconds: 600 }]); } catch (err) { console.error(`[worker] recurring jobs not queued: ${err.message}`); }
+  }
   const { done, failed } = await runWorker({ db, handlers });
   if (done || failed) console.log(`[worker] done ${done}, failed ${failed}`);
 } catch (err) {

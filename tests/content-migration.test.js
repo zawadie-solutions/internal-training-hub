@@ -32,6 +32,11 @@ describe('content migration (spec section 10)', () => {
     }
   });
 
+  test('videos keep when a lead last corrected the transcript', async () => {
+    const [col] = await q("SELECT is_nullable AS nullable, data_type AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'videos' AND column_name = 'transcript_edited_at'");
+    expect(col).toEqual({ nullable: 'YES', type: 'datetime' });
+  });
+
   test('a new version is a draft; a new video is uploading; a new material is processing', async () => {
     const ids = await seedLesson();
     const [version] = await q('SELECT status FROM lesson_versions WHERE id = ?', [ids.version]);

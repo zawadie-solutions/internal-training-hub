@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { reconcileVideosHandler } from '../server/handlers/reconcileVideos.js';
+import { applyAsset, handleMuxEvent } from '../server/services/videoEvents.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
 
@@ -76,6 +77,57 @@ describe('reconcile_videos job (spec section 8: a missed webhook)', () => {
     t.video.calls.length = 0;
     await reconcile();
     expect(t.video.callsTo('getAsset').length).toBeLessThanOrEqual(20);
+  });
+
+  test('rows that cannot resolve do not starve a later stuck video', async () => {
+    for (let i = 0; i < 12; i += 1) await stuck({ status: 'uploading' });                      // no upload id: nothing to ask Mux
+    for (let i = 0; i < 12; i += 1) {
+      await stuck({ mux_upload_id: `up_wait_${i}`, status: 'uploading' });                     // Mux says: still waiting
+      t.video.uploadsById.set(`up_wait_${i}`, { id: `up_wait_${i}`, status: 'waiting', assetId: null, url: 'https://storage.example/u' });
+    }
+    const real = await stuck({ mux_asset_id: 'as_real', status: 'processing' });
+    await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 11 MINUTE WHERE id = ?', [real]);
+    t.video.assets.set('as_real', { id: 'as_real', status: 'ready', passthrough: String(real), uploadId: null, durationSeconds: 5, playbackId: 'pb_real', errorMessage: null, tracks: [] });
+    for (let run = 0; run < 3; run += 1) await reconcile();
+    expect((await get(real)).status).toBe('ready');
+  });
+
+  test('an upload row with no upload id, and an upload still waiting, move to the back of the queue', async () => {
+    const none = await stuck({ status: 'uploading' });
+    const waiting = await stuck({ mux_upload_id: 'up_w', status: 'uploading' });
+    t.video.uploadsById.set('up_w', { id: 'up_w', status: 'waiting', assetId: null, url: 'https://storage.example/u' });
+    await reconcile();
+    for (const id of [none, waiting]) {
+      const [row] = await t.db.query('SELECT updated_at > UTC_TIMESTAMP(3) - INTERVAL 1 MINUTE AS fresh FROM videos WHERE id = ?', [id]);
+      expect(Number(row.fresh)).toBe(1);
+    }
+  });
+
+  test('a pending video with a known caption track is not queued again by a second run or a repeated event', async () => {
+    const id = await stuck({ mux_asset_id: 'as_k', mux_playback_id: 'pb_k', mux_track_id: 'tr_k', status: 'ready', transcript_status: 'pending' });
+    const asset = { id: 'as_k', status: 'ready', passthrough: String(id), uploadId: null, durationSeconds: 5, playbackId: 'pb_k', errorMessage: null,
+      tracks: [{ id: 'tr_k', type: 'text', status: 'ready', textSource: 'generated_vod' }] };
+    t.video.assets.set('as_k', asset);
+    await reconcile();
+    await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [id]);
+    await reconcile();
+    await applyAsset(t.db, asset);
+    await handleMuxEvent(t.db, { type: 'video.asset.track.ready', data: { id: 'tr_k', asset_id: 'as_k', text_source: 'generated_vod' } });
+    expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(0);
+    await handleMuxEvent(t.db, { type: 'video.asset.track.ready', data: { id: 'tr_new', asset_id: 'as_k', text_source: 'generated_vod' } });
+    expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(1);
+  });
+
+  test('a ready video with no caption track after 24 hours fails its transcript and is not selected again', async () => {
+    const id = await stuck({ mux_asset_id: 'as_old', mux_playback_id: 'pb_old', status: 'ready', transcript_status: 'pending' });
+    await t.db.query('UPDATE videos SET created_at = UTC_TIMESTAMP(3) - INTERVAL 25 HOUR, updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [id]);
+    t.video.assets.set('as_old', { id: 'as_old', status: 'ready', passthrough: String(id), uploadId: null, durationSeconds: 5, playbackId: 'pb_old', errorMessage: null, tracks: [] });
+    await reconcile();
+    expect(await get(id)).toMatchObject({ status: 'ready', transcript_status: 'failed' });
+    await t.db.query('UPDATE videos SET updated_at = UTC_TIMESTAMP(3) - INTERVAL 30 MINUTE WHERE id = ?', [id]);
+    t.video.calls.length = 0;
+    await reconcile();
+    expect(t.video.calls).toHaveLength(0);
   });
 
   test('one failing Mux call does not stop the others', async () => {

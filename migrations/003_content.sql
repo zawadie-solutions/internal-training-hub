@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS videos (
   error_message VARCHAR(500) NULL,
   duration_seconds DECIMAL(10,3) NULL,
   transcript_checked_at DATETIME(3) NULL,
+  transcript_edited_at DATETIME(3) NULL,
   created_by BIGINT UNSIGNED NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),

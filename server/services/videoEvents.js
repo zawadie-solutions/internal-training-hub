@@ -25,8 +25,10 @@ export async function applyAsset(db, asset) {
       [asset.id, asset.playbackId, asset.durationSeconds, status, status === 'errored' ? asset.errorMessage ?? 'Mux could not process this video.' : null, row.id]);
     if (status === 'ready' && captionTrack && row.transcript_status !== 'ready') {
       const ready = captionTrack.status === 'ready';
+      // Already pending on this very track: its job exists (or the last failure would have set 'failed'), so queue nothing.
+      const sameTrack = ready && row.transcript_status === 'pending' && row.mux_track_id === captionTrack.id;
       await db.query("UPDATE videos SET transcript_status = 'pending', mux_track_id = COALESCE(?, mux_track_id) WHERE id = ?", [ready ? captionTrack.id : null, row.id]);
-      if (ready) await enqueue(db, 'fetch_transcript', { videoId: row.id });
+      if (ready && !sameTrack) await enqueue(db, 'fetch_transcript', { videoId: row.id });
     }
   }
   return rows.length;
@@ -34,9 +36,10 @@ export async function applyAsset(db, asset) {
 
 async function applyTrackReady(db, track) {
   if (track.text_source !== 'generated_vod') return 0;
-  const rows = await db.query("SELECT id, transcript_status FROM videos WHERE mux_asset_id = ?", [track.asset_id]);
+  const rows = await db.query("SELECT id, transcript_status, mux_track_id FROM videos WHERE mux_asset_id = ?", [track.asset_id]);
   for (const row of rows) {
     if (row.transcript_status === 'ready') continue;
+    if (row.transcript_status === 'pending' && row.mux_track_id === track.id) continue; // job already queued for this track
     await db.query("UPDATE videos SET mux_track_id = ?, transcript_status = 'pending' WHERE id = ?", [track.id, row.id]);
     await enqueue(db, 'fetch_transcript', { videoId: row.id });
   }
