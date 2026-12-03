@@ -13,10 +13,15 @@ export const DELETING_MESSAGE = 'This video is being deleted.';
 export async function beginVideoRemoval(db, versionId) {
   return db.transaction(async (tx) => {
     await lockDraftVersion(tx, versionId);
-    const [row] = await tx.query('SELECT id, lesson_version_id, mux_asset_id, mux_upload_id FROM videos WHERE lesson_version_id = ?', [versionId]);
-    if (row) await tx.query("UPDATE videos SET status = 'errored', error_message = ? WHERE id = ?", [DELETING_MESSAGE, row.id]);
-    return row;
+    return markVideoDeleting(tx, versionId);
   });
+}
+
+/** Inside a transaction that already holds the version lock: marks the version's video row errored and returns it (undefined without a video). */
+export async function markVideoDeleting(tx, versionId) {
+  const [row] = await tx.query('SELECT id, lesson_version_id, mux_asset_id, mux_upload_id FROM videos WHERE lesson_version_id = ?', [versionId]);
+  if (row) await tx.query("UPDATE videos SET status = 'errored', error_message = ? WHERE id = ?", [DELETING_MESSAGE, row.id]);
+  return row;
 }
 
 /**

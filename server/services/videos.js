@@ -2,7 +2,7 @@ export class VideoLimitError extends Error {
   constructor(stored, limit) {
     super('video limit reached');
     this.status = 409;
-    this.publicMessage = `Video storage is full (${stored} of ${limit}). Delete an unused draft video, or ask an administrator to raise the limit or change the Mux plan.`;
+    this.publicMessage = `Video storage is full (${stored} of ${limit}). Delete an unused draft or archived version to free space, or ask an administrator to raise the limit or change the Mux plan.`;
   }
 }
 

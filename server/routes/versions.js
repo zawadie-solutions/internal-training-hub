@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { loadAccess } from '../middleware/content.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { archiveVersion, createDraft, deleteDraft, publishVersion, PublishError, revertVersion, submitVersion, versionDetail } from '../services/publishing.js';
+import { archiveVersion, createDraft, deleteVersion, publishVersion, PublishError, revertVersion, submitVersion, versionDetail } from '../services/publishing.js';
 import { contentAccess } from '../services/permissions.js';
 import { DraftRequiredError, lockDraftVersion } from '../services/versionLock.js';
 import { cleanName } from '../validate.js';
@@ -63,7 +63,7 @@ export function versionsRouter({ db, config, video }) {
   router.delete('/:id/versions/:versionId', loadVersion, async (req, res, next) => {
     if (req.body?.confirm !== true) return bad(res, 'Confirm the deletion to continue.');
     try {
-      await deleteDraft(db, req.access, req.auth.user.id, { video, uploadDir: config.uploadDir });
+      await deleteVersion(db, req.access, req.auth.user.id, { video, uploadDir: config.uploadDir });
       return res.status(204).end();
     } catch (err) { return refuse(err, res, next); }
   });

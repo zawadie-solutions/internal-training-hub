@@ -286,10 +286,12 @@ describe('deleting a draft (spec section 8: never delete what another version us
     expect(t.video.callsTo('deleteAsset')[0].args).toEqual(['as_own']);
   });
 
-  test('a draft cannot be deleted once it is in review, published or archived', async () => {
+  test('a version cannot be deleted once it is in review (an archived one can: see delete-version.test.js)', async () => {
     const draftId = await secondVersion();
     await leadA.post(url(draftId, '/submit'), {});
-    expect((await leadA.delete(url(draftId), { confirm: true })).status).toBe(409);
+    const res = await leadA.delete(url(draftId), { confirm: true });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Only a draft or an archived version can be deleted.');
   });
 
   test('if Mux refuses to delete the asset, the version is kept', async () => {
