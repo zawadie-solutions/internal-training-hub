@@ -24,6 +24,10 @@ function Problems({ id, problems }) {
   );
 }
 
+// Module-level on purpose: when a new draft is started or a draft is deleted the page shows its loading state for a moment,
+// so this component is unmounted and a new one mounts; the new one must still move focus.
+const moveFocus = { current: false };
+
 /** What can happen to the selected version next. Every transition reloads the version and moves focus to the heading. */
 export default function PublishBar({ lesson, version, onChanged, onSelect, onRemoved }) {
   const [busy, setBusy] = useState('');
@@ -31,7 +35,6 @@ export default function PublishBar({ lesson, version, onChanged, onSelect, onRem
   const [failedProblems, setFailedProblems] = useState([]);
   const [dialog, setDialog] = useState(null); // 'archive' | 'delete'
   const heading = useRef(null);
-  const moveFocus = useRef(false);
 
   const open = lesson.versions.find((v) => OPEN.includes(v.status));
   const hasProblems = version.problems.length > 0;
@@ -68,6 +71,7 @@ export default function PublishBar({ lesson, version, onChanged, onSelect, onRem
   const startDraft = () => run('draft', async () => {
     const { version: created } = await api(`/lessons/${lesson.id}/versions`, { method: 'POST' });
     await onChanged();
+    moveFocus.current = true;
     onSelect(created.id);
   });
 

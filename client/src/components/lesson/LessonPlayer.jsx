@@ -10,7 +10,6 @@ export default function LessonPlayer({ playback, title, onError }) {
       metadata={{ video_title: title }}
       disableTracking
       disableCookies
-      disableRemotePlayback
       accentColor="#bb0045"
       onError={onError}
       style={{ aspectRatio: '16 / 9', width: '100%', borderRadius: 12 }}

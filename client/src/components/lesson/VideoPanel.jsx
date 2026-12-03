@@ -34,7 +34,7 @@ const phaseStyle = {
 export default function VideoPanel({ version, onChanged }) {
   const isDraft = version.status === 'draft';
   const [video, setVideo] = useState(version.video);
-  const [usage, setUsage] = useState(null); // { available, stored, limit }
+  const [usage, setUsage] = useState(undefined); // undefined while loading; null if it could not be read; else { available, stored, limit }
   const [alertText, setAlertText] = useState('');
   const [percent, setPercent] = useState(null);
   const [uploading, setUploading] = useState(false); // the browser is sending (or about to send) the file right now
@@ -56,8 +56,8 @@ export default function VideoPanel({ version, onChanged }) {
   const loadUsage = useCallback(async () => {
     try { setUsage(await api('/videos/usage')); } catch { setUsage(null); }
   }, []);
-  const noVideo = !video;
-  useEffect(() => { if (isDraft && noVideo) loadUsage(); }, [isDraft, noVideo, loadUsage]);
+  const needsUsage = isDraft && (!video || video.status === 'uploading');
+  useEffect(() => { if (needsUsage) loadUsage(); }, [needsUsage, loadUsage]);
 
   const loadVideo = useCallback(async () => {
     const current = videoRef.current;
@@ -113,7 +113,7 @@ export default function VideoPanel({ version, onChanged }) {
   }
   function onUploadError(event) {
     setUploading(false);
-    setAlertText(`The upload stopped: ${event.detail?.message ?? 'unknown problem'}. Choose the file again to retry.`);
+    setAlertText(`The upload stopped: ${(event.detail?.message ?? 'unknown problem').replace(/[.\s]+$/, '')}. Choose the file again to retry.`);
   }
 
   async function removeVideo() {
@@ -128,7 +128,9 @@ export default function VideoPanel({ version, onChanged }) {
   }
 
   const phase = video ? phaseOf(video, uploadDone) : null;
-  const showUploader = isDraft && usage?.available !== false && (!video || (video.status === 'uploading' && !uploadDone));
+  // Not before the usage answer is in: a flash of the uploader (and loading its code) on a server without Mux would be wrong.
+  const showUploader = isDraft && usage !== undefined && usage?.available !== false && (!video || (video.status === 'uploading' && !uploadDone));
+  const checkingSetup = isDraft && usage === undefined && (!video || video.status === 'uploading');
   const interrupted = video?.status === 'uploading' && !uploading && !uploadDone;
 
   return (
@@ -176,6 +178,8 @@ export default function VideoPanel({ version, onChanged }) {
           )}
         </div>
       )}
+
+      {checkingSetup && <div className="mt-4"><Loading label="Checking video storage…" /></div>}
 
       {showUploader && (
         <div className="mt-4 space-y-3">
