@@ -1,0 +1,31 @@
+import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+import { learnCourse, learnLesson, openCourses, openLesson, openMaterial } from '../services/learning.js';
+import { sendMaterial } from '../services/materialFiles.js';
+import { sendPlayback } from '../services/playbackTokens.js';
+
+/** Read-only endpoints for taking training. Every role; what each person may open is decided in services/learning.js. */
+export function learnRouter({ db, config, video }) {
+  const router = Router();
+  router.use(requireAuth);
+  const missing = (res) => res.status(404).json({ error: 'Not found.' });
+  const answer = (res, found) => (found ? res.json(found) : missing(res));
+
+  router.get('/courses', async (req, res) => res.json({ courses: await openCourses(db, req.auth.user) }));
+  router.get('/courses/:id', async (req, res) => answer(res, await learnCourse(db, req.auth.user, req.params.id)));
+  router.get('/lessons/:id', async (req, res) => answer(res, await learnLesson(db, req.auth.user, req.params.id)));
+
+  router.get('/lessons/:id/playback', async (req, res) => {
+    const lesson = await openLesson(db, req.auth.user, req.params.id);
+    if (!lesson) return missing(res);
+    if (!video.available) return res.status(503).json({ error: 'Video is not set up on this server.' });
+    return sendPlayback(res, { db, video }, lesson.version_id);      // always the published version
+  });
+
+  router.get('/materials/:id/download', async (req, res) => {
+    const row = await openMaterial(db, req.auth.user, req.params.id);
+    return row ? sendMaterial(res, config.uploadDir, row) : missing(res);
+  });
+
+  return router;
+}
