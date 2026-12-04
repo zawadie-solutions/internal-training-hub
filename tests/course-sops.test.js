@@ -28,6 +28,10 @@ const send = (client, id = courseId, name = 'guide.txt', data = Buffer.from('Ste
   return req.attach('file', data, { filename: name, contentType: 'application/octet-stream' });
 };
 const stored = async () => (await readdir(path.join(t.config.uploadDir, 'materials')).catch(() => []));
+/** The details of every audit entry for one action on one material. */
+const auditOf = async (action, id) => (await t.db.query(
+  "SELECT details FROM audit_log WHERE action = ? AND target_type = 'material' AND target_id = ? ORDER BY id", [action, id]))
+  .map((row) => (typeof row.details === 'string' ? JSON.parse(row.details) : row.details));
 
 describe('migration 004 (S1)', () => {
   test('can be run again without error', async () => {
@@ -51,8 +55,9 @@ describe('course SOPs (FR-DOC-01, FR-DOC-03, S1)', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/stored|[a-f0-9]{32}/);
     const [job] = await t.db.query("SELECT payload FROM jobs WHERE type = 'extract_document'");
     expect(JSON.parse(job.payload)).toEqual({ materialId: res.body.material.id });
-    const [entry] = await t.db.query("SELECT action FROM audit_log WHERE action = 'material.upload' ORDER BY id DESC LIMIT 1");
-    expect(entry).toBeTruthy();
+    const entries = await auditOf('material.upload', res.body.material.id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ courseId, type: 'sop' });
     expect((await send(admin)).body.material.position).toBe(2);
     const course = await leadA.get(`/api/courses/${courseId}`);
     expect(course.body.materials.map((m) => m.position)).toEqual([1, 2]);
@@ -83,6 +88,25 @@ describe('course SOPs (FR-DOC-01, FR-DOC-03, S1)', () => {
     const before = (await stored()).length;
     expect((await leadA.delete(`/api/materials/${id}`)).status).toBe(204);
     expect((await stored()).length).toBe(before - 1);
+    const entries = await auditOf('material.delete', id);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ courseId, versionId: null, type: 'sop' });
+  });
+
+  test('only someone who manages the course can change an SOP caption, and the change is audited', async () => {
+    const { id } = (await send(leadA)).body.material;
+    const url = `/api/materials/${id}`;
+    const caption = async () => (await t.db.query('SELECT caption FROM materials WHERE id = ?', [id]))[0].caption;
+    expect((await leadB.patch(url, { caption: 'Theirs' })).status).toBe(404);
+    expect((await learner.patch(url, { caption: 'Mine' })).status).toBe(403);
+    expect((await request(t.app).patch(url).send({ caption: 'Nobody' })).status).toBe(401);
+    expect(await caption()).toBe('');
+    expect(await auditOf('material.update', id)).toEqual([]);
+    const res = await leadA.patch(url, { caption: 'Read this first' });
+    expect(res.status).toBe(200);
+    expect(res.body.material).toMatchObject({ id, courseId, caption: 'Read this first' });
+    expect(await caption()).toBe('Read this first');
+    expect(await auditOf('material.update', id)).toEqual([{ field: 'caption' }]);
   });
 
   test('course SOPs are not copied into a lesson draft', async () => {
