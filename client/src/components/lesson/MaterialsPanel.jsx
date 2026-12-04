@@ -1,146 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, upload } from '../../api.js';
-import { usePolling } from '../../usePolling.js';
 import { useUnsavedWarning } from '../../useUnsavedWarning.js';
 import Icon from '../Icon.jsx';
+import SopSection from '../SopSection.jsx';
 import { card, inputClass, labelClass, primaryButton, smallButton, smallDangerButton } from '../ui.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
-import { formatSize } from './format.js';
 
 const alertClass = 'rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger';
 const byPosition = (a, b) => a.position - b.position || a.id - b.id;
-
-function SopStatus({ material }) {
-  switch (material.status) {
-    case 'processing': return <span className="inline-flex items-center gap-1 text-ink-soft"><Icon name="progress_activity" className="animate-spin !text-base" />Reading the text…</span>;
-    case 'ready': return <span className="inline-flex items-center gap-1 font-semibold text-success"><Icon name="check_circle" className="!text-base" />Ready</span>;
-    case 'no_text': return <span className="text-amber-800">No text found: this may be a scanned document</span>;
-    default: return <span className="text-danger">Could not read the text{material.extractError ? `: ${material.extractError}` : '.'}</span>;
-  }
-}
-
-function SopSection({ version, isDraft, onChanged }) {
-  const sops = version.materials.filter((m) => m.type === 'sop').sort(byPosition);
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState('');
-  const [chosen, setChosen] = useState(false);
-  const [toDelete, setToDelete] = useState(null);
-  const fileRef = useRef(null);
-
-  // The extraction runs in the background (cron): keep asking while any SOP is still being read.
-  usePolling(onChanged, sops.some((m) => m.status === 'processing'), 5000);
-
-  async function onUpload(event) {
-    event.preventDefault();
-    const file = fileRef.current?.files?.[0];
-    if (!file) { setError('Choose a file first.'); return; }
-    setBusy('upload');
-    setError('');
-    setMessage('');
-    try {
-      const body = new FormData();
-      body.append('type', 'sop');
-      body.append('caption', '');
-      body.append('file', file);
-      await upload(`/materials/for-version/${version.id}`, body);
-      fileRef.current.value = '';
-      setChosen(false);
-      setMessage(`Uploaded ${file.name}. The text is being read.`);
-      await onChanged();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function retry(material) {
-    setBusy(`retry-${material.id}`);
-    setError('');
-    try {
-      await api(`/materials/${material.id}/retry`, { method: 'POST' });
-      await onChanged();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function remove() {
-    await api(`/materials/${toDelete.id}`, { method: 'DELETE' });
-    setToDelete(null);
-    setMessage('SOP deleted.');
-    await onChanged();
-    document.getElementById('sop-heading')?.focus();
-  }
-
-  return (
-    <section aria-labelledby="sop-heading">
-      <h3 id="sop-heading" tabIndex={-1} className="mb-1 text-base font-bold focus:outline-none">SOPs</h3>
-      <p className="mb-3 text-ink-soft">PDF, Word (.docx), text or Markdown files, up to 20 MB each.</p>
-      <p role="status" className="sr-only">{message}</p>
-      {error && <p role="alert" className={`mb-3 ${alertClass}`}>{error}</p>}
-
-      {sops.length === 0 ? (
-        <p className="mb-3 rounded-sm border border-dashed border-line px-3 py-4 text-ink-soft">No SOPs yet.</p>
-      ) : (
-        <ul className="mb-4 space-y-2">
-          {sops.map((m) => (
-            <li key={m.id} className="flex flex-col gap-2 rounded-sm border border-line bg-surface-low p-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="flex items-center gap-2 break-words font-semibold"><Icon name="description" className="shrink-0 text-primary" /><span className="min-w-0 break-all">{m.originalName}</span></p>
-                <p className="mt-1 text-sm"><span className="text-ink-soft">{formatSize(m.size)} · </span><SopStatus material={m} /></p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {['no_text', 'failed'].includes(m.status) && (
-                  <button type="button" onClick={() => retry(m)} disabled={!!busy} className={smallButton}>
-                    <Icon name="refresh" className="!text-base" />{busy === `retry-${m.id}` ? 'Trying again…' : 'Try again'}<span className="sr-only">: {m.originalName}</span>
-                  </button>
-                )}
-                <a href={`/api/materials/${m.id}/download`} className={smallButton}>
-                  <Icon name="download" className="!text-base" />Download<span className="sr-only">: {m.originalName}</span>
-                </a>
-                {isDraft && (
-                  <button type="button" onClick={() => { setMessage(''); setToDelete(m); }} disabled={!!busy} className={smallDangerButton}>
-                    <Icon name="delete" className="!text-base" />Delete<span className="sr-only">: {m.originalName}</span>
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {isDraft && (
-        <form onSubmit={onUpload} className="rounded-sm border border-line p-3">
-          <label htmlFor="sop-file" className={labelClass}>SOP file</label>
-          <input
-            id="sop-file"
-            ref={fileRef}
-            type="file"
-            accept=".pdf,.docx,.txt,.md"
-            onChange={(e) => setChosen(!!e.target.files?.length)}
-            className="block w-full text-sm file:mr-3 file:rounded-sm file:border file:border-line file:bg-surface file:px-3 file:py-1.5 file:font-semibold"
-          />
-          <p className="mt-2 flex items-start gap-1.5 text-sm font-semibold text-amber-800"><Icon name="info" className="!text-base text-amber-600" />Do not upload customer or personal data.</p>
-          <div className="mt-3">
-            <button type="submit" disabled={busy === 'upload' || !chosen} className={primaryButton}>
-              <Icon name="upload_file" />{busy === 'upload' ? 'Uploading…' : 'Upload SOP'}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {toDelete && (
-        <ConfirmDialog title="Delete this SOP?" confirmLabel="Delete SOP" busyLabel="Deleting…" onConfirm={remove} onClose={() => setToDelete(null)}>
-          <p>{toDelete.originalName} is removed from this draft. Other versions that use the same file keep it.</p>
-        </ConfirmDialog>
-      )}
-    </section>
-  );
-}
 
 function Screenshot({ material, index, count, isDraft, busy, onMove, onSaveCaption, onDelete, onDirty }) {
   const [caption, setCaption] = useState(material.caption);
@@ -356,17 +223,30 @@ function ScreenshotSection({ version, isDraft, onChanged, onGuard }) {
   );
 }
 
-/** Steps 3 and 4: SOPs and screenshots. Only a draft can change; other versions are read-only. */
+/**
+ * Step 3: screenshots, plus any SOPs that belong to this lesson alone (new SOPs go on the course page).
+ * Only a draft can change; other versions are read-only.
+ */
 export default function MaterialsPanel({ version, onChanged, onGuard }) {
   const isDraft = version.status === 'draft';
+  const lessonSops = version.materials.filter((m) => m.type === 'sop');
+  // The panel is keyed by version. Once shown, the SOP list stays after its last file is deleted, so the
+  // announcement is heard and focus has its heading to go to.
+  const [hadSops] = useState(lessonSops.length > 0);
   return (
     <section aria-labelledby="materials-heading" className={`${card} space-y-8`}>
       <div className="flex flex-wrap items-center gap-3">
         <span className="rounded-sm bg-surface-high px-2 py-0.5 text-xs font-bold">Step 3</span>
-        <h2 id="materials-heading" className="text-lg font-bold">Documents and screenshots</h2>
+        <h2 id="materials-heading" className="text-lg font-bold">Screenshots</h2>
         {!isDraft && <span className="text-ink-soft">Read-only: only a draft can change.</span>}
       </div>
-      <SopSection version={version} isDraft={isDraft} onChanged={onChanged} />
+      <p className="rounded-sm border border-line bg-surface-low px-3 py-2 text-ink-soft">
+        SOPs are uploaded once on the course page and appear in every lesson of the course.
+      </p>
+      {(hadSops || lessonSops.length > 0) && (
+        <SopSection sops={lessonSops} uploadPath={null} canDelete={isDraft} onChanged={onChanged}
+          deleteNote="is removed from this draft. Other versions that use the same file keep it." />
+      )}
       <ScreenshotSection version={version} isDraft={isDraft} onChanged={onChanged} onGuard={onGuard} />
     </section>
   );

@@ -63,8 +63,10 @@ function PlayerArea({ lessonId, version }) {
 
 /** The Preview tab: the lesson as learners will see it (no coach panel in V1). */
 export default function LessonPreview({ lesson, version }) {
-  const sops = version.materials.filter((m) => m.type === 'sop').sort((a, b) => a.position - b.position || a.id - b.id);
-  const shots = version.materials.filter((m) => m.type === 'screenshot').sort((a, b) => a.position - b.position || a.id - b.id);
+  const byPosition = (a, b) => a.position - b.position || a.id - b.id;
+  // The course's SOPs first, then any that belong to this lesson alone.
+  const sops = [...version.courseMaterials, ...version.materials.filter((m) => m.type === 'sop').sort(byPosition)];
+  const shots = version.materials.filter((m) => m.type === 'screenshot').sort(byPosition);
 
   return (
     <div className="space-y-6">
