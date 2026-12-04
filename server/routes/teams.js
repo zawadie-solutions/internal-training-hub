@@ -13,11 +13,12 @@ async function listTeams(db, viewer) {
     `SELECT tm.team_id, tm.is_lead, u.id AS user_id, u.name, u.status FROM team_members tm
      JOIN users u ON u.id = tm.user_id WHERE u.status IN ('active', 'invited')`,
   );
-  return teams.map((team) => {
+  const all = teams.map((team) => {
     const onTeam = people.filter((p) => p.team_id === team.id);
     const members = onTeam.filter((p) => p.status === 'active');
     const invitedLeads = onTeam.filter((p) => p.status === 'invited' && p.is_lead).length;
     const leads = members.filter((p) => p.is_lead);
+    const isMember = members.some((m) => m.user_id === viewer.id);
     return {
       id: team.id,
       name: team.name,
@@ -26,10 +27,12 @@ async function listTeams(db, viewer) {
       memberCount: members.length,
       leads: leads.map((l) => ({ id: l.user_id, name: l.name })),
       invitedLeads,
-      isMember: members.some((m) => m.user_id === viewer.id),
-      locked: isTeamLocked(viewer, leads.some((l) => l.user_id === viewer.id)),
+      isMember,
+      locked: isTeamLocked(viewer, isMember),
     };
   });
+  // A learner is told about their own teams only (developer decision, 4 December).
+  return viewer.role === 'learner' ? all.filter((team) => team.isMember) : all;
 }
 
 /** Reads name, description and colour from a request body. Returns { values } or { error }. */
