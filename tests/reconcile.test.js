@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { reconcileVideosHandler } from '../server/handlers/reconcileVideos.js';
 import { applyAsset, handleMuxEvent } from '../server/services/videoEvents.js';
+import { DELETING_MESSAGE } from '../server/services/videoRemoval.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
 
@@ -146,6 +147,18 @@ describe('reconcile_videos job (spec section 8: a missed webhook)', () => {
     t.video.calls.length = 0;
     await reconcile();
     expect(t.video.calls).toHaveLength(0);
+  });
+
+  test.each([
+    ['Mux no longer has the upload', { mux_upload_id: 'up_m', status: 'uploading' }, 'getUpload', null],
+    ['the upload timed out', { mux_upload_id: 'up_m', status: 'uploading' }, 'getUpload', { id: 'up_m', status: 'timed_out', assetId: null, url: null }],
+    ['Mux no longer has the asset', { mux_asset_id: 'as_m', status: 'processing' }, 'getAsset', null],
+  ])('a video marked as being deleted during the Mux call keeps its marker: %s (FR-VID-01)', async (_label, cols, method, answer) => {
+    const id = await stuck(cols);
+    t.video.answerNext(method, answer);
+    t.video.onCall(method, async () => { await t.db.query("UPDATE videos SET status = 'errored', error_message = ? WHERE id = ?", [DELETING_MESSAGE, id]); });
+    await reconcile();
+    expect(await get(id)).toMatchObject({ status: 'errored', error_message: DELETING_MESSAGE });
   });
 
   test('one failing Mux call does not stop the others', async () => {

@@ -2,7 +2,7 @@ import { deleteStoredFile } from '../storage.js';
 import { materialJson } from '../routes/materials.js';
 import { audit } from './audit.js';
 import { lockVersionForDeletion } from './versionLock.js';
-import { markVideoDeleting, removeMuxMedia } from './videoRemoval.js';
+import { DELETING_MESSAGE, markVideoDeleting, notBeingDeleted, removeMuxMedia } from './videoRemoval.js';
 import { videoJson } from './videos.js';
 
 export class PublishError extends Error {
@@ -54,9 +54,12 @@ export async function createDraft(db, lessonId, userId) {
     const lesson = await lockLesson(tx, lessonId);
     const [{ open }] = await tx.query("SELECT COUNT(*) AS open FROM lesson_versions WHERE lesson_id = ? AND status IN ('draft', 'in_review')", [lessonId]);
     if (Number(open) > 0) throw conflict('This lesson already has a draft or a version in review. Finish or delete it first.');
+    // A version whose video is being deleted is never the source: its Mux asset is about to go (or already has).
     const [source] = await tx.query(
-      `SELECT id, title, summary, version_no FROM lesson_versions WHERE lesson_id = ?
-       ORDER BY (id = ?) DESC, version_no DESC LIMIT 1`, [lessonId, lesson.published_version_id ?? 0]);
+      `SELECT v.id, v.title, v.summary FROM lesson_versions v LEFT JOIN videos m ON m.lesson_version_id = v.id
+       WHERE v.lesson_id = ? AND ${notBeingDeleted('m')}
+       ORDER BY (v.id = ?) DESC, v.version_no DESC LIMIT 1`, [lessonId, DELETING_MESSAGE, lesson.published_version_id ?? 0]);
+    if (!source) throw conflict('Finish deleting the other version first.');
     const [{ next }] = await tx.query('SELECT MAX(version_no) + 1 AS next FROM lesson_versions WHERE lesson_id = ?', [lessonId]);
     const created = await tx.query('INSERT INTO lesson_versions (lesson_id, version_no, title, summary, created_by) VALUES (?, ?, ?, ?, ?)', [lessonId, next, source.title, source.summary, userId]);
     const draftId = created.insertId;
@@ -135,6 +138,18 @@ const NOT_DELETABLE = 'Only a draft or an archived version can be deleted.';
 const ONLY_VERSION = 'The only version of a lesson cannot be deleted.';
 
 /**
+ * A lesson must keep at least one version besides the one being deleted whose video is not itself being deleted (a
+ * version without a video counts). Counting rows alone would let two deletions at once each rely on the other.
+ * Call under the lesson lock.
+ */
+async function assertAnotherSurvives(tx, lessonId, versionId) {
+  const [{ survivors }] = await tx.query(
+    `SELECT COUNT(*) AS survivors FROM lesson_versions v LEFT JOIN videos m ON m.lesson_version_id = v.id
+     WHERE v.lesson_id = ? AND v.id <> ? AND ${notBeingDeleted('m')}`, [lessonId, versionId, DELETING_MESSAGE]);
+  if (Number(survivors) < 1) throw conflict(ONLY_VERSION);
+}
+
+/**
  * Deletes a draft or an archived version (never the published one, never a lesson's only version). A Mux asset or a
  * stored file goes only when no other version row refers to it, published versions included. A second delete of a
  * version that is already gone does nothing.
@@ -146,8 +161,7 @@ export async function deleteVersion(db, access, userId, { video, uploadDir }) {
   const begun = await db.transaction(async (tx) => {
     await lockLesson(tx, access.lessonId);
     if (await lockVersionForDeletion(tx, access.versionId, DELETABLE, NOT_DELETABLE) === null) return { gone: true };
-    const [{ versions }] = await tx.query('SELECT COUNT(*) AS versions FROM lesson_versions WHERE lesson_id = ?', [access.lessonId]);
-    if (Number(versions) < 2) throw conflict(ONLY_VERSION);
+    await assertAnotherSurvives(tx, access.lessonId, access.versionId);       // refused before Mux is called or anything is marked
     return { row: await markVideoDeleting(tx, access.versionId) };
   });
   if (begun.gone) return;
@@ -157,8 +171,7 @@ export async function deleteVersion(db, access, userId, { video, uploadDir }) {
     await lockLesson(tx, access.lessonId);
     const status = await lockVersionForDeletion(tx, access.versionId, DELETABLE, NOT_DELETABLE);   // it may have been submitted while Mux was called
     if (status === null) return;                                                                    // a concurrent request deleted it
-    const [{ remaining }] = await tx.query('SELECT COUNT(*) AS remaining FROM lesson_versions WHERE lesson_id = ?', [access.lessonId]);
-    if (Number(remaining) < 2) throw conflict(ONLY_VERSION);
+    await assertAnotherSurvives(tx, access.lessonId, access.versionId);
     // Read under the locks, so a material added while Mux was being called is in the list (the delete cascades to it).
     files = (await tx.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
     await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript, materials and chunks

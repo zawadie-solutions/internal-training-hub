@@ -64,7 +64,7 @@ const pairsOf = (policy) => policy.split(';').map((d) => d.trim()).filter(Boolea
   .flatMap((d) => { const [name, ...sources] = d.split(/\s+/); return sources.map((s) => [name, s]); });
 const sourcesOf = (policy) => pairsOf(policy).map(([, s]) => s);
 const rejected = (policy, { mux }) => pairsOf(policy).filter(([name, s]) => !(
-  ALLOWED.has(s) || (s === 'blob:' && name === 'worker-src') || (mux && MUX_ONLY[s]?.includes(name)) || (s === "'unsafe-inline'" && name === 'style-src-elem' && mux)));
+  ALLOWED.has(s) || (mux && MUX_ONLY[s]?.includes(name)) || (s === "'unsafe-inline'" && name === 'style-src-elem' && mux)));
 
 describe('content security policy: exact allow-list', () => {
   test('style-src is exactly self, with and without Mux', async () => {

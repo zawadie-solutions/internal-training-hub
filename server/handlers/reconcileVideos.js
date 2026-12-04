@@ -1,5 +1,6 @@
 import { enqueue } from '../jobs.js';
 import { applyAsset } from '../services/videoEvents.js';
+import { DELETING_MESSAGE, notBeingDeleted } from '../services/videoRemoval.js';
 
 const STUCK_AFTER_MINUTES = 10;
 const NO_CAPTIONS_AFTER_HOURS = 24;    // a ready video that still has no generated caption track by then will not get one
@@ -25,25 +26,28 @@ export function reconcileVideosHandler({ video }) {
   };
 }
 
+// A deletion may have marked the row while Mux was being asked: that marker is never overwritten.
+const markErrored = (db, id, message) => db.query(
+  `UPDATE videos SET status = 'errored', error_message = ? WHERE id = ? AND ${notBeingDeleted()}`, [message, id, DELETING_MESSAGE]);
+
 async function examine(db, video, row) {
   let assetId = row.mux_asset_id;
   if (!assetId && row.mux_upload_id) {
     const upload = await video.getUpload(row.mux_upload_id);
     if (!upload) {
-      await db.query("UPDATE videos SET status = 'errored', error_message = 'Mux no longer has this upload. Upload the video again.' WHERE id = ?", [row.id]);
+      await markErrored(db, row.id, 'Mux no longer has this upload. Upload the video again.');
       return;
     }
     if (upload.status === 'asset_created' && upload.assetId) assetId = upload.assetId;
     else if (['errored', 'cancelled', 'timed_out'].includes(upload.status)) {
-      await db.query("UPDATE videos SET status = 'errored', error_message = ? WHERE id = ?",
-        [upload.status === 'timed_out' ? 'The upload did not finish in time. Upload the video again.' : 'The upload did not complete. Upload the video again.', row.id]);
+      await markErrored(db, row.id, upload.status === 'timed_out' ? 'The upload did not finish in time. Upload the video again.' : 'The upload did not complete. Upload the video again.');
       return;
     } else return;                                           // still waiting: nothing to repair
   }
   if (!assetId) return;
   const asset = await video.getAsset(assetId);
   if (!asset) {
-    await db.query("UPDATE videos SET status = 'errored', error_message = 'Mux no longer has this video. Upload it again.' WHERE id = ?", [row.id]);
+    await markErrored(db, row.id, 'Mux no longer has this video. Upload it again.');
     return;
   }
   await applyAsset(db, { ...asset, passthrough: asset.passthrough ?? String(row.id) });

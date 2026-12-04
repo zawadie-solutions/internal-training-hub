@@ -8,6 +8,8 @@ import { createCourse, createLesson, seedWorld } from './helpers/content.js';
 import { materialsDir } from '../server/storage.js';
 import { storedVideoCount } from '../server/services/videos.js';
 import { VideoServiceError } from '../server/video/mux.js';
+import { deleteVersion } from '../server/services/publishing.js';
+import { DELETING_MESSAGE } from '../server/services/videoRemoval.js';
 
 // FR-PUB-01, FR-PUB-02, FR-VID-01, FR-DOC-01: an archived version can be deleted after a confirmation.
 let t, w, admin, leadA, leadB, learner, courseA, lessonId, v1;
@@ -223,6 +225,180 @@ describe('when Mux fails, and two deletes at once', () => {
     expect([a.status, b.status]).toEqual([204, 204]);
     expect(await exists(v1)).toBe(false);
     expect(await audits('version.delete')).toHaveLength(1);
+  });
+});
+
+/** A promise and the function that resolves it. */
+const gate = () => { let open; const opened = new Promise((resolve) => { open = resolve; }); return { open, opened }; };
+const videoOf = async (v) => (await q('SELECT mux_asset_id, mux_upload_id, status, error_message FROM videos WHERE lesson_version_id = ?', [v]))[0];
+const deletedAssets = () => t.video.callsTo('deleteAsset').map((c) => c.args[0]);
+const newDraft = () => leadA.post(`/api/lessons/${lessonId}/versions`, {});
+const mark = (v) => q("UPDATE videos SET status = 'errored', error_message = ? WHERE lesson_version_id = ?", [DELETING_MESSAGE, v]);
+/** Version 1 and version 2 archived, nothing published. */
+const twoArchived = async () => {
+  await q("UPDATE lesson_versions SET status = 'archived' WHERE id = ?", [v1]);
+  return addVersion(2, 'archived');
+};
+const accessTo = (v) => ({ lessonId, versionId: v });
+const deleteDirectly = (db, v) => deleteVersion(db, accessTo(v), w.leadA.id, { video: t.video, uploadDir: t.config.uploadDir });
+
+describe('a new draft never copies a video that is being deleted (FR-PUB-01, FR-VID-01)', () => {
+  test('started while the latest archived version is waiting for Mux, it copies the older version', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_older' });
+    const v2 = await twoArchived();
+    await addVideo(v2, { mux_asset_id: 'as_latest' });
+    let created;
+    t.video.onCall('deleteAsset', async () => { created = await newDraft(); });
+    expect((await leadA.delete(url(v2), confirm)).status).toBe(204);
+    expect(created.status).toBe(201);
+    expect(await videoOf(created.body.version.id)).toMatchObject({ mux_asset_id: 'as_older', status: 'ready', error_message: null });
+    expect(await q("SELECT 1 FROM videos WHERE mux_asset_id = 'as_latest'")).toHaveLength(0);
+    expect(deletedAssets()).toEqual(['as_latest']);
+  });
+
+  test('started after a failed Mux call left the marker, it does not copy that row', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_older' });
+    const v2 = await twoArchived();
+    await addVideo(v2, { mux_asset_id: 'as_latest' });
+    t.video.failNext('deleteAsset', new VideoServiceError(502, 'The video service could not be reached. Try again shortly.'));
+    expect((await leadA.delete(url(v2), confirm)).status).toBe(502);
+    const created = await newDraft();
+    expect(created.status).toBe(201);
+    expect(await videoOf(created.body.version.id)).toMatchObject({ mux_asset_id: 'as_older', error_message: null });
+    expect((await leadA.delete(url(v2), confirm)).status).toBe(204);
+    expect(await videoOf(created.body.version.id)).toMatchObject({ mux_asset_id: 'as_older' });
+  });
+
+  test('a published version whose video is not marked is still the first choice', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_pub' });
+    await q("UPDATE lesson_versions SET status = 'published' WHERE id = ?", [v1]);
+    await q('UPDATE lessons SET published_version_id = ? WHERE id = ?', [v1, lessonId]);
+    const v2 = await addVersion(2, 'archived');
+    await addVideo(v2, { mux_asset_id: 'as_newer' });
+    const created = await newDraft();
+    expect(await videoOf(created.body.version.id)).toMatchObject({ mux_asset_id: 'as_pub' });
+  });
+
+  test('when every version carries the marker, the answer is 409 and nothing is created', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_a' });
+    const v2 = await twoArchived();
+    await addVideo(v2, { mux_asset_id: 'as_b' });
+    await mark(v1);
+    await mark(v2);
+    const res = await newDraft();
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Finish deleting the other version first.');
+    expect(await q('SELECT 1 FROM lesson_versions WHERE lesson_id = ?', [lessonId])).toHaveLength(2);
+  });
+});
+
+describe('two versions deleted at once: the survivor keeps its media (FR-PUB-01, FR-VID-01)', () => {
+  test('two video versions in a two-version lesson: the second is refused before its video is touched', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_a' });
+    const v2 = await twoArchived();
+    await addVideo(v2, { mux_asset_id: 'as_b' });
+    let second;
+    t.video.onCall('deleteAsset', async () => { second = await leadA.delete(url(v2), confirm); });
+    expect((await leadA.delete(url(v1), confirm)).status).toBe(204);
+    expect(second.status).toBe(409);
+    expect(second.body.error).toBe('The only version of a lesson cannot be deleted.');
+    expect(deletedAssets()).toEqual(['as_a']);
+    expect(await videoOf(v2)).toMatchObject({ mux_asset_id: 'as_b', status: 'ready', error_message: null });
+  });
+
+  test('the same two sent together: exactly one is deleted and the other keeps its video', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_a' });
+    const v2 = await twoArchived();
+    await addVideo(v2, { mux_asset_id: 'as_b' });
+    const results = await Promise.all([leadA.delete(url(v1), confirm), leadA.delete(url(v2), confirm)]);
+    expect(results.map((r) => r.status).sort()).toEqual([204, 409]);
+    const survivor = results[0].status === 409 ? v1 : v2;
+    expect(await videoOf(survivor)).toMatchObject({ status: 'ready', error_message: null });
+    expect(deletedAssets()).toEqual([survivor === v1 ? 'as_b' : 'as_a']);
+  });
+
+  test('video version first, then a video-less one while Mux is being called: the video-less one is refused', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_a' });
+    const bare = await twoArchived();
+    let second;
+    t.video.onCall('deleteAsset', async () => { second = await leadA.delete(url(bare), confirm); });
+    expect((await leadA.delete(url(v1), confirm)).status).toBe(204);
+    expect(second.status).toBe(409);
+    expect(await exists(bare)).toBe(true);
+    expect(await exists(v1)).toBe(false);
+  });
+
+  test('video-less version starts first, the video version is in its Mux call when it finishes: the video-less one is refused', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_a' });
+    const bare = await twoArchived();
+    const inMux = gate();
+    const releaseMux = gate();
+    t.video.onCall('deleteAsset', async () => { inMux.open(); await releaseMux.opened; });
+    let withVideo;
+    let transactions = 0;
+    // Holds the video-less deletion between its first and its final transaction.
+    const held = {
+      query: t.db.query,
+      transaction: async (work) => {
+        transactions += 1;
+        if (transactions === 2) { withVideo = leadA.delete(url(v1), confirm).then((r) => r); await inMux.opened; }
+        return t.db.transaction(work);
+      },
+    };
+    const outcome = await deleteDirectly(held, bare).then(() => 'deleted', (err) => err.publicMessage);
+    releaseMux.open();
+    expect((await withVideo).status).toBe(204);
+    expect(outcome).toBe('The only version of a lesson cannot be deleted.');
+    expect(await exists(bare)).toBe(true);
+    expect(await exists(v1)).toBe(false);
+  });
+
+  test('a version left marked by a failed Mux call can be retried, and meanwhile the other cannot be deleted', async () => {
+    await addVideo(v1, { mux_asset_id: 'as_a' });
+    const bare = await twoArchived();
+    t.video.failNext('deleteAsset', new VideoServiceError(502, 'The video service could not be reached. Try again shortly.'));
+    expect((await leadA.delete(url(v1), confirm)).status).toBe(502);
+    expect((await leadA.delete(url(bare), confirm)).status).toBe(409);
+    expect((await leadA.delete(url(v1), confirm)).status).toBe(204);
+    expect(await exists(bare)).toBe(true);
+  });
+});
+
+describe('versions that share media, deleted at once while another remains (FR-VID-01)', () => {
+  /** Both deletions have committed their first step before either counts the other users of the media. */
+  const bothCountAfterMarking = (marker) => {
+    const both = gate();
+    let arrived = 0;
+    return {
+      transaction: (work) => t.db.transaction(work),
+      query: async (sql, params) => {
+        if (sql.includes(marker)) { arrived += 1; if (arrived === 2) both.open(); if (arrived <= 2) await both.opened; }
+        return t.db.query(sql, params);
+      },
+    };
+  };
+  const pair = async (video) => {
+    await addVideo(v1, video);
+    const v2 = await twoArchived();
+    await addVideo(v2, video);
+    await addVersion(3, 'archived');
+    return v2;
+  };
+
+  test('a shared asset is not orphaned', async () => {
+    const v2 = await pair({ mux_asset_id: 'as_pair' });
+    const db = bothCountAfterMarking('FROM videos WHERE mux_asset_id = ?');
+    await Promise.all([deleteDirectly(db, v1), deleteDirectly(db, v2)]);
+    expect(deletedAssets()).toContain('as_pair');
+    expect(await q('SELECT 1 FROM lesson_versions WHERE lesson_id = ?', [lessonId])).toHaveLength(1);
+  });
+
+  test('a shared upload without an asset yet is not orphaned', async () => {
+    const v2 = await pair({ status: 'uploading', mux_asset_id: null, mux_playback_id: null, mux_track_id: null, transcript_status: 'none', transcript_checked_at: null, mux_upload_id: 'up_pair' });
+    t.video.uploadsById.set('up_pair', { id: 'up_pair', status: 'asset_created', assetId: 'as_from_up', url: null });
+    const db = bothCountAfterMarking('FROM videos WHERE mux_upload_id = ?');
+    await Promise.all([deleteDirectly(db, v1), deleteDirectly(db, v2)]);
+    expect(deletedAssets()).toContain('as_from_up');
   });
 });
 

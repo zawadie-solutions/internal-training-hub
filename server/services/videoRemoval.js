@@ -2,6 +2,8 @@ import { lockDraftVersion } from './versionLock.js';
 
 /** The marker a video row carries while its Mux media is being deleted. Webhooks and the reconcile job leave such a row alone. */
 export const DELETING_MESSAGE = 'This video is being deleted.';
+/** SQL condition for "this videos row (or a missing one) is not marked as being deleted". Takes DELETING_MESSAGE as its parameter. */
+export const notBeingDeleted = (table = 'videos') => `(${table}.error_message IS NULL OR ${table}.error_message <> ?)`;
 
 /**
  * Step 1 of every video deletion: under the version lock, confirm the version is still a draft and mark its video
@@ -28,12 +30,14 @@ export async function markVideoDeleting(tx, versionId) {
  * Step 2: delete the Mux media, and only what no other row refers to. A row that has an upload but no asset yet may
  * still own one (the upload finished and its event has not arrived): ask Mux before cancelling. An upload Mux no longer
  * knows (getUpload answers null) has nothing to cancel or delete. Any Mux failure throws.
+ * Another row that is itself marked as being deleted does not count as a user, or two versions sharing media and deleted
+ * at once would each leave it to the other (the second delete of a gone asset is tolerated).
  * Returns the id of the asset that was deleted, or null when none was.
  */
 export async function removeMuxMedia(db, video, row) {
   let assetId = row.mux_asset_id;
   if (!assetId && row.mux_upload_id) {
-    const [{ others }] = await db.query('SELECT COUNT(*) AS others FROM videos WHERE mux_upload_id = ? AND id <> ?', [row.mux_upload_id, row.id]);
+    const [{ others }] = await db.query(`SELECT COUNT(*) AS others FROM videos WHERE mux_upload_id = ? AND id <> ? AND ${notBeingDeleted()}`, [row.mux_upload_id, row.id, DELETING_MESSAGE]);
     if (Number(others) > 0) return null;                              // another version shares this upload
     const upload = await video.getUpload(row.mux_upload_id);
     if (!upload) return null;                                         // Mux no longer has it: nothing to cancel
@@ -46,7 +50,7 @@ export async function removeMuxMedia(db, video, row) {
     }
   }
   if (!assetId) return null;
-  const [{ others }] = await db.query('SELECT COUNT(*) AS others FROM videos WHERE mux_asset_id = ? AND id <> ?', [assetId, row.id]);
+  const [{ others }] = await db.query(`SELECT COUNT(*) AS others FROM videos WHERE mux_asset_id = ? AND id <> ? AND ${notBeingDeleted()}`, [assetId, row.id, DELETING_MESSAGE]);
   if (Number(others) > 0) return null;
   await video.deleteAsset(assetId);
   return assetId;
