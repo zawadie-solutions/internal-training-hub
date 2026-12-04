@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { loadAccess } from '../middleware/content.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
+import { materialJson } from '../services/materialFiles.js';
 import { leadsTeam, manageableTeamIds } from '../services/permissions.js';
 import { cleanName, toId } from '../validate.js';
 import { lessonsOfCourse } from './lessons.js';
@@ -76,7 +77,8 @@ export function coursesRouter({ db }) {
   });
 
   router.get('/:id', loadAccess('course'), async (req, res) => {
-    res.json({ course: await readCourse(db, req.access.courseId), lessons: await lessonsOfCourse(db, req.access.courseId) });
+    const materials = await db.query('SELECT * FROM materials WHERE course_id = ? ORDER BY position, id', [req.access.courseId]);
+    res.json({ course: await readCourse(db, req.access.courseId), lessons: await lessonsOfCourse(db, req.access.courseId), materials: materials.map(materialJson) });
   });
 
   router.patch('/:id', loadAccess('course'), async (req, res) => {

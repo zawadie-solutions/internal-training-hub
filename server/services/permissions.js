@@ -14,8 +14,8 @@ const RESOURCE_SQL = {
           FROM videos vd JOIN lesson_versions v ON v.id = vd.lesson_version_id
           JOIN lessons l ON l.id = v.lesson_id JOIN courses c ON c.id = l.course_id WHERE vd.id = ?`,
   material: `SELECT c.team_id, c.id AS course_id, l.id AS lesson_id, v.id AS version_id, v.status AS version_status, m.id AS material_id
-             FROM materials m JOIN lesson_versions v ON v.id = m.lesson_version_id
-             JOIN lessons l ON l.id = v.lesson_id JOIN courses c ON c.id = l.course_id WHERE m.id = ?`,
+             FROM materials m LEFT JOIN lesson_versions v ON v.id = m.lesson_version_id
+             LEFT JOIN lessons l ON l.id = v.lesson_id JOIN courses c ON c.id = COALESCE(m.course_id, l.course_id) WHERE m.id = ?`,
 };
 
 export async function leadsTeam(db, userId, teamId) {

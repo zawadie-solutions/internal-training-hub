@@ -1,5 +1,5 @@
 import { deleteStoredFile } from '../storage.js';
-import { materialJson } from '../routes/materials.js';
+import { materialJson } from './materialFiles.js';
 import { audit } from './audit.js';
 import { lockVersionForDeletion } from './versionLock.js';
 import { DELETING_MESSAGE, markVideoDeleting, notBeingDeleted, removeMuxMedia } from './videoRemoval.js';
