@@ -132,7 +132,7 @@ export default function MediaHub() {
             Videos stored: {usage.limit ? `${usage.stored} of ${usage.limit}` : usage.stored}
           </p>
           {!usage.available && <Notice>Video is not set up on this server. You can still add courses, lessons and documents.</Notice>}
-          {full && <Notice>Video storage is full. Delete an unused draft video before uploading another.</Notice>}
+          {full && <Notice>Video storage is full. Delete an unused draft or archived version to free space.</Notice>}
         </div>
       )}
       {body}

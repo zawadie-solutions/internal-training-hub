@@ -147,6 +147,7 @@ export default function LessonEditor() {
   const [tab, setTab] = useState('edit');
   const [guards, setGuards] = useState({}); // details / transcript: unsaved edits; upload: a video is being sent
   const [pendingSwitch, setPendingSwitch] = useState(null);
+  const [done, setDone] = useState(''); // "Version N deleted", announced in the status region
   const lessonSeq = useRef(0);
   const versionSeq = useRef(0);
   const shownId = useRef(null);
@@ -166,11 +167,12 @@ export default function LessonEditor() {
     const mine = ++lessonSeq.current;
     try {
       const { lesson: result } = await api(`/lessons/${lessonId}`);
-      if (mine !== lessonSeq.current) return;
+      if (mine !== lessonSeq.current) return undefined;
       setLesson(result);
       setError('');
+      return result;
     } catch (err) {
-      if (mine !== lessonSeq.current) return;
+      if (mine !== lessonSeq.current) return undefined;
       // Another team's lesson and a missing one look the same to a lead.
       if (err instanceof ApiError && [403, 404].includes(err.status)) setDenied(true);
       else setError(err.message);
@@ -227,6 +229,7 @@ export default function LessonEditor() {
   const refresh = useCallback(() => Promise.all([loadLesson(), loadVersion(selectedId)]), [loadLesson, loadVersion, selectedId]);
   const reloadVersionOnly = useCallback(() => loadVersion(selectedId), [loadVersion, selectedId]);
   const select = useCallback((id) => {
+    setDone('');
     queryRef.current = id ? String(id) : null;
     setSearch(id ? { version: String(id) } : {}, { replace: false });
   }, [setSearch]);
@@ -256,26 +259,37 @@ export default function LessonEditor() {
     else setPendingSwitch({ run: () => select(wantedQuery) });
   }, [wantedQuery, setSearch, select]);
 
-  const afterRemoved = useCallback(async () => {
+  // After a version is deleted: reload the lesson and pick the version to show. A deleted archived version leaves the
+  // published version on screen (else the newest remaining); a deleted draft leaves the page's usual choice.
+  const afterRemoved = useCallback(async ({ message = '', selectPublished = false } = {}) => {
     setVersion(null);
     shownId.current = null;
     versionSeq.current += 1; // the deleted version must not be loaded again
     queryRef.current = null;
     setSearch({}, { replace: true });
-    await loadLesson();
+    setDone(message);
+    const fresh = await loadLesson();
+    if (selectPublished && fresh) {
+      const target = fresh.versions.find((v) => v.id === fresh.publishedVersionId)
+        ?? [...fresh.versions].sort((a, b) => b.versionNo - a.versionNo)[0];
+      if (target) { queryRef.current = String(target.id); setSearch({ version: String(target.id) }, { replace: true }); }
+    }
   }, [loadLesson, setSearch]);
 
+  // One status region for the whole page, rendered in every state below so it is still there while the lesson reloads.
+  const live = <p role="status" className={done ? 'mb-3 flex items-center gap-2 font-semibold text-success' : 'sr-only'}>{done}</p>;
   if (!allowed || denied) return <NoAccess />;
   if (error && !lesson) return <ErrorState message={error} onRetry={() => { setError(''); loadLesson(); }} />;
-  if (!lesson) return <Loading label="Loading lesson…" />;
+  if (!lesson) return <>{live}<Loading label="Loading lesson…" /></>;
   if (versionError && !version) return <ErrorState message={versionError} onRetry={() => { setVersionError(''); loadVersion(selectedId); }} />;
-  if (!version) return <Loading label="Loading lesson…" />;
+  if (!version) return <>{live}<Loading label="Loading lesson…" /></>;
 
   const courseTitle = course?.title ?? 'Course';
   const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions'].filter(Boolean);
 
   return (
     <>
+      {live}
       <nav aria-label="Breadcrumb" className="mb-3 flex flex-wrap items-center gap-1 text-sm text-ink-soft">
         <Link to="/manage" className="font-semibold text-primary underline-offset-2 hover:underline">Media Hub</Link>
         <Icon name="chevron_right" className="!text-base" />

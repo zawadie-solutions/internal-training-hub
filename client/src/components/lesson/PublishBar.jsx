@@ -75,13 +75,14 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
     onSelect(created.id);
   });
 
-  async function removeDraft() {
+  async function removeDraft() { // a draft or an archived version
     moveFocus.current = true;
     try {
       await api(`/lessons/${lesson.id}/versions/${version.id}`, { method: 'DELETE', body: { confirm: true } });
     } catch (err) { moveFocus.current = false; throw err; }
     setDialog(null);
-    await onRemoved(); // the page reloads the lesson and selects another version
+    // The page reloads the lesson, selects another version (for an archived one: the published version, else the newest) and announces it.
+    await onRemoved({ message: `Version ${version.versionNo} deleted`, selectPublished: version.status === 'archived' });
   }
 
   async function archive() {
@@ -176,7 +177,14 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
         {version.status === 'archived' && (
           <>
             <p className="text-ink-soft">This version is archived and read-only.</p>
-            {newDraftControl}
+            <div className="flex flex-wrap items-center gap-3">
+              {newDraftControl}
+              {lesson.versions.length > 1 && (
+                <button type="button" onClick={() => setDialog('delete')} disabled={!!busy} className={smallDangerButton}>
+                  <Icon name="delete" className="!text-base" />Delete this version
+                </button>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -187,7 +195,13 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
           <p className="text-ink-soft">Their progress is kept. You can start a new draft from it later.</p>
         </ConfirmDialog>
       )}
-      {dialog === 'delete' && (
+      {dialog === 'delete' && version.status === 'archived' && (
+        <ConfirmDialog title="Delete this version?" confirmLabel="Delete version" busyLabel="Deleting…" onConfirm={removeDraft} onClose={() => setDialog(null)}>
+          <p>This permanently deletes version {version.versionNo}. Its video is deleted from Mux and its files from the server unless another version of this lesson still uses them.</p>
+          <p>The published version and the other versions are not affected. This cannot be undone.</p>
+        </ConfirmDialog>
+      )}
+      {dialog === 'delete' && version.status !== 'archived' && (
         <ConfirmDialog title="Delete this draft?" confirmLabel="Delete draft" busyLabel="Deleting…" onConfirm={removeDraft} onClose={() => setDialog(null)}>
           <p>This deletes Version {version.versionNo} with its details, SOPs, screenshots and transcript corrections. It cannot be undone.</p>
           <p className="text-ink-soft">A video that no other version uses is deleted from Mux as well. Other versions keep what they share with this one.</p>
