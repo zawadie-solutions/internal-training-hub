@@ -1,4 +1,3 @@
-import { materialJson } from './materialFiles.js';
 import { toId } from '../validate.js';
 
 /** A lesson learners can see: its published pointer leads to its own version, and that version says published. */
@@ -33,14 +32,17 @@ const publishedLessons = async (db, courseId) => (await db.query(
   `SELECT pl.id, pl.is_required, pv.title FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = ? ORDER BY pl.position, pl.id`, [courseId]))
   .map((row) => ({ id: row.id, title: row.title, isRequired: Boolean(row.is_required) }));
 
+/** All a learner is told about a file. Never the lead's details (reading status and errors, owner, position). */
+const learnerMaterial = (row) => ({ id: row.id, type: row.type, originalName: row.original_name, mime: row.mime, size: row.size, caption: row.caption });
+
 // A material has exactly one owner. A row that claims both is not trusted by either list, or by the download rule.
 const courseSops = async (db, courseId) => (await db.query(
   "SELECT * FROM materials WHERE course_id = ? AND lesson_version_id IS NULL AND type = 'sop' ORDER BY position, id", [courseId]))
-  .map(materialJson);
+  .map(learnerMaterial);
 
 const versionMaterials = async (db, versionId) => (await db.query(
   'SELECT * FROM materials WHERE lesson_version_id = ? AND course_id IS NULL ORDER BY position, id', [versionId]))
-  .map(materialJson);
+  .map(learnerMaterial);
 
 /** A course with its published lessons and course SOPs, or null if this person cannot open it. */
 export async function learnCourse(db, user, rawId) {

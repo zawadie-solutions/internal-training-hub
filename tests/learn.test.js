@@ -150,6 +150,21 @@ describe('the lesson (FR-LRN-01, FR-PUB-01)', () => {
     expect((await learner.get(url.lesson(draftOnly.lessonId))).status).toBe(404);
   });
 
+  test('sends learners only what the screens use about a file, never the details a lead manages', async () => {
+    const courseSop = await material('course_id', courseId, { name: 'course.txt' });
+    const lessonSop = await material('lesson_version_id', published.versionId, { name: 'old.txt' });
+    const shot = await material('lesson_version_id', published.versionId, { type: 'screenshot', name: 's.png', ext: 'png' });
+    await q("UPDATE materials SET status = 'failed', extract_error = 'internal detail' WHERE id = ?", [courseSop]);
+    const keys = ['caption', 'id', 'mime', 'originalName', 'size', 'type'];
+    const course = (await learner.get(url.course())).body;
+    const lesson = (await learner.get(url.lesson())).body;
+    expect(course.sops.map((m) => m.id)).toEqual([courseSop]);
+    expect(lesson.sops.map((m) => m.id)).toEqual([courseSop, lessonSop]);
+    expect(lesson.screenshots.map((m) => m.id)).toEqual([shot]);
+    for (const file of [...course.sops, ...lesson.sops, ...lesson.screenshots]) expect(Object.keys(file).sort()).toEqual(keys);
+    expect(course.sops[0]).toEqual({ id: courseSop, type: 'sop', originalName: 'course.txt', mime: 'text/plain', size: 7, caption: 'cap' });
+  });
+
   test('downloads: published and course files only, and only for people who can open the course', async () => {
     const courseSop = await material('course_id', courseId);
     const publishedShot = await material('lesson_version_id', published.versionId, { type: 'screenshot', name: 's.png', ext: 'png' });
