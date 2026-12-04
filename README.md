@@ -47,6 +47,7 @@ Before you start: put the Development values in the git-ignored `.env` with `MUX
 6. Start a large upload (a few hundred MB), then in the browser DevTools Network tab choose "Offline" for a minute and switch back to "No throttling". Does it resume? Then reload mid-upload: the editor shows "The upload did not finish. Choose the same file again to continue." Choose the same file: does it resume the same Mux upload (the Mux dashboard shows one upload, not two)? If not, switch the component to `@mux/upchunk`.
 7. Delete a draft video: the Mux asset disappears from the dashboard. Delete a draft that shares its video with a published version: the asset stays. Delete an archived version with its own video: its asset disappears too.
 8. Note any 429 or plan error from Mux and that the app showed the safe message.
+9. Publish a lesson with a ready video, then sign in as a learner who is a member of the course's team (not an admin or its lead), open Courses, the course and the lesson, and play the video. It plays with the tokens from `/api/learn/lessons/<id>/playback`.
 
 | Step | Question | Answer (works / differs / fails) | Details (error text, status codes) | Date and who |
 |---|---|---|---|---|
@@ -58,6 +59,7 @@ Before you start: put the Development values in the git-ignored `.env` with `MUX
 | 6 | Resume after offline and after reload? | | | |
 | 7 | Asset deleted, shared asset kept? | | | |
 | 8 | 429 or plan error shown safely? | | | |
+| 9 | A team member who is a learner can play the published video? | | | |
 
 ## Deployment (Hostinger)
 - Node.js web app from this repository, Node 22, framework Express (or Other).

@@ -389,6 +389,7 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | `/api/videos` | create upload, status, delete, edit transcript | Lead, admin |
 | `/api/materials` | upload, download, caption, approve, delete | Download by permission; changes by lead, admin |
 | `/api/lessons/:id/playback` | signed playback tokens | By permission |
+| `/api/learn` | courses, course, lesson, playback, download | Signed in, content the person may open |
 | `/api/progress` | save watched ranges, mark SOP read, reports, CSV | By permission |
 | `/api/assignments`, `/api/bundles` | manage | Admin |
 | `/api/coach` (V2) | questions, ask, answer checkpoint, escalate, reply | By permission |
