@@ -6,7 +6,7 @@ Internal Training Hub: a private web app for Zawadie Solutions where new employe
 
 ## Current state
 
-**Milestone: M3 Content, built on branch `m3-content`, waiting for developer review** (plan `docs/plans/2026-12-02-m3-content.md`; its Step 4, the real Mux check, is a checklist in `README.md` that needs the developer's Mux Development environment). M1 and M2 are merged into `main`. Do not start M4 until the developer has reviewed M3 and says so.
+**Milestone: M4 Learning, first slice (learner viewing), design waiting for developer approval.** M1 to M3 are merged into `main` (M3 reviewed on 4 December; plan `docs/plans/2026-12-02-m3-content.md`; its Step 4, the real Mux check, is a checklist in `README.md` and is not done yet). Developer decisions from the M3 review: one SOP per course, uploaded once; learners see only teams they belong to; team members can open their team's published courses without an assignment, and admins can also assign others (later in M4); a "Courses" sidebar item and a learner lesson page come first, then progress, assignments, bundles, due dates and analytics.
 
 **Deployment (developer decision, 2 December):** the app is developed and run on localhost (`npm run dev:api`, http://localhost:3000) and uploaded to Hostinger only after the whole app is complete. M1 plan task 9 (the hPanel checks: health live, cron running, uploads surviving a redeploy) is therefore postponed to that upload. Until then the Hostinger limits in the spec (120 second requests, 120 processes, cron rules, redeploy overwriting `hbuilds/`) are assumptions, not proven, so keep following them. Do not push or deploy unless the developer asks.
 
