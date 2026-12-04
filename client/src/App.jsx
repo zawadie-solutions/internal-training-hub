@@ -8,7 +8,10 @@ import ForgotPassword from './pages/auth/ForgotPassword.jsx';
 import Login from './pages/auth/Login.jsx';
 import SetNewPassword from './pages/auth/SetNewPassword.jsx';
 import CoursePage from './pages/CoursePage.jsx';
+import Courses from './pages/Courses.jsx';
 import Home from './pages/Home.jsx';
+import LearnCourse from './pages/LearnCourse.jsx';
+import LearnLesson from './pages/LearnLesson.jsx';
 import LessonEditor from './pages/LessonEditor.jsx';
 import MediaHub from './pages/MediaHub.jsx';
 import People from './pages/People.jsx';
@@ -34,6 +37,9 @@ export default function App() {
       <Route path="/reset" element={<Reset />} />
       <Route element={<RequireAuth><AppShell /></RequireAuth>}>
         <Route index element={<Home />} />
+        <Route path="courses" element={<Courses />} />
+        <Route path="courses/:courseId" element={<LearnCourse />} />
+        <Route path="lessons/:lessonId" element={<LearnLesson />} />
         <Route path="teams" element={<Teams />} />
         <Route path="manage" element={<MediaHub />} />
         <Route path="manage/courses/:courseId" element={<CoursePage />} />

@@ -4,9 +4,10 @@ import { api, ApiError } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import CourseDialog from '../components/CourseDialog.jsx';
 import Icon from '../components/Icon.jsx';
+import SopSection from '../components/SopSection.jsx';
 import { EmptyState, ErrorState, Loading, NoAccess } from '../components/States.jsx';
 import StatusWord from '../components/StatusWord.jsx';
-import { inputClass, labelClass, primaryButton, secondaryButton, smallButton } from '../components/ui.js';
+import { card, inputClass, labelClass, primaryButton, secondaryButton, smallButton } from '../components/ui.js';
 
 const OPEN = ['draft', 'in_review'];
 
@@ -81,13 +82,23 @@ function LessonRow({ lesson, index, count, toggling, onMove, onRequired }) {
   );
 }
 
+/**
+ * Keyed by course: another course starts a fresh page, so an upload, retry or delete still running for the course
+ * that was left cannot change the new one (FR-DOC-01).
+ */
 export default function CoursePage() {
   const { courseId } = useParams();
+  return <Course key={courseId} courseId={courseId} />;
+}
+
+function Course({ courseId }) {
   const { user } = useAuth();
   const allowed = user.role === 'admin' || user.role === 'team_lead';
   const navigate = useNavigate();
-  const [data, setData] = useState(null); // { course, lessons }
+  const [data, setData] = useState(null); // { course, lessons, materials }
   const [error, setError] = useState('');
+  const [materialsError, setMaterialsError] = useState('');
+  const materialsSeq = useRef(0);
   const [denied, setDenied] = useState(false);
   const [actionError, setActionError] = useState('');
   const [announcement, setAnnouncement] = useState('');
@@ -117,11 +128,25 @@ export default function CoursePage() {
     }
   }, [courseId]);
   useEffect(() => {
-    setData(null);
-    setDenied(false);
     if (allowed) load();
-    return () => { loadSeq.current += 1; };
+    return () => { loadSeq.current += 1; materialsSeq.current += 1; };
   }, [allowed, load]);
+
+  // After an SOP change, and while one is being read. Only the SOP list is replaced: an answer that was asked for
+  // before a lesson move or switch must not put the old lesson list back.
+  const refreshMaterials = useCallback(async () => {
+    const mine = ++materialsSeq.current;
+    try {
+      const { materials } = await api(`/courses/${courseId}`);
+      if (mine !== materialsSeq.current) return;
+      setData((d) => d && { ...d, materials });
+      setMaterialsError('');
+    } catch (err) {
+      if (mine !== materialsSeq.current) return;
+      if (err instanceof ApiError && [403, 404].includes(err.status)) setDenied(true);
+      else setMaterialsError(err.message);
+    }
+  }, [courseId]);
 
   // After a move, put focus back on the same button (or its twin when the lesson reached an end).
   useEffect(() => {
@@ -243,6 +268,19 @@ export default function CoursePage() {
       )}
       {actionError && <p role="alert" className="mb-4 rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{actionError}</p>}
       <p aria-live="polite" role="status" className="sr-only">{announcement}</p>
+
+      <section aria-label="Course SOPs" className={`${card} mb-8`}>
+        {materialsError && <p role="alert" className="mb-3 rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">Could not refresh the SOPs: {materialsError}</p>}
+        <SopSection
+          sops={data.materials}
+          uploadPath={`/materials/for-course/${course.id}`}
+          canDelete
+          onChanged={refreshMaterials}
+          headingLevel={2}
+          intro="Learners see these as soon as the course has a published lesson. There is no review step."
+          deleteNote="is removed from every lesson of this course. Published lessons stay published."
+        />
+      </section>
 
       <h2 className="mb-3 text-xl font-bold">Lessons</h2>
       {lessons.length === 0 ? (

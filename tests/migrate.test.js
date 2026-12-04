@@ -11,7 +11,7 @@ afterAll(async () => { await scratch?.drop(); });
 
 describe('migrations (spec sections 10 and 13)', () => {
   test('apply once and are safe to run again', async () => {
-    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql', '002_accounts.sql', '003_content.sql']);
+    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql', '002_accounts.sql', '003_content.sql', '004_course_materials.sql']);
     expect(await migrate(scratch.db)).toEqual([]);
   });
 

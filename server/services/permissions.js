@@ -1,8 +1,5 @@
-/**
- * A team's content is locked unless the viewer is an admin or leads that team (spec section 4).
- * Learners see every team locked until M4 adds assignments, which will open the teams whose courses they hold.
- */
-export const isTeamLocked = (user, isLeadOfTeam) => !(user.role === 'admin' || isLeadOfTeam);
+/** A team's training is open to admins and to the team's members (decision S5, S6). */
+export const isTeamLocked = (user, isMemberOfTeam) => !(user.role === 'admin' || isMemberOfTeam);
 
 const RESOURCE_SQL = {
   course: 'SELECT c.team_id, c.id AS course_id FROM courses c WHERE c.id = ?',
@@ -14,8 +11,8 @@ const RESOURCE_SQL = {
           FROM videos vd JOIN lesson_versions v ON v.id = vd.lesson_version_id
           JOIN lessons l ON l.id = v.lesson_id JOIN courses c ON c.id = l.course_id WHERE vd.id = ?`,
   material: `SELECT c.team_id, c.id AS course_id, l.id AS lesson_id, v.id AS version_id, v.status AS version_status, m.id AS material_id
-             FROM materials m JOIN lesson_versions v ON v.id = m.lesson_version_id
-             JOIN lessons l ON l.id = v.lesson_id JOIN courses c ON c.id = l.course_id WHERE m.id = ?`,
+             FROM materials m LEFT JOIN lesson_versions v ON v.id = m.lesson_version_id
+             LEFT JOIN lessons l ON l.id = v.lesson_id JOIN courses c ON c.id = COALESCE(m.course_id, l.course_id) WHERE m.id = ?`,
 };
 
 export async function leadsTeam(db, userId, teamId) {
@@ -33,7 +30,7 @@ export async function manageableTeamIds(db, user) {
 /**
  * Resolves a content id to its team and says whether this person may manage it. Anything they may not manage,
  * and anything that does not exist, is null, so the caller answers 404 and never reveals that it exists.
- * M4 adds the learner rule (assigned content, published versions only) here.
+ * This is the management rule only: being a learner or a member of the team gives no access here.
  */
 export async function contentAccess(db, user, kind, id) {
   const sql = RESOURCE_SQL[kind];

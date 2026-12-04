@@ -22,7 +22,7 @@ afterAll(async () => { await t?.drop(); });
 const find = (res, id) => res.body.teams.find((x) => x.id === id);
 
 describe('FR-TEAM-01: the directory', () => {
-  test('everyone signed in sees every team with its lead and member count', async () => {
+  test('members see their team with its lead and member count', async () => {
     for (const client of [adminClient, leadClient, learnerClient]) {
       const res = await client.get('/api/teams');
       expect(res.status).toBe(200);
@@ -47,7 +47,7 @@ describe('FR-TEAM-01: the directory', () => {
     const invitedTeam = await createTeam(t.db);
     const invited = await createUser(t.db, { role: 'team_lead', status: 'invited' });
     await addMember(t.db, invitedTeam.id, invited.id, true);
-    const res = await learnerClient.get('/api/teams');
+    const res = await adminClient.get('/api/teams');
     expect(find(res, invitedTeam.id)).toMatchObject({ invitedLeads: 1, leads: [], memberCount: 0 });
     expect(find(res, team.id)).toMatchObject({ invitedLeads: 0 });
     expect(res.text).not.toContain('@example.com');
@@ -61,27 +61,26 @@ describe('FR-TEAM-01: the directory', () => {
     await addMember(t.db, mixed.id, active.id, true);
     await addMember(t.db, mixed.id, invited.id, true);
     await addMember(t.db, mixed.id, gone.id, true);
-    const res = await learnerClient.get('/api/teams');
+    const res = await adminClient.get('/api/teams');
     expect(find(res, mixed.id)).toMatchObject({ invitedLeads: 1, leads: [{ id: active.id, name: 'Ann Active' }], memberCount: 1 });
     expect(res.text).not.toContain('@example.com');
   });
 
-  test('a team is locked unless you are an admin or lead it; learners see it locked until M4', async () => {
+  test('a team is locked unless you are an admin or a member of it (S6)', async () => {
     expect(find(await adminClient.get('/api/teams'), team.id)).toMatchObject({ locked: false });
     expect(find(await leadClient.get('/api/teams'), team.id)).toMatchObject({ locked: false, isMember: true });
-    expect(find(await learnerClient.get('/api/teams'), team.id)).toMatchObject({ locked: true, isMember: true });
-    const outsiderClient = await signedIn(t.app, outsider.email);
-    expect(find(await outsiderClient.get('/api/teams'), team.id)).toMatchObject({ locked: true, isMember: false });
+    expect(find(await learnerClient.get('/api/teams'), team.id)).toMatchObject({ locked: false, isMember: true });
   });
 
-  test('a lead of another team does not unlock this one', async () => {
-    const other = await createUser(t.db, { role: 'team_lead' });
-    const otherTeam = await createTeam(t.db);
-    await addMember(t.db, otherTeam.id, other.id, true);
-    const client = await signedIn(t.app, other.email);
-    const res = await client.get('/api/teams');
-    expect(find(res, team.id).locked).toBe(true);
-    expect(find(res, otherTeam.id).locked).toBe(false);
+  test('a learner gets only the teams they belong to; nothing about other teams is sent (S6)', async () => {
+    const secret = await createTeam(t.db, 'Secret Department');
+    const res = await learnerClient.get('/api/teams');
+    expect(res.body.teams.map((x) => x.id)).toEqual([team.id]);
+    expect(res.text).not.toContain('Secret Department');
+    const outsiderClient = await signedIn(t.app, outsider.email);
+    expect((await outsiderClient.get('/api/teams')).body.teams).toEqual([]);
+    expect(find(await leadClient.get('/api/teams'), secret.id)).toMatchObject({ locked: true, isMember: false });
+    expect(find(await adminClient.get('/api/teams'), secret.id)).toMatchObject({ locked: false });
   });
 
   test('signed-out visitors get 401', async () => {
