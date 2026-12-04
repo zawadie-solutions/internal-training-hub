@@ -250,7 +250,7 @@ describe('a cancel that was refused means the upload finished meanwhile (FR-VID-
 });
 
 describe('deleting a draft: files read inside the final transaction (FR-PUB-02, FR-DOC-01)', () => {
-  test('a material uploaded while Mux was being called is removed from disk with the draft', async () => {
+  test('a material that lands while the final step waits for its lock is removed from disk with the draft', async () => {
     const { materialsDir } = await import('../server/storage.js');
     const { access, writeFile } = await import('node:fs/promises');
     const path = (await import('node:path')).default;
@@ -259,10 +259,22 @@ describe('deleting a draft: files read inside the final transaction (FR-PUB-02, 
     await writeFile(path.join(dir, late), 'text');
     const draft = await secondVersion();
     await addVideo(draft, { mux_asset_id: 'as_late' });
+    // While Mux is "working", another transaction takes the lesson lock, so the final step has to wait for it; the material
+    // is added only after that wait has begun. A file list read before the lock would miss it.
+    let holder;
     t.video.onCall('deleteAsset', async () => {
-      await q("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'sop', ?, 'late.txt', 'text/plain', 1, 1, 'ready')", [draft, late]);
+      let locked;
+      const isLocked = new Promise((resolve) => { locked = resolve; });
+      holder = t.db.transaction(async (tx) => {
+        await tx.query('SELECT id FROM lessons WHERE id = ? FOR UPDATE', [lessonId]);
+        locked();
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        await tx.query("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'sop', ?, 'late.txt', 'text/plain', 1, 1, 'ready')", [draft, late]);
+      });
+      await isLocked;
     });
     expect((await leadA.delete(versionUrl(draft), { confirm: true })).status).toBe(204);
+    await holder;
     await expect(access(path.join(dir, late))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

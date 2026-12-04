@@ -109,6 +109,7 @@ describe('deleting an archived version', () => {
   });
 
   test('media shared with another ARCHIVED version is kept as well', async () => {
+    await q("UPDATE lesson_versions SET status = 'archived' WHERE id = ?", [v1]);
     await addVideo(v1, { mux_asset_id: 'as_two' });
     const v2 = await addVersion(2, 'archived');
     await addVideo(v2, { mux_asset_id: 'as_two' });
