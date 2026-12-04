@@ -82,8 +82,16 @@ function LessonRow({ lesson, index, count, toggling, onMove, onRequired }) {
   );
 }
 
+/**
+ * Keyed by course: another course starts a fresh page, so an upload, retry or delete still running for the course
+ * that was left cannot change the new one (FR-DOC-01).
+ */
 export default function CoursePage() {
   const { courseId } = useParams();
+  return <Course key={courseId} courseId={courseId} />;
+}
+
+function Course({ courseId }) {
   const { user } = useAuth();
   const allowed = user.role === 'admin' || user.role === 'team_lead';
   const navigate = useNavigate();
@@ -120,9 +128,6 @@ export default function CoursePage() {
     }
   }, [courseId]);
   useEffect(() => {
-    setData(null);
-    setDenied(false);
-    setMaterialsError('');
     if (allowed) load();
     return () => { loadSeq.current += 1; materialsSeq.current += 1; };
   }, [allowed, load]);
