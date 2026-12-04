@@ -1,6 +1,6 @@
 import { enqueue } from '../jobs.js';
 import { normalizeAsset } from '../video/mux.js';
-import { DELETING_MESSAGE } from './videoRemoval.js';
+import { DELETING_MESSAGE, notBeingDeleted } from './videoRemoval.js';
 
 const STATE_ORDER = { uploading: 0, processing: 1, ready: 2, errored: 2 };
 
@@ -21,10 +21,12 @@ export async function applyAsset(db, asset) {
     const next = asset.status === 'ready' ? 'ready' : asset.status === 'errored' ? 'errored' : 'processing';
     // An earlier state never overwrites a later one (events can arrive out of order).
     const status = STATE_ORDER[next] >= STATE_ORDER[row.status] ? next : row.status;
-    await db.query(
+    // The guard repeats the check above: a deletion may have marked the row since it was read.
+    const updated = await db.query(
       `UPDATE videos SET mux_asset_id = ?, mux_playback_id = COALESCE(?, mux_playback_id),
-         duration_seconds = COALESCE(?, duration_seconds), status = ?, error_message = ? WHERE id = ?`,
-      [asset.id, asset.playbackId, asset.durationSeconds, status, status === 'errored' ? asset.errorMessage ?? 'Mux could not process this video.' : null, row.id]);
+         duration_seconds = COALESCE(?, duration_seconds), status = ?, error_message = ? WHERE id = ? AND ${notBeingDeleted()}`,
+      [asset.id, asset.playbackId, asset.durationSeconds, status, status === 'errored' ? asset.errorMessage ?? 'Mux could not process this video.' : null, row.id, DELETING_MESSAGE]);
+    if (!updated.affectedRows) continue;                      // matched nothing: marked (or deleted) meanwhile
     if (status === 'ready' && captionTrack && row.transcript_status !== 'ready') {
       const ready = captionTrack.status === 'ready';
       // Already pending on this very track: its job exists (or the last failure would have set 'failed'), so queue nothing.
@@ -55,8 +57,10 @@ export async function handleMuxEvent(db, event) {
     case 'video.upload.asset_created': {
       const rows = await findVideos(db, { passthrough: data.new_asset_settings?.passthrough, uploadId: data.id });
       for (const row of rows) {
-        if (row.status === 'uploading') await db.query("UPDATE videos SET mux_asset_id = ?, status = 'processing' WHERE id = ?", [data.asset_id, row.id]);
-        else await db.query('UPDATE videos SET mux_asset_id = COALESCE(mux_asset_id, ?) WHERE id = ?', [data.asset_id, row.id]);
+        const moved = row.status === 'uploading'
+          && (await db.query(`UPDATE videos SET mux_asset_id = ?, status = 'processing' WHERE id = ? AND ${notBeingDeleted()}`, [data.asset_id, row.id, DELETING_MESSAGE])).affectedRows;
+        // A row marked meanwhile keeps its state but still learns its asset, so that deleting it again removes the asset.
+        if (!moved) await db.query('UPDATE videos SET mux_asset_id = COALESCE(mux_asset_id, ?) WHERE id = ?', [data.asset_id, row.id]);
       }
       return rows.length ? 'applied' : 'ignored';
     }

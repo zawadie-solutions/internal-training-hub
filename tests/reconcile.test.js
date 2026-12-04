@@ -161,6 +161,37 @@ describe('reconcile_videos job (spec section 8: a missed webhook)', () => {
     expect(await get(id)).toMatchObject({ status: 'errored', error_message: DELETING_MESSAGE });
   });
 
+  /** The database as applyAsset sees it when a deletion's first step commits right after its first SELECT. */
+  const markedAfterFirstSelect = (id) => {
+    let marked = false;
+    return {
+      transaction: (work) => t.db.transaction(work),
+      query: async (sql, params) => {
+        const result = await t.db.query(sql, params);
+        if (!marked && sql.trimStart().startsWith('SELECT')) {
+          marked = true;
+          await t.db.query("UPDATE videos SET status = 'errored', error_message = ? WHERE id = ?", [DELETING_MESSAGE, id]);
+        }
+        return result;
+      },
+    };
+  };
+  const eventAsset = (id, status) => ({ id: 'as_r', status, passthrough: String(id), uploadId: null, durationSeconds: 5, playbackId: 'pb_r', errorMessage: status === 'errored' ? 'Bad codec' : null,
+    tracks: [{ id: 'tr_r', type: 'text', status: 'ready', textSource: 'generated_vod' }] });
+
+  test.each(['ready', 'errored'])('a %s asset applied while the row is being marked keeps the marker and queues no transcript (FR-VID-01)', async (status) => {
+    const id = await stuck({ mux_asset_id: 'as_r', status: 'processing' });
+    await applyAsset(markedAfterFirstSelect(id), eventAsset(id, status));
+    expect(await get(id)).toMatchObject({ status: 'errored', error_message: DELETING_MESSAGE, transcript_status: 'none', mux_track_id: null });
+    expect(await t.db.query("SELECT 1 FROM jobs WHERE type = 'fetch_transcript'")).toHaveLength(0);
+  });
+
+  test('an asset_created event applied while the row is being marked keeps it errored, and still records the asset for the retry (FR-VID-01)', async () => {
+    const id = await stuck({ mux_upload_id: 'up_r', status: 'uploading' });
+    await handleMuxEvent(markedAfterFirstSelect(id), { type: 'video.upload.asset_created', data: { id: 'up_r', asset_id: 'as_r' } });
+    expect(await get(id)).toMatchObject({ status: 'errored', error_message: DELETING_MESSAGE, mux_asset_id: 'as_r' });
+  });
+
   test('one failing Mux call does not stop the others', async () => {
     const a = await stuck({ mux_asset_id: 'as_x', status: 'processing' });
     const b = await stuck({ mux_asset_id: 'as_y', status: 'processing' });
