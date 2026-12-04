@@ -6,8 +6,16 @@ Private training platform for Zawadie Solutions.
 1. Node.js 22 and a MySQL or MariaDB server.
 2. `npm install`, then copy `.env.example` to `.env`.
 3. Fill in `.env`. Set `SESSION_SECRET` (at least 32 characters; make one with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`) and `BOOTSTRAP_ADMIN_EMAIL` to your address, plus the database and `UPLOAD_DIR` values. Leave `SMTP_HOST` empty locally.
-4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start.
+4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start, including `004_course_materials.sql` (course SOPs) on a database from an earlier version.
 5. With the app running, run `npm run worker`. The worker sends the first admin's invitation: with no SMTP settings it is saved as a text file in `UPLOAD_DIR/dev-mail`. Open the file, copy the link into the browser and choose a password. Run `npm run worker` again whenever you invite someone.
+
+## Courses, SOPs and learners
+- SOPs are uploaded once per course: Media Hub, open the course, "SOPs" (PDF, DOCX, TXT or MD, up to 20 MB). They appear in every lesson of the course. Screenshots are uploaded in the lesson editor. SOPs uploaded to a single lesson before this change stay visible and can be deleted from a draft.
+- Course SOPs have no draft or review step: learners can see and download them as soon as the course has a published lesson. Deleting one removes it from every lesson; published lessons stay published.
+- A lesson can be published with a video, or with a course SOP whose text has been read ("Ready"; this needs `npm run worker`). An older lesson SOP also counts.
+- Team members open their team's active courses that have a published lesson; admins open every such course. Under "Courses" they find the course, its lessons and the lesson page with video, SOP downloads and screenshots. Add people to a team on the Teams screen (admin).
+- Learners see only their own teams on the Teams screen.
+- Not built yet: assigning courses, bundles, due dates, progress and resume, marking SOPs as read, the dashboard and analytics.
 
 ## Tests
 Set `TEST_DB_URL` to an account that may create and drop databases, then `npm test`.

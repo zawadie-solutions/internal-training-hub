@@ -42,11 +42,11 @@ The Internal Training Hub is a private web application where new employees learn
 | --- | --- |
 | Team | An internal department, for example Pre-Setup, P. Verification, Mutual, Data Entry, Dispute or BAM Review |
 | Course | An ordered set of lessons owned by one team |
-| Lesson | One process: a video, SOPs and screenshots (at least a video or an SOP) |
+| Lesson | One process: a video and screenshots; SOPs belong to the course (at least a video or a course SOP) |
 | Bundle | A named group of courses assigned in one step, for example for onboarding |
-| Material | An SOP document or screenshot attached to a lesson |
+| Material | An SOP document attached to a course, or a screenshot attached to a lesson |
 | Checkpoint | An approved question shown at a point in a video, or at the end of a lesson |
-| Assigned | The learner has been given access to the course, directly or through a bundle |
+| Assigned | The learner has been given access to the course: through membership of its team, directly or through a bundle |
 
 ## 3. Technology stack and architecture
 
@@ -101,12 +101,12 @@ There are three roles, and the server must enforce them on every request.
 | --- | --- | --- | --- |
 | Invite, edit and deactivate people | Yes | No | No |
 | Create teams and appoint leads | Yes | No | No |
-| See the team directory (name, lead, member count) | Yes | Yes | Yes |
+| See the team directory (name, lead, member count) | Yes | Yes | Own teams only |
 | Create and edit courses and lessons | All teams | Own teams | No |
 | Upload videos, SOPs and screenshots | All teams | Own teams | No |
 | Review and publish lessons and questions | All teams | Own teams | No |
 | Manage bundles and assign training | Yes | No (default) | No |
-| Open course content | All | Own teams and assigned | Assigned only |
+| Open course content | All | Own teams and assigned | Own teams and assigned |
 | Use the AI coach | On content they can open | On content they can open | On assigned lessons |
 | See progress | Everyone | Learners on own teams' courses | Own only |
 | View audit log and AI usage | Yes | No | No |
@@ -146,7 +146,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
-| FR-TEAM-01 | Everyone can browse teams with lead and member count | Teams without accessible training show a locked state and no content | V1 |
+| FR-TEAM-01 | Admins and leads browse all teams with lead and member count; learners see their own teams | Teams without accessible training show a locked state and no content; other teams are not sent to learners | V1 |
 | FR-CRS-01 | Leads create courses and ordered, optionally required, lessons for their teams | A lead cannot edit another team's course | V1 |
 | FR-ASN-01 | Admin assigns or removes courses and bundles for people, with an optional due date | Access changes on the next request; progress is kept after removal | V1 |
 | FR-ASN-02 | Bundles can be applied to all current members of a team | No duplicate assignments are created; courses added to a bundle later reach its holders | V1 |
@@ -156,7 +156,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
 | FR-VID-01 | Lead uploads a lesson video directly to Mux with resume and progress display | Interrupted upload resumes; status moves from uploading to processing to ready | V1 |
-| FR-DOC-01 | Lead uploads SOPs (PDF, DOCX, TXT, MD; up to 20 MB) | Wrong type or size is refused; file is downloadable only with permission | V1 |
+| FR-DOC-01 | Lead uploads SOPs once per course (PDF, DOCX, TXT, MD; up to 20 MB) | Wrong type or size is refused; file is downloadable only with permission | V1 |
 | FR-DOC-02 | Lead uploads screenshots (PNG, JPEG, WebP; up to 5 MB) with a required caption and order | Upload requires confirming that customer and personal data is hidden | V1 |
 | FR-DOC-03 | System extracts SOP text and the video transcript in the background | Lead sees the status and result; failures show a retry button. Scanned PDFs with no text are flagged | V1 |
 | FR-PUB-01 | Lesson versions move through Draft, In review, Published, Archived | Learners never see unpublished content; editing a published lesson creates a new draft | V1 |
@@ -216,7 +216,7 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 
 ### Publishing flow (team lead)
 
-1. Create a lesson and upload the video, SOPs and screenshots.
+1. Upload the course's SOPs on the course page; create a lesson and upload the video and screenshots.
 2. Wait for processing, then correct internal terms in the transcript.
 3. In V2, review screenshot descriptions and checkpoint questions.
 4. Submit for review, check the preview and publish.
@@ -351,7 +351,7 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `lesson_versions` | lesson\_id, version\_no, title, summary, status, published\_by, published\_at | V1 |
 | `videos` | lesson\_version\_id, mux\_upload\_id, mux\_asset\_id, mux\_playback\_id, mux\_track\_id, status, duration\_seconds, transcript\_checked\_at | V1 |
 | `transcript_segments` | video\_id, start\_ms, end\_ms, text | V1 |
-| `materials` | lesson\_version\_id, type (sop, screenshot), stored\_name, original\_name, mime, size, caption, position, status, ai\_description, description\_approved\_at | V1 |
+| `materials` | lesson\_version\_id or course\_id, type (sop, screenshot), stored\_name, original\_name, mime, size, caption, position, status, ai\_description, description\_approved\_at | V1 |
 | `material_chunks` | material\_id, position, heading\_or\_page, text (full-text index) | V1 |
 | `bundles`, `bundle_courses` | name; bundle\_id, course\_id | V1 |
 | `assignments` | user\_id, course\_id, due\_date, assigned\_by, revoked\_at (direct assignments) | V1 |
@@ -370,9 +370,9 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | rate\_limits | limit\_key, window\_start, request\_count | V1 |
 
 - Completion belongs to a lesson version. Publishing a new version does not remove an earlier completion in V1; the lesson counts as complete if any version was completed.
-- A new version may reuse the previous version's video and files. Delete a file or Mux asset only when no version refers to it.
+- A new version may reuse the previous version's video and files. Delete a file or Mux asset only when no version or course refers to it.
 
-A learner can open a course when it is assigned directly or belongs to a bundle they hold. If due dates differ, the earliest applies. Leads may correct transcripts, and approve AI descriptions and questions, on a published version without creating a new one.
+A learner can open a course when they are a member of its team, when it is assigned directly or when it belongs to a bundle they hold. If due dates differ, the earliest applies. Leads may correct transcripts, and approve AI descriptions and questions, on a published version without creating a new one.
 
 ## 11. API endpoints and scheduled jobs
 
@@ -382,7 +382,7 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | --- | --- | --- |
 | `/api/auth` | login, logout, me, accept invite, request and complete reset | Public or signed in |
 | `/api/users` | list, invite, update, resend, deactivate | Admin |
-| `/api/teams` | list (all); create, update, members (admin) | Signed in, admin |
+| `/api/teams` | list (all; learners get their own teams); create, update, members (admin) | Signed in, admin |
 | `/api/courses`, `/api/lessons` | read; create, edit, reorder | By permission |
 | `/api/lessons/:id/versions` | draft, submit, publish, archive | Lead, admin |
 | `/api/videos` | create upload, status, delete, edit transcript | Lead, admin |
