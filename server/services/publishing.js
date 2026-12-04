@@ -19,10 +19,15 @@ const conflict = (message) => new PublishError(409, message);
 export async function publishProblems(db, versionId) {
   const [version] = await db.query('SELECT title FROM lesson_versions WHERE id = ?', [versionId]);
   const [video] = await db.query('SELECT status, transcript_status, transcript_checked_at FROM videos WHERE lesson_version_id = ?', [versionId]);
-  const [{ sops }] = await db.query("SELECT COUNT(*) AS sops FROM materials WHERE lesson_version_id = ? AND type = 'sop'", [versionId]);
+  // The version's own SOPs count, and so do the course's SOPs once their text has been read.
+  const [{ sops }] = await db.query(
+    `SELECT COUNT(*) AS sops FROM materials m
+     WHERE m.type = 'sop' AND (m.lesson_version_id = ?
+       OR (m.status = 'ready' AND m.course_id = (SELECT l.course_id FROM lessons l JOIN lesson_versions v ON v.lesson_id = l.id WHERE v.id = ?)))`,
+    [versionId, versionId]);
   const problems = [];
   if (!version.title.trim()) problems.push({ code: 'title', message: 'Give the lesson a title.' });
-  if (!video && Number(sops) === 0) problems.push({ code: 'no_content', message: 'Add a video or an SOP.' });
+  if (!video && Number(sops) === 0) problems.push({ code: 'no_content', message: 'Add a video, or an SOP on the course page.' });
   if (video) {
     if (video.status !== 'ready') problems.push({ code: 'video_not_ready', message: video.status === 'errored' ? 'The video could not be processed. Upload it again.' : 'Wait until the video has finished processing.' });
     else if (video.transcript_status !== 'ready') problems.push({ code: 'transcript_not_ready', message: 'The transcript is not ready yet. If it failed, try again.' });
@@ -37,11 +42,14 @@ export async function versionDetail(db, versionId) {
      FROM lesson_versions v LEFT JOIN users u ON u.id = v.published_by WHERE v.id = ?`, [versionId]);
   const [video] = await db.query('SELECT * FROM videos WHERE lesson_version_id = ?', [versionId]);
   const materials = await db.query('SELECT * FROM materials WHERE lesson_version_id = ? ORDER BY type, position, id', [versionId]);
+  const courseMaterials = await db.query(
+    'SELECT m.* FROM materials m JOIN lessons l ON l.course_id = m.course_id WHERE l.id = ? ORDER BY m.position, m.id', [v.lesson_id]);
   return {
     id: v.id, lessonId: v.lesson_id, versionNo: v.version_no, title: v.title, summary: v.summary, status: v.status,
     publishedAt: v.published_at ?? null, publishedBy: v.published_by ?? null,
     video: video ? videoJson(video) : null,
     materials: materials.map(materialJson),
+    courseMaterials: courseMaterials.map(materialJson),
     problems: await publishProblems(db, versionId),
   };
 }

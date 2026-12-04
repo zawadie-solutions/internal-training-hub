@@ -94,3 +94,31 @@ describe('course SOPs (FR-DOC-01, FR-DOC-03, S1)', () => {
     expect(Number(n)).toBe(1);
   });
 });
+
+describe('publishing with a course SOP (FR-PUB-02, S4)', () => {
+  const problems = async (versionId, lessonId) =>
+    (await leadA.get(`/api/lessons/${lessonId}/versions/${versionId}`)).body.version.problems.map((p) => p.code);
+
+  test('a lesson without a video is publishable once the course has an SOP whose text was read', async () => {
+    const { lessonId, versionId } = await createLesson(t.db, courseId);
+    expect(await problems(versionId, lessonId)).toEqual(['no_content']);
+    const { id } = (await send(leadA)).body.material;
+    expect(await problems(versionId, lessonId)).toEqual(['no_content']);      // still being read
+    await t.db.query("UPDATE materials SET status = 'ready' WHERE id = ?", [id]);
+    expect(await problems(versionId, lessonId)).toEqual([]);
+    expect((await leadA.post(`/api/lessons/${lessonId}/versions/${versionId}/submit`, {})).status).toBe(200);
+    expect((await leadA.post(`/api/lessons/${lessonId}/versions/${versionId}/publish`, {})).status).toBe(200);
+  });
+
+  test('another course\'s SOP does not count, and the version detail lists only this course\'s SOPs', async () => {
+    const otherCourse = await createCourse(t.db, w.teamA.id, 'Other');
+    const other = (await send(leadA, otherCourse)).body.material;
+    await t.db.query("UPDATE materials SET status = 'ready' WHERE id = ?", [other.id]);
+    const { lessonId, versionId } = await createLesson(t.db, courseId);
+    expect(await problems(versionId, lessonId)).toEqual(['no_content']);
+    const mine = (await send(leadA)).body.material;
+    const detail = (await leadA.get(`/api/lessons/${lessonId}/versions/${versionId}`)).body.version;
+    expect(detail.courseMaterials.map((m) => m.id)).toEqual([mine.id]);
+    expect(detail.materials).toEqual([]);
+  });
+});
