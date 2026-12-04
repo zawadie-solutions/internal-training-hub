@@ -4,6 +4,13 @@ import PlayerArea from './PlayerArea.jsx';
 
 const fileHref = (id) => `/api/materials/${id}/download`;
 
+/** Who sees this version (FR-PUB-01): learners see only the published one. */
+function previewNote(status) {
+  if (status === 'archived') return 'This is an archived version. Learners cannot see it.';
+  const looks = 'This is how the lesson looks to learners.';
+  return status === 'published' ? looks : `${looks} Only this team's leads and administrators can see a draft.`;
+}
+
 /** The Preview tab: the lesson as learners will see it (no coach panel in V1). */
 export default function LessonPreview({ lesson, version }) {
   const byPosition = (a, b) => a.position - b.position || a.id - b.id;
@@ -13,9 +20,7 @@ export default function LessonPreview({ lesson, version }) {
 
   return (
     <div className="space-y-6">
-      <p className="rounded-sm border border-line bg-surface-low px-3 py-2 text-ink-soft">
-        This is how the lesson looks to learners. Only your team and administrators can see a draft.
-      </p>
+      <p className="rounded-sm border border-line bg-surface-low px-3 py-2 text-ink-soft">{previewNote(version.status)}</p>
 
       {version.video && (
         <PlayerArea key={version.id} path={`/lessons/${lesson.id}/playback?versionId=${version.id}`} ready={version.video.status === 'ready'}
