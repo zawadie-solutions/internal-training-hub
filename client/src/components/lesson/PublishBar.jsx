@@ -24,8 +24,8 @@ function Problems({ id, problems }) {
   );
 }
 
-// Module-level on purpose: when a new draft is started or a draft is deleted the page shows its loading state for a moment,
-// so this component is unmounted and a new one mounts; the new one must still move focus.
+// Module-level on purpose: when a new draft is started the page may show its loading state for a moment, so this
+// component is unmounted and a new one mounts; the new one must still move focus. (After a deletion the page moves focus.)
 const moveFocus = { current: false };
 
 /** What can happen to the selected version next. Every transition reloads the version and moves focus to the heading. */
@@ -76,12 +76,10 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
   });
 
   async function removeDraft() { // a draft or an archived version
-    moveFocus.current = true;
-    try {
-      await api(`/lessons/${lesson.id}/versions/${version.id}`, { method: 'DELETE', body: { confirm: true } });
-    } catch (err) { moveFocus.current = false; throw err; }
+    await api(`/lessons/${lesson.id}/versions/${version.id}`, { method: 'DELETE', body: { confirm: true } });
     setDialog(null);
-    // The page reloads the lesson, selects another version (for an archived one: the published version, else the newest) and announces it.
+    // The page reloads the lesson, selects another version (for an archived one: the published version, else the newest),
+    // announces it and moves focus to the lesson heading.
     await onRemoved({ message: `Version ${version.versionNo} deleted`, selectPublished: version.status === 'archived' });
   }
 

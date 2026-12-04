@@ -148,6 +148,8 @@ export default function LessonEditor() {
   const [guards, setGuards] = useState({}); // details / transcript: unsaved edits; upload: a video is being sent
   const [pendingSwitch, setPendingSwitch] = useState(null);
   const [done, setDone] = useState(''); // "Version N deleted", announced in the status region
+  const titleRef = useRef(null);
+  const focusVersion = useRef(null); // id of the version whose heading takes focus when it appears
   const lessonSeq = useRef(0);
   const versionSeq = useRef(0);
   const shownId = useRef(null);
@@ -212,6 +214,8 @@ export default function LessonEditor() {
     setGuards({});
     setPendingSwitch(null);
     setBlockNotice('');
+    setDone('');
+    focusVersion.current = null;
     if (allowed) loadLesson();
     return () => { lessonSeq.current += 1; versionSeq.current += 1; };
   }, [allowed, loadLesson]);
@@ -224,12 +228,13 @@ export default function LessonEditor() {
     return () => { cancelled = true; };
   }, [lesson?.courseId]);
 
-  useEffect(() => { if (selectedId) loadVersion(selectedId); }, [selectedId, loadVersion]);
+  // Not while the previous lesson is still in state right after a change of lesson: its version id would answer 404 here.
+  const lessonIsCurrent = String(lesson?.id) === String(lessonId);
+  useEffect(() => { if (selectedId && lessonIsCurrent) loadVersion(selectedId); }, [selectedId, lessonIsCurrent, loadVersion]);
 
   const refresh = useCallback(() => Promise.all([loadLesson(), loadVersion(selectedId)]), [loadLesson, loadVersion, selectedId]);
   const reloadVersionOnly = useCallback(() => loadVersion(selectedId), [loadVersion, selectedId]);
   const select = useCallback((id) => {
-    setDone('');
     queryRef.current = id ? String(id) : null;
     setSearch(id ? { version: String(id) } : {}, { replace: false });
   }, [setSearch]);
@@ -262,19 +267,40 @@ export default function LessonEditor() {
   // After a version is deleted: reload the lesson and pick the version to show. A deleted archived version leaves the
   // published version on screen (else the newest remaining); a deleted draft leaves the page's usual choice.
   const afterRemoved = useCallback(async ({ message = '', selectPublished = false } = {}) => {
+    setLesson(null); // the old list still names the deleted version: nothing may be loaded from it
     setVersion(null);
     shownId.current = null;
-    versionSeq.current += 1; // the deleted version must not be loaded again
+    versionSeq.current += 1;
     queryRef.current = null;
     setSearch({}, { replace: true });
     setDone(message);
     const fresh = await loadLesson();
-    if (selectPublished && fresh) {
-      const target = fresh.versions.find((v) => v.id === fresh.publishedVersionId)
-        ?? [...fresh.versions].sort((a, b) => b.versionNo - a.versionNo)[0];
-      if (target) { queryRef.current = String(target.id); setSearch({ version: String(target.id) }, { replace: true }); }
+    if (!fresh) return;
+    if (!selectPublished) { focusVersion.current = pickVersion(fresh, null); return; }
+    const target = fresh.versions.find((v) => v.id === fresh.publishedVersionId)
+      ?? [...fresh.versions].sort((a, b) => b.versionNo - a.versionNo)[0];
+    if (target) {
+      focusVersion.current = target.id;
+      queryRef.current = String(target.id);
+      setSearch({ version: String(target.id) }, { replace: true });
     }
   }, [loadLesson, setSearch]);
+
+  // After a deletion, focus goes to the lesson heading once the version chosen above is on screen.
+  useEffect(() => {
+    if (!version || version.id !== focusVersion.current) return;
+    focusVersion.current = null;
+    titleRef.current?.focus();
+  }, [version]);
+
+  // "Version N deleted" goes away at the next thing the person does: any click or typing, or browser back/forward.
+  useEffect(() => {
+    if (!done) return undefined;
+    const clear = () => setDone('');
+    const events = ['click', 'input', 'popstate'];
+    events.forEach((name) => window.addEventListener(name, clear, true));
+    return () => events.forEach((name) => window.removeEventListener(name, clear, true));
+  }, [done]);
 
   // One status region for the whole page, rendered in every state below so it is still there while the lesson reloads.
   const live = <p role="status" className={done ? 'mb-3 flex items-center gap-2 font-semibold text-success' : 'sr-only'}>{done}</p>;
@@ -300,7 +326,7 @@ export default function LessonEditor() {
 
       <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-3xl">
-          <h1 className="break-words text-3xl font-bold tracking-tight">{version.title || 'Untitled lesson'}</h1>
+          <h1 ref={titleRef} tabIndex={-1} className="break-words text-3xl font-bold tracking-tight">{version.title || 'Untitled lesson'}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-ink-soft">
             <span>Version {version.versionNo}</span>
             <StatusWord status={version.status} />
