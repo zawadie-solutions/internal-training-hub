@@ -113,6 +113,7 @@ There are three roles, and the server must enforce them on every request.
 
 - A user has one role. A team lead can lead one or more teams.
 - Learners see published versions only. Drafts are visible to that team's leads and admins.
+- Course SOPs have no draft or review step: learners see them as soon as the course has a published lesson.
 - Unassigned content must be refused by the API (HTTP 403 or 404), not merely hidden in the interface.
 - Deactivating a user ends their sessions at once and keeps their progress history.
 
@@ -159,7 +160,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | FR-DOC-01 | Lead uploads SOPs once per course (PDF, DOCX, TXT, MD; up to 20 MB) | Wrong type or size is refused; file is downloadable only with permission | V1 |
 | FR-DOC-02 | Lead uploads screenshots (PNG, JPEG, WebP; up to 5 MB) with a required caption and order | Upload requires confirming that customer and personal data is hidden | V1 |
 | FR-DOC-03 | System extracts SOP text and the video transcript in the background | Lead sees the status and result; failures show a retry button. Scanned PDFs with no text are flagged | V1 |
-| FR-PUB-01 | Lesson versions move through Draft, In review, Published, Archived | Learners never see unpublished content; editing a published lesson creates a new draft | V1 |
+| FR-PUB-01 | Lesson versions move through Draft, In review, Published, Archived | Learners never see unpublished lesson versions; editing a published lesson creates a new draft | V1 |
 | FR-PUB-02 | Publishing needs a ready video (if present), checked transcript, and a title | Publisher and time are recorded | V1 |
 
 ### Learning and progress
@@ -216,7 +217,7 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 
 ### Publishing flow (team lead)
 
-1. Upload the course's SOPs on the course page; create a lesson and upload the video and screenshots.
+1. Upload the course's SOPs on the course page (they need no review); create a lesson and upload the video and screenshots.
 2. Wait for processing, then correct internal terms in the transcript.
 3. In V2, review screenshot descriptions and checkpoint questions.
 4. Submit for review, check the preview and publish.
