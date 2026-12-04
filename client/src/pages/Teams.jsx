@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import Dialog from '../components/Dialog.jsx';
@@ -201,9 +202,14 @@ function TeamCard({ team, isAdmin, onEdit, onMembers }) {
         <Icon name={team.locked ? 'lock' : 'lock_open'} className="!text-lg text-ink-soft" />
         <span>
           <strong>{team.locked ? 'Locked' : 'Open'}</strong>
-          {team.locked && <span className="block text-ink-soft">Training for this team is not open to you yet</span>}
+          {team.locked && <span className="block text-ink-soft">Training for this team is open to its members</span>}
         </span>
       </p>
+      {!team.locked && (
+        <Link to={`/courses?team=${team.id}`} className={`${primaryButton} mt-4 self-start`}>
+          Access Learning Portal<span className="sr-only">: {team.name}</span>
+        </Link>
+      )}
       {isAdmin && (
         <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
           <button type="button" onClick={onEdit} className={smallButton}>
@@ -221,6 +227,7 @@ function TeamCard({ team, isAdmin, onEdit, onMembers }) {
 export default function Teams() {
   const { user } = useAuth();
   const isAdmin = user.role === 'admin';
+  const isLearner = user.role === 'learner'; // the server sends a learner their own teams only
   const [teams, setTeams] = useState(null);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState(null); // { kind: 'form' | 'members', team? }
@@ -260,8 +267,8 @@ export default function Teams() {
   else if (teams.length === 0) {
     body = (
       <EmptyState
-        title="No teams yet"
-        text={isAdmin ? undefined : 'An administrator creates teams.'}
+        title={isLearner ? 'You are not on a team yet' : 'No teams yet'}
+        text={isAdmin ? undefined : isLearner ? 'An administrator adds you to your team.' : 'An administrator creates teams.'}
         action={isAdmin ? newButton : undefined}
       />
     );
@@ -286,7 +293,7 @@ export default function Teams() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="max-w-2xl">
           <h1 ref={heading} tabIndex={-1} className="text-3xl font-bold tracking-tight focus:outline-none">Teams</h1>
-          <p className="mt-1 text-ink-soft">Departments, the people who lead them and whether training for each is open to you.</p>
+          <p className="mt-1 text-ink-soft">{isLearner ? 'The teams you belong to.' : 'Departments, the people who lead them and whether training for each is open to you.'}</p>
         </div>
         {isAdmin && teams?.length > 0 && newButton}
       </div>
