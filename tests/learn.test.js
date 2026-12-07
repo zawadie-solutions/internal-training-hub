@@ -95,9 +95,10 @@ describe('who can open a course (S5)', () => {
   test('a member sees the team\'s published courses with published lessons only', async () => {
     const list = await learner.get(url.courses);
     expect(list.status).toBe(200);
-    expect(list.body.courses).toEqual([expect.objectContaining({ id: courseId, title: 'Pre-Setup basics', teamId: w.teamA.id, lessonCount: 1 })]);
+    // A lesson with neither video nor SOP counts as complete (G6).
+    expect(list.body.courses).toEqual([expect.objectContaining({ id: courseId, title: 'Pre-Setup basics', teamId: w.teamA.id, lessonCount: 1, progress: { completed: 1, total: 1, percent: 100 } })]);
     const course = await learner.get(url.course());
-    expect(course.body.lessons).toEqual([{ id: published.lessonId, title: 'Published lesson', isRequired: true }]);
+    expect(course.body.lessons).toEqual([{ id: published.lessonId, title: 'Published lesson', isRequired: true, status: 'completed' }]);
     expect(course.text).not.toContain('Secret draft');
   });
 
@@ -179,7 +180,7 @@ describe('the lesson (FR-LRN-01, FR-PUB-01)', () => {
     const draft = (await leadA.post(`/api/lessons/${published.lessonId}/versions`, {})).body.version.id;
     await q("UPDATE lesson_versions SET title = 'Unpublished rewrite' WHERE id = ?", [draft]);
     const res = await learner.get(url.lesson());
-    expect(res.body.lesson).toEqual({ id: published.lessonId, title: 'Published lesson', summary: '', video: null });
+    expect(res.body.lesson).toEqual({ id: published.lessonId, title: 'Published lesson', summary: '', video: null, completed: false });
     expect(res.body.sops.map((m) => m.id)).toEqual([courseSop, lessonSop]);
     expect(res.body.screenshots.map((m) => m.id)).toEqual([shot]);
     expect(res.body.lessons.map((l) => l.id)).toEqual([published.lessonId]);
@@ -198,8 +199,9 @@ describe('the lesson (FR-LRN-01, FR-PUB-01)', () => {
     expect(course.sops.map((m) => m.id)).toEqual([courseSop]);
     expect(lesson.sops.map((m) => m.id)).toEqual([courseSop, lessonSop]);
     expect(lesson.screenshots.map((m) => m.id)).toEqual([shot]);
-    for (const file of [...course.sops, ...lesson.sops, ...lesson.screenshots]) expect(Object.keys(file).sort()).toEqual(keys);
-    expect(course.sops[0]).toEqual({ id: courseSop, type: 'sop', originalName: 'course.txt', mime: 'text/plain', size: 7, caption: 'cap' });
+    for (const file of [...course.sops, ...lesson.sops]) expect(Object.keys(file).sort()).toEqual([...keys, 'read'].sort());
+    for (const file of lesson.screenshots) expect(Object.keys(file).sort()).toEqual(keys);
+    expect(course.sops[0]).toEqual({ id: courseSop, type: 'sop', originalName: 'course.txt', mime: 'text/plain', size: 7, caption: 'cap', read: false });
   });
 
   test('downloads: published and course files only, and only for people who can open the course', async () => {
@@ -256,7 +258,7 @@ describe('playback (spec section 8)', () => {
     await video(published.versionId, 'pb_live');
     const draft = (await leadA.post(`/api/lessons/${published.lessonId}/versions`, {})).body.version.id;
     await q("UPDATE videos SET mux_playback_id = 'pb_draft' WHERE lesson_version_id = ?", [draft]);
-    expect((await learner.get(url.lesson())).body.lesson.video).toEqual({ ready: true });
+    expect((await learner.get(url.lesson())).body.lesson.video).toEqual({ ready: true, percent: 0, resumeAt: 0, threshold: 90 });
     const res = await learner.get(`${url.playback()}?versionId=${draft}`);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ versionId: published.versionId, playbackId: 'pb_live' });

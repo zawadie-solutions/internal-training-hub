@@ -35,8 +35,9 @@ export async function courseStates(db, userId, courseId, threshold) {
     const hasVideo = row.mux_asset_id !== null;
     const videoPercent = hasVideo ? Number(row.percent ?? 0) : null;
     const meets = (!hasVideo || videoPercent >= threshold) && sopsRead === own.length;
-    const done = Number(row.recorded) === 1 || meets;
-    states.set(row.id, { completed: done, meets, versionId: row.version_id, videoPercent, sopsRead, sopsTotal: own.length });
+    const recorded = Number(row.recorded) === 1;
+    const done = recorded || meets;
+    states.set(row.id, { completed: done, recorded, meets, versionId: row.version_id, videoPercent, sopsRead, sopsTotal: own.length });
     if (row.is_required) {
       total += 1;
       if (done) completed += 1;
@@ -49,11 +50,13 @@ export async function courseStates(db, userId, courseId, threshold) {
  * Keeps every lesson that meets the conditions now, so that a later change to the material does not undo it (G2).
  * A lesson with neither video nor SOP counts as complete (G6) but is not kept: the person did nothing there, and it
  * is usually only empty while a lead is replacing its SOP. Returns the states it worked from.
+ * The learner pages call this too, because a lesson can come to meet the conditions without a report from the person
+ * (published after its SOP was read). The caller must have checked that this person can open the course.
  */
 export async function recordCompletions(db, userId, courseId, threshold) {
   const states = await courseStates(db, userId, courseId, threshold);
   for (const [lessonId, state] of states.lessons) {
-    if (!state.meets || (state.videoPercent === null && state.sopsTotal === 0)) continue;
+    if (state.recorded || !state.meets || (state.videoPercent === null && state.sopsTotal === 0)) continue;
     await db.query('INSERT IGNORE INTO lesson_progress (user_id, lesson_id, lesson_version_id) VALUES (?, ?, ?)', [userId, lessonId, state.versionId]);
   }
   return states;

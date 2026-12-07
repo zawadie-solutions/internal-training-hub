@@ -255,6 +255,95 @@ describe('SOPs marked as read (FR-PRG-02, G2)', () => {
   });
 });
 
+describe('the same figures on every screen (FR-PRG-03, FR-LRN-01)', () => {
+  const get = async (url) => (await learner.get(url)).body;
+
+  test('courses, course and lesson agree, counting required lessons only', async () => {
+    const second = await publishedLesson('Second');
+    const optional = await publishedLesson('Optional');
+    await q('UPDATE lessons SET is_required = 0 WHERE id = ?', [optional.lessonId]);
+    await video(lesson.versionId);
+    await video(second.versionId, 'as_2');
+    await video(optional.versionId, 'as_3');          // without anything to do it would count as complete (G6)
+    await watch([[0, 40]], 40);
+    await age(60);
+    await watch([[40, 92]], 92);
+    await watch([[0, 20]], 20, second);
+
+    const expected = { completed: 1, total: 2, percent: 50 };
+    expect((await get('/api/learn/courses')).courses[0].progress).toEqual(expected);
+    const course = await get(`/api/learn/courses/${courseId}`);
+    expect(course.course.progress).toEqual(expected);
+    expect(course.lessons.map((l) => l.status)).toEqual(['completed', 'in_progress', 'not_started']);
+    const page = await get(`/api/learn/lessons/${second.lessonId}`);
+    expect(page.course.progress).toEqual(expected);
+    expect(page.lessons.map((l) => l.status)).toEqual(['completed', 'in_progress', 'not_started']);
+    expect(page.lesson).toMatchObject({ completed: false, video: { ready: true, percent: 20, resumeAt: 20, threshold: 90 } });
+  });
+
+  test('SOPs say whether they were read; another person\'s progress is never shown', async () => {
+    const id = await sop('course_id', courseId);
+    expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).sops[0].read).toBe(false);
+    await q('INSERT INTO material_reads (user_id, stored_name) SELECT ?, stored_name FROM materials WHERE id = ?', [w.leadA.id, id]);
+    expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).sops[0].read).toBe(false);
+    await read(id);
+    expect((await get(`/api/learn/courses/${courseId}`)).sops[0].read).toBe(true);
+  });
+
+  test('a position at the very end resumes from the start', async () => {
+    await video(lesson.versionId);
+    await watch([[0, 30]], 100);
+    expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).lesson.video.resumeAt).toBe(0);
+  });
+});
+
+describe('completions met on reading a learner page are kept (FR-PRG-02, G2)', () => {
+  const pages = {
+    'the course list': () => '/api/learn/courses',
+    'the course page': () => `/api/learn/courses/${courseId}`,
+    'the lesson page': () => `/api/learn/lessons/${lesson.lessonId}`,   // any lesson of the course
+  };
+  const readBy = (user, materialId) =>
+    q('INSERT INTO material_reads (user_id, stored_name) SELECT ?, stored_name FROM materials WHERE id = ?', [user.id, materialId]);
+  const kept = (user) => q('SELECT lesson_id, lesson_version_id FROM lesson_progress WHERE user_id = ?', [user.id]);
+
+  test.each(Object.keys(pages))('a lesson published after its SOP was read is kept by %s, and survives a new SOP', async (name) => {
+    const old = await sop('course_id', courseId);
+    await read(old);
+    const later = await publishedLesson('Later');
+    expect(await completions(later)).toBe(0);
+    expect((await learner.get(pages[name]())).status).toBe(200);
+    expect(await completions(later)).toBe(1);
+
+    await q('DELETE FROM materials WHERE id = ?', [old]);
+    await sop('course_id', courseId);
+    const course = (await learner.get(`/api/learn/courses/${courseId}`)).body;
+    expect(course.lessons.map((l) => l.status)).toEqual(['completed', 'completed']);
+    expect(course.course.progress).toEqual({ completed: 2, total: 2, percent: 100 });
+    expect(course.sops[0].read).toBe(false);
+  });
+
+  test('nothing is kept for a person who cannot open the course', async () => {
+    const id = await sop('course_id', courseId);
+    await readBy(w.leadB, id);                                       // they meet the conditions, but not the access rule
+    expect((await leadB.get('/api/learn/courses')).body.courses).toEqual([]);
+    expect((await leadB.get(`/api/learn/courses/${courseId}`)).status).toBe(404);
+    expect((await leadB.get(`/api/learn/lessons/${lesson.lessonId}`)).status).toBe(404);
+    expect(await q('SELECT * FROM lesson_progress')).toHaveLength(0);
+  });
+
+  test('only the signed-in person is recorded, and never a lesson with nothing to do (G6)', async () => {
+    await learner.get(`/api/learn/courses/${courseId}`);              // the lesson is empty: shown complete, not kept
+    expect(await q('SELECT * FROM lesson_progress')).toHaveLength(0);
+    const id = await sop('course_id', courseId);
+    await readBy(w.leadA, id);
+    await readBy(w.learner, id);
+    await learner.get(`/api/learn/courses/${courseId}`);
+    expect(await kept(w.learner)).toEqual([{ lesson_id: lesson.lessonId, lesson_version_id: lesson.versionId }]);
+    expect(await kept(w.leadA)).toHaveLength(0);
+  });
+});
+
 describe('course progress (FR-PRG-03)', () => {
   test('completed required lessons over required lessons; optional and draft lessons are left out', async () => {
     const second = await publishedLesson('Second');
