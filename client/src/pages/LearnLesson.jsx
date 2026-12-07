@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
@@ -7,9 +7,39 @@ import { ScreenshotList, SopList } from '../components/lesson/MaterialLists.jsx'
 import PlayerArea from '../components/lesson/PlayerArea.jsx';
 import { card } from '../components/ui.js';
 import { useLearnPage } from '../useLearnPage.js';
+import { useWatchReporting } from '../useWatchReporting.js';
 
 const fileHref = (id) => `/api/learn/materials/${id}/download`;
 const crumbLink = 'min-w-0 break-words font-semibold text-primary underline-offset-2 hover:underline';
+
+/**
+ * The video, recording what is watched and starting where the person stopped (FR-PRG-01, FR-LRN-01).
+ * Key it by lesson: the record belongs to one lesson.
+ */
+function WatchedVideo({ lesson }) {
+  const { ready, threshold, resumeAt } = lesson.video;
+  const [progress, setProgress] = useState({ percent: lesson.video.percent, completed: lesson.completed });
+  const [completedBefore] = useState(lesson.completed);
+  const events = useWatchReporting(lesson.id, (result) => setProgress((old) => ({
+    percent: Math.max(old.percent, result.percent),
+    completed: old.completed || result.completed,
+  })));
+  const justCompleted = progress.completed && !completedBefore;
+
+  return (
+    <div className="space-y-2">
+      <PlayerArea path={`/learn/lessons/${lesson.id}/playback`} ready={ready} title={lesson.title} startTime={resumeAt} events={events}
+        notReadyText="This video is not available yet. Tell your team lead if it stays like this." />
+      {ready && (
+        <p className="text-sm text-ink-soft">
+          {progress.percent >= threshold ? 'Video watched.' : `Watched ${progress.percent}%. ${threshold}% is needed.`}
+        </p>
+      )}
+      {/* Always in the page, so that screen readers hear the text when it arrives. */}
+      <p role="status" className={justCompleted ? 'font-bold' : 'sr-only'}>{justCompleted ? 'Lesson completed' : ''}</p>
+    </div>
+  );
+}
 
 /** The published version of a lesson, with the course's lesson list beside it (FR-LRN-01, FR-PUB-01). */
 export default function LearnLesson() {
@@ -41,11 +71,8 @@ export default function LearnLesson() {
       <h1 ref={heading} tabIndex={-1} className="break-words text-3xl font-bold tracking-tight focus:outline-none">{lesson.title}</h1>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="min-w-0 space-y-6">
-          {lesson.video && (
-            // Keyed by lesson, so a player and its tokens are never carried over to another lesson.
-            <PlayerArea key={lesson.id} path={`/learn/lessons/${lesson.id}/playback`} ready={lesson.video.ready} title={lesson.title}
-              notReadyText="This video is not available yet. Tell your team lead if it stays like this." />
-          )}
+          {/* Keyed by lesson, so a player, its tokens and its record are never carried over to another lesson. */}
+          {lesson.video && <WatchedVideo key={lesson.id} lesson={lesson} />}
           {lesson.video && <LearnerTranscript key={lesson.id} path={`/learn/lessons/${lesson.id}/transcript`} />}
           {lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
           <SopList sops={sops} href={fileHref} />

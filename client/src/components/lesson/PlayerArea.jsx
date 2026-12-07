@@ -11,10 +11,11 @@ const MAX_REFRESHES = 3;
 const TOKEN_ERRORS = [2403201, 2412202, 2403210, 2403221, 2403222, 2403232];
 
 /** Asks `path` for signed tokens when it opens, and again if the player reports a token error. */
-export default function PlayerArea({ path, ready, title, notReadyText }) {
+export default function PlayerArea({ path, ready, title, notReadyText, startTime, events }) {
   const [state, setState] = useState({ phase: ready ? 'loading' : 'none' }); // loading | ok | notice | error | none
   const refreshes = useRef(0);
   const seq = useRef(0);
+  const [stoppedAt, setStoppedAt] = useState(null);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -42,6 +43,9 @@ export default function PlayerArea({ path, ready, title, notReadyText }) {
     if (!TOKEN_ERRORS.includes(error?.muxCode)) return;
     if (refreshes.current >= MAX_REFRESHES) return;
     refreshes.current += 1;
+    // If fresh tokens make the player load the video again, it must start where it was, not at the old resume point.
+    const at = event.target?.currentTime;
+    if (at > 0) setStoppedAt(at);
     load();
   }
 
@@ -52,7 +56,8 @@ export default function PlayerArea({ path, ready, title, notReadyText }) {
   if (state.phase !== 'ok') return null;
   return (
     <Suspense fallback={<Loading label="Loading the player…" />}>
-      <LessonPlayer playback={state.playback} title={title} onError={onPlayerError} onPlaying={() => { refreshes.current = 0; }} />
+      <LessonPlayer playback={state.playback} title={title} startTime={stoppedAt ?? startTime} events={events}
+        onError={onPlayerError} onPlaying={() => { refreshes.current = 0; }} />
     </Suspense>
   );
 }
