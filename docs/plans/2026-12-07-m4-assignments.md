@@ -34,9 +34,11 @@
 | L5 | One direct assignment per person and course, and one holding per person and bundle. Assigning again changes the due date. Applying a bundle to a team never changes an existing due date. | FR-ASN-02 |
 | L6 | The earliest due date from any route applies. A course is overdue from the day after that date (UTC) while a required lesson is not complete. | Spec section 10; developer approved |
 | L7 | Applying a bundle reaches the team's current members only. | Developer approved |
-| L8 | Training stays with a person who later leaves the team, until someone removes it. | This plan |
+| L8 | Training stays with a person who leaves a team. The old team's leads can no longer change it; admins can. | Developer, 7 December |
 | L9 | A course with nothing published can be assigned by those who may; it appears once a lesson is published. Removing a course from a bundle, or deleting a bundle, ends access through it; progress is kept. | Developer approved |
-| L10 | Not in this slice: dashboard, analytics, reminder or notification emails. | Developer approved |
+| L10 | Not in this slice: dashboard, analytics, assignment or reminder emails. | Developer approved |
+| L11 | When a team is left with no lead (a lead is deactivated, removed from the team or stops being its lead), its courses stay with the team, active admins are emailed, and the Teams screen shows that it has no lead until an admin appoints one. A lead who is only invited still counts as a lead. | Developer, 7 December (the invited-lead rule is this plan's) |
+| L12 | A departing lead's team bundles and assignments stay in place. The team's other leads manage them; with none, admins do. | Developer, 7 December |
 
 ## File Structure
 
@@ -603,10 +605,66 @@ Follow the patterns in `People.jsx` (tables and cards, dialogs, notices, focus),
 
 ---
 
-### Task 7: Documents and whole-slice check
+### Task 7: Handing over a team that is left without a lead (L11, L12)
+
+**Files:** Create `server/services/handover.js`, `tests/handover.test.js`. Modify `server/routes/users.js` (PATCH, deactivate), `server/routes/teams.js` (`PUT /:id/members`), `server/handlers/sendEmail.js`, `client/src/pages/Teams.jsx`.
+
+**Interfaces produced:** `withHandover(tx, teamIds, actorId, change) -> Promise`; email job `{ kind: 'handover', userId, teamId }`.
+
+- [ ] **Step 1: Failing tests** `tests/handover.test.js` (use `seedWorld`, `createUser`, `addMember`, `signedIn`, `queuedEmails`):
+  - each of these, done to a team's only lead, queues one `handover` email per active admin and one `team.no_lead` audit entry: deactivating the person; removing them from the team (both through `PATCH /api/users/:id` and `PUT /api/teams/:id/members`); keeping them as a member but not lead; changing their role to learner.
+  - nothing is queued when another active or invited lead remains, when the person led no team, when the team had no lead before the change, or when the change is refused.
+  - a lead of two teams who is deactivated: one set of emails for each team left without a lead.
+  - the team's courses, bundles and the assignments that lead made are unchanged afterwards; a second lead of the team can change and remove those assignments and edit the team bundle (L12); the former lead gets 403 or 404 on all of them.
+  - the email is sent only if the person is still an active admin and the team still has no lead; it names the team and links to `/teams`.
+- [ ] **Step 2:** run — FAIL.
+- [ ] **Step 3:** `server/services/handover.js`
+
+```js
+import { enqueue } from '../jobs.js';
+import { audit } from './audit.js';
+
+/** A team_lead who leads the team and is active, or invited and on the way (L11). */
+export async function hasLead(db, teamId) {
+  const [{ leads }] = await db.query(
+    `SELECT COUNT(*) AS leads FROM team_members tm JOIN users u ON u.id = tm.user_id
+     WHERE tm.team_id = ? AND tm.is_lead = 1 AND u.role = 'team_lead' AND u.status IN ('active', 'invited')`, [teamId]);
+  return Number(leads) > 0;
+}
+
+/**
+ * Runs `change` inside the caller's transaction. Every team in teamIds that had a lead before it and has none
+ * after it is audited and every active admin is told. Nothing else moves: courses, bundles and assignments stay.
+ */
+export async function withHandover(tx, teamIds, actorId, change) {
+  const led = [];
+  for (const teamId of [...new Set(teamIds)]) if (await hasLead(tx, teamId)) led.push(teamId);
+  const result = await change();
+  for (const teamId of led) {
+    if (await hasLead(tx, teamId)) continue;
+    const admins = await tx.query("SELECT id FROM users WHERE role = 'admin' AND status = 'active' ORDER BY id");
+    for (const admin of admins) await enqueue(tx, 'send_email', { kind: 'handover', userId: admin.id, teamId });
+    await audit(tx, actorId, 'team.no_lead', 'team', teamId);
+  }
+  return result;
+}
+```
+
+In the three routes wrap the existing statements of their transaction. For one person (`PATCH`, deactivate) `teamIds` is `SELECT team_id FROM team_members WHERE user_id = ? AND is_lead = 1`, read inside the transaction before the change; for the members route it is `[req.teamId]`.
+
+In `sendEmail.js` handle `kind === 'handover'`: send only to a user who is an active admin, and only while `hasLead` is false for the team and the team exists. Subject "A team has no lead". Text: the team's name; "Its courses, bundles and assignments are unchanged. Appoint a new lead under Teams, Manage members:" and `${config.appUrl}/teams`.
+
+- [ ] **Step 4:** On the Teams screen, for admins only, a team with no lead and no invited lead shows "No lead: appoint one under Manage members" in the warning colours with an icon (others keep "No lead yet").
+- [ ] **Step 5:** `npm test`, build to scratch; `git commit -m "M4: admins are told when a team is left without a lead (FR-ADM-01, FR-TEAM-01)"`
+
+---
+
+### Task 8: Documents and whole-slice check
 
 - [ ] **Spec** `docs/requirements.md`: section 4 row "Manage bundles and assign training" → Admin "Yes", Team lead "Members of own teams; own teams' bundles", Learner "No"; FR-ASN-01 starts "Admin or team lead assigns or removes…" and says leads are limited to their members and cannot change an admin's assignment; FR-ASN-02 adds who may apply; section 7 adds the screen `Assignments | /assignments | Lead, admin | Assign training, bundles | V1` and removes "assignments, bundles" from the People row; section 10 rows gain `by_admin` and `bundles.team_id`; section 11 access for `/api/assignments`, `/api/bundles` → "Admin; leads for their teams"; section 15 "Can team leads assign training?" → "Yes (developer decision, 7 December 2026)". List every changed sentence in the report.
-- [ ] **Roadmap** (slice 3, L1 to L10; tasks 4.1 to 4.3 done; new migrations start at 008), **README** and **CLAUDE.md** (the access rule, who may assign, `server/services/assignments.js`).
+- [ ] **Spec** also: a new requirement `FR-TEAM-02 | When a team is left without a lead, admins are emailed and the team shows it until a lead is appointed | Courses, bundles and assignments stay with the team | V1`.
+- [ ] **README** progress rows 10 to 12 of the Mux check: record "developer reports progress works" dated 7 December 2026, without claiming a step the developer did not name.
+- [ ] **Roadmap** (slice 3, L1 to L12; tasks 4.1 to 4.3 done; new migrations start at 008), **README** and **CLAUDE.md** (the access rule, who may assign, `server/services/assignments.js`).
 - [ ] `npm test`; build to scratch.
 - [ ] **Browser check** (throwaway database, own settings file, port 3200, removed afterwards): a lead assigns another team's published course to a member with yesterday's date; the member sees it as overdue and can open it; the lead removes it and it disappears; a bundle applied to the team reaches each member once; an admin invites a person with training. Say what was not checked.
 - [ ] `git commit -m "M4: spec, roadmap and docs for assignments and bundles (FR-ASN-01, FR-ASN-02, FR-ADM-02)"`
