@@ -162,6 +162,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | FR-DOC-03 | System extracts SOP text and the video transcript in the background | Lead sees the status and result; failures show a retry button. Scanned PDFs with no text are flagged | V1 |
 | FR-PUB-01 | Lesson versions move through Draft, In review, Published, Archived | Learners never see unpublished lesson versions; editing a published lesson creates a new draft | V1 |
 | FR-PUB-02 | Publishing needs a ready video (if present), checked transcript, and a title | Publisher and time are recorded | V1 |
+| FR-PUB-04 | A reviewer can return a version to draft with a comment, and reviewers are emailed when a version is submitted | Leads and admins see the comment on the draft until it is resubmitted; learners never do. Active admins and the team's leads are emailed, not the submitter | V1 |
 
 ### Learning and progress
 
@@ -360,6 +361,7 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `lesson_progress` | user\_id, lesson\_version\_id, sops\_read\_at, quiz\_score, completed\_at | V1 |
 | `jobs` | type, payload, status, attempts, run\_after, locked\_at, locked\_by, last\_error | V1 |
 | `webhook_events` | provider, event\_id (unique), received\_at | V1 |
+| `review_notes` | lesson\_version\_id (unique), comment, created\_by, created\_at | V1 |
 | `audit_log` | actor\_id, action, target\_type, target\_id, details | V1 |
 | `questions` | lesson\_version\_id, video\_seconds, text, expected\_answer, source\_ids, status, approved\_by | V2 |
 | `question_attempts` | question\_id, user\_id, answer, verdict, feedback | V2 |

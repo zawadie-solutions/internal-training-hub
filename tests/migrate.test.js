@@ -11,7 +11,7 @@ afterAll(async () => { await scratch?.drop(); });
 
 describe('migrations (spec sections 10 and 13)', () => {
   test('apply once and are safe to run again', async () => {
-    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql', '002_accounts.sql', '003_content.sql', '004_course_materials.sql']);
+    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql', '002_accounts.sql', '003_content.sql', '004_course_materials.sql', '005_review_notes.sql']);
     expect(await migrate(scratch.db)).toEqual([]);
   });
 
@@ -22,7 +22,7 @@ describe('migrations (spec sections 10 and 13)', () => {
     );
     expect(rows.map((r) => r.table_name).sort()).toEqual([
       'audit_log', 'auth_tokens', 'courses', 'jobs', 'lesson_versions', 'lessons', 'material_chunks', 'materials',
-      'rate_limits', 'schema_migrations', 'sessions', 'team_members', 'teams', 'transcript_segments', 'users',
+      'rate_limits', 'review_notes', 'schema_migrations', 'sessions', 'team_members', 'teams', 'transcript_segments', 'users',
       'videos', 'webhook_events', 'worker_runs',
     ]);
     for (const row of rows) {

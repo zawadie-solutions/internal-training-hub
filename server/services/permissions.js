@@ -20,6 +20,16 @@ export async function leadsTeam(db, userId, teamId) {
   return rows.length > 0;
 }
 
+/** The active people who may review a version of this team's lesson: admins and the team's leads, except one person. */
+export async function reviewerIds(db, teamId, exceptUserId) {
+  const rows = await db.query(
+    `SELECT u.id FROM users u WHERE u.status = 'active' AND u.id <> ?
+       AND (u.role = 'admin' OR (u.role = 'team_lead'
+         AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = u.id AND tm.team_id = ? AND tm.is_lead = 1)))
+     ORDER BY u.id`, [exceptUserId, teamId]);
+  return rows.map((row) => row.id);
+}
+
 /** The teams whose content this person may create and change (spec section 4: admin all, lead own teams). */
 export async function manageableTeamIds(db, user) {
   if (user.role === 'admin') return (await db.query('SELECT id FROM teams ORDER BY id')).map((row) => row.id);
