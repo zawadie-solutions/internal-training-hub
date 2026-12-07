@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
-import { learnCourse, learnLesson, openCourses, openLesson, openMaterial } from '../services/learning.js';
+import { learnCourse, learnLesson, learnTranscript, openCourses, openLesson, openMaterial } from '../services/learning.js';
 import { sendMaterial } from '../services/materialFiles.js';
 import { sendPlayback } from '../services/playbackTokens.js';
 
@@ -14,6 +14,8 @@ export function learnRouter({ db, config, video }) {
   router.get('/courses', async (req, res) => res.json({ courses: await openCourses(db, req.auth.user) }));
   router.get('/courses/:id', async (req, res) => answer(res, await learnCourse(db, req.auth.user, req.params.id)));
   router.get('/lessons/:id', async (req, res) => answer(res, await learnLesson(db, req.auth.user, req.params.id)));
+
+  router.get('/lessons/:id/transcript', async (req, res) => answer(res, await learnTranscript(db, req.auth.user, req.params.id)));
 
   router.get('/lessons/:id/playback', async (req, res) => {
     const lesson = await openLesson(db, req.auth.user, req.params.id);

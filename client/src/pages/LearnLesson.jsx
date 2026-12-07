@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
+import LearnerTranscript from '../components/lesson/LearnerTranscript.jsx';
 import { ScreenshotList, SopList } from '../components/lesson/MaterialLists.jsx';
 import PlayerArea from '../components/lesson/PlayerArea.jsx';
 import { card } from '../components/ui.js';
@@ -45,6 +46,7 @@ export default function LearnLesson() {
             <PlayerArea key={lesson.id} path={`/learn/lessons/${lesson.id}/playback`} ready={lesson.video.ready} title={lesson.title}
               notReadyText="This video is not available yet. Tell your team lead if it stays like this." />
           )}
+          {lesson.video && <LearnerTranscript key={lesson.id} path={`/learn/lessons/${lesson.id}/transcript`} />}
           {lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
           <SopList sops={sops} href={fileHref} />
           <ScreenshotList shots={screenshots} href={fileHref} />

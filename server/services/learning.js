@@ -80,6 +80,16 @@ export async function learnLesson(db, user, rawId) {
   };
 }
 
+/** The transcript of the published version's video (empty without one), or null if this person cannot open the lesson. */
+export async function learnTranscript(db, user, rawId) {
+  const row = await openLesson(db, user, rawId);
+  if (!row) return null;
+  const segments = await db.query(
+    `SELECT s.start_ms, s.text FROM transcript_segments s JOIN videos v ON v.id = s.video_id
+     WHERE v.lesson_version_id = ? ORDER BY s.position, s.id`, [row.version_id]);
+  return { segments: segments.map((s) => ({ startMs: s.start_ms, text: s.text })) };
+}
+
 /** The material row if this person may download it: a course SOP of an open course, or a file of a published version. */
 export async function openMaterial(db, user, rawId) {
   const id = toId(rawId);

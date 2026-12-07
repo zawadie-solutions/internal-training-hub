@@ -167,7 +167,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
-| FR-LRN-01 | Lesson page shows player, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
+| FR-LRN-01 | Lesson page shows player, a button that opens the video's transcript, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
 | FR-PRG-01 | Track unique video segments watched, not only the furthest point | Skipping to the end does not complete the lesson | V1 |
 | FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists | V1, V2 |
 | FR-PRG-03 | Course progress is completed required lessons divided by required lessons | Same figure on every screen | V1 |
@@ -389,7 +389,7 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | `/api/videos` | create upload, status, delete, edit transcript | Lead, admin |
 | `/api/materials` | upload, download, caption, approve, delete | Download by permission; changes by lead, admin |
 | `/api/lessons/:id/playback` | signed playback tokens | By permission |
-| `/api/learn` | courses, course, lesson, playback, download | Signed in, content the person may open |
+| `/api/learn` | courses, course, lesson, transcript, playback, download | Signed in, content the person may open |
 | `/api/progress` | save watched ranges, mark SOP read, reports, CSV | By permission |
 | `/api/assignments`, `/api/bundles` | manage | Admin |
 | `/api/coach` (V2) | questions, ask, answer checkpoint, escalate, reply | By permission |

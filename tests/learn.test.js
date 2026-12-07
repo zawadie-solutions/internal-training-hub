@@ -54,6 +54,43 @@ const url = {
   file: (id) => `/api/learn/materials/${id}/download`,
 };
 
+describe('transcript for learners (FR-LRN-01)', () => {
+  const transcript = (id = published.lessonId) => `/api/learn/lessons/${id}/transcript`;
+  const addTranscript = async (versionId, name, lines) => {
+    const { insertId } = await video(versionId, name);
+    for (const [i, text] of lines.entries()) {
+      await q('INSERT INTO transcript_segments (video_id, position, start_ms, end_ms, text) VALUES (?, ?, ?, ?, ?)', [insertId, i + 1, i * 4000, i * 4000 + 3000, text]);
+    }
+  };
+
+  test('a team member reads the published transcript in order, with start times only', async () => {
+    await addTranscript(published.versionId, 'pb_t', ['Open the file.', 'Check the name.']);
+    const res = await learner.get(transcript());
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ segments: [{ startMs: 0, text: 'Open the file.' }, { startMs: 4000, text: 'Check the name.' }] });
+  });
+
+  test('never the draft transcript, and nothing for a draft-only lesson', async () => {
+    await addTranscript(published.versionId, 'pb_t', ['Published words.']);
+    await addTranscript(draftOnly.versionId, 'pb_d', ['Unpublished words.']);
+    const draft = (await leadA.post(`/api/lessons/${published.lessonId}/versions`, {})).body.version.id;
+    await q("UPDATE transcript_segments s JOIN videos v ON v.id = s.video_id SET s.text = 'Draft correction.' WHERE v.lesson_version_id = ?", [draft]);
+    const res = await learner.get(transcript());
+    expect(res.body.segments.map((s) => s.text)).toEqual(['Published words.']);
+    expect((await learner.get(transcript(draftOnly.lessonId))).status).toBe(404);
+  });
+
+  test('other teams and people without a team get 404, signed out 401', async () => {
+    await addTranscript(published.versionId, 'pb_t', ['Open the file.']);
+    for (const client of [leadB, outsider, teamless]) expect((await client.get(transcript())).status).toBe(404);
+    expect((await request(t.app).get(transcript())).status).toBe(401);
+  });
+
+  test('a lesson without a transcript answers an empty list', async () => {
+    expect((await learner.get(transcript())).body).toEqual({ segments: [] });
+  });
+});
+
 describe('who can open a course (S5)', () => {
   test('a member sees the team\'s published courses with published lessons only', async () => {
     const list = await learner.get(url.courses);
