@@ -36,7 +36,7 @@ Notes:
 - `npm run worker` must run (cron in production) for transcripts, document text extraction, `reconcile_videos` and the daily `cleanup`.
 - Mux Player is in maintenance mode (Mux recommends Video.js for new projects). The spec names Mux Player. React 19 is supported: the `peerDependencies` of `@mux/mux-player-react` and `@mux/mux-uploader-react` list `^19` (see their `package.json` in `node_modules`). It is used; switching later means changing one component.
 
-### Real Mux check (needs your Development environment; not done yet)
+### Real Mux check (needs your Development environment; partly done, see the table)
 Before you start: put the Development values in the git-ignored `.env` with `MUX_TEST_ASSETS=true`, run `npm run build`, `npm run dev:api` and, in a second window, `npm run worker` every few minutes (or whenever a step says "wait"). Forward webhooks with the Mux CLI as described in the Notes above (otherwise wait for `reconcile_videos`). Sign in as an admin or team lead. The lesson editor is: Media Hub, open a course, open a lesson. Record each answer in the table at the end of this list and then in the roadmap's section 2 list of unconfirmed items.
 
 1. In the lesson editor, Video tab, choose a short video file. Status moves Uploading, Processing, Ready. Does a test-asset direct upload work? If not, use a real short video.
@@ -51,15 +51,15 @@ Before you start: put the Development values in the git-ignored `.env` with `MUX
 
 | Step | Question | Answer (works / differs / fails) | Details (error text, status codes) | Date and who |
 |---|---|---|---|---|
-| 1 | Test-asset direct upload works? | | | |
+| 1 | Test-asset direct upload works? | works | Test upload gave a 10 second watermarked video. With `MUX_TEST_ASSETS=false` a 171 second video kept its length. | 7 December 2026, developer and Claude |
 | 2 | Webhook shapes match the fixtures? | | | |
-| 3 | Captions appear, transcript download works, stored-video cap and its error? | | | |
-| 4 | 403 for no, expired and wrong token; 200 with a fresh one; signed-only; RS256 signer accepted? | | | |
-| 5 | CSP violations still logged | | | |
+| 3 | Captions appear, transcript download works, stored-video cap and its error? | works (cap not checked) | Captions and signed transcript download work (47 segments for 171 seconds). Mux's Free Plan page states 10 stored videos. | 7 December 2026, developer and Claude |
+| 4 | 403 for no, expired and wrong token; 200 with a fresh one; signed-only; RS256 signer accepted? | works (expired token not checked) | No token 403, mismatched key ID 403, correct key 200, playback policy signed only. Our RS256 signer is accepted. | 7 December 2026, developer and Claude |
+| 5 | CSP violations still logged | as expected | Learner lesson page: inline style attributes and the blocked Google Cast script. The video played. | 7 December 2026, developer and Claude |
 | 6 | Resume after offline and after reload? | | | |
 | 7 | Asset deleted, shared asset kept? | | | |
 | 8 | 429 or plan error shown safely? | | | |
-| 9 | A team member who is a learner can play the published video? | | | |
+| 9 | A team member who is a learner can play the published video? | works | Checked with the 10 second test video in a headless browser. | 7 December 2026, developer and Claude |
 
 ## Deployment (Hostinger)
 - Node.js web app from this repository, Node 22, framework Express (or Other).
