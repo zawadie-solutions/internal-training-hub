@@ -90,12 +90,15 @@ export async function learnTranscript(db, user, rawId) {
   return { segments: segments.map((s) => ({ startMs: s.start_ms, text: s.text })) };
 }
 
-/** The material row if this person may download it: a course SOP of an open course, or a file of a published version. */
+/**
+ * The material row if this person may download it: a course SOP of an open course, or a file of a published version.
+ * open_course_id is the course it was opened through.
+ */
 export async function openMaterial(db, user, rawId) {
   const id = toId(rawId);
   if (!id) return null;
   const [row] = await db.query(
-    `SELECT m.* FROM materials m
+    `SELECT m.*, c.id AS open_course_id FROM materials m
      LEFT JOIN lesson_versions v ON v.id = m.lesson_version_id
      LEFT JOIN lessons l ON l.id = v.lesson_id
      JOIN courses c ON c.id = COALESCE(m.course_id, l.course_id)

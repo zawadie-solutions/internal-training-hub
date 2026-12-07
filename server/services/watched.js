@@ -28,5 +28,17 @@ export function cleanRanges(input, durationSeconds) {
 
 export const coveredSeconds = (ranges) => round(ranges.reduce((sum, [start, end]) => sum + (end - start), 0));
 
+const MARGIN = 10;
+
 /** Spec section 11: no faster than twice real time, with a small margin. */
-export const growthAllowed = (addedSeconds, elapsedSeconds) => addedSeconds <= 2 * elapsedSeconds + 10;
+export const growthAllowed = (addedSeconds, elapsedSeconds) => addedSeconds <= 2 * elapsedSeconds + MARGIN;
+
+/** The furthest back the elapsed time can be: the whole margin used and not yet made up. */
+export const MIN_ELAPSED_SECONDS = -MARGIN / 2;
+
+/**
+ * Real time still owed after an accepted report. The margin is not given again with every report: what was added
+ * beyond twice the elapsed time has to pass first, so growth stays within twice real time plus one margin.
+ */
+export const owedSeconds = (addedSeconds, elapsedSeconds) =>
+  Math.min(MARGIN / 2, Math.max(0, addedSeconds / 2 - elapsedSeconds));
