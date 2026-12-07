@@ -28,20 +28,34 @@ export async function assignablePerson(db, scope, rawId) {
   return row ?? null;
 }
 
-/** SQL for the courses in scope: an admin any active course; a lead published ones and their own teams'. */
+/**
+ * SQL about courses `c` for this scope. `seen`: the courses the person may be told of (admins all; leads their own
+ * teams' and any with a published lesson), archived or not. `where`: those that may be assigned, so active ones too.
+ * Both take `params`.
+ */
 export function courseScope(scope) {
   const published = `EXISTS (SELECT 1 FROM lessons l JOIN lesson_versions v ON v.id = l.published_version_id AND v.lesson_id = l.id AND v.status = 'published' WHERE l.course_id = c.id)`;
-  if (scope.isAdmin) return { where: "c.status = 'active'", params: [], published };
   const own = scope.teamIds.length ? `c.team_id IN (${marks(scope.teamIds)})` : '1 = 0';
-  return { where: `c.status = 'active' AND (${own} OR ${published})`, params: [...scope.teamIds], published };
+  const seen = scope.isAdmin ? '1 = 1' : `(${own} OR ${published})`;
+  return { where: `c.status = 'active' AND ${seen}`, seen, params: scope.isAdmin ? [] : [...scope.teamIds], published };
+}
+
+async function findCourse(db, rawId, condition, params) {
+  const id = toId(rawId);
+  if (!id) return null;
+  const [row] = await db.query(`SELECT c.id FROM courses c WHERE c.id = ? AND ${condition}`, [id, ...params]);
+  return row ?? null;
 }
 
 export async function assignableCourse(db, scope, rawId) {
-  const id = toId(rawId);
-  if (!id) return null;
   const { where, params } = courseScope(scope);
-  const [row] = await db.query(`SELECT c.id FROM courses c WHERE c.id = ? AND ${where}`, [id, ...params]);
-  return row ?? null;
+  return findCourse(db, rawId, where, params);
+}
+
+/** A course whose holdings this person may see and remove. It may be archived by now. */
+export async function visibleCourse(db, scope, rawId) {
+  const { seen, params } = courseScope(scope);
+  return findCourse(db, rawId, seen, params);
 }
 
 /** A bundle this person may see and assign: company-wide ones and their teams' (admins: all). */
@@ -54,8 +68,8 @@ export async function visibleBundle(db, scope, rawId) {
 }
 
 /*
- * Lock order for a change to training: the course or bundle row, then user rows in ascending id. No plain SELECT may
- * come before these locks in the transaction, or the holding read afterwards can be out of date.
+ * Lock order for a change to training: the course or bundle row, then user rows in ascending id. The holding itself is
+ * read with FOR UPDATE, so it is current whatever the transaction read before.
  */
 
 /** Before lockPerson when giving a course: saving into a course locks its row first, then touches its author's row. */
@@ -73,12 +87,16 @@ export async function lockPerson(tx, ...userIds) {
 /** Gives or changes a holding. `kind` is 'course' or 'bundle'. Call after lockPerson. */
 export async function setHolding(tx, kind, { scope, userId, targetId, dueDate, keepDate = false }) {
   const { table, column } = HOLDINGS[kind];
-  const [row] = await tx.query(`SELECT id, by_admin, revoked_at FROM ${table} WHERE user_id = ? AND ${column} = ?`, [userId, targetId]);
   const byAdmin = scope.isAdmin ? 1 : 0;
-  if (!row) {
+  // Insert first, read second. FOR UPDATE on a row that does not exist yet locks the gap it would go in, and two
+  // people giving training for the first time at the same moment then deadlock on their inserts.
+  try {
     await tx.query(`INSERT INTO ${table} (user_id, ${column}, due_date, by_admin, assigned_by) VALUES (?, ?, ?, ?, ?)`, [userId, targetId, dueDate, byAdmin, scope.userId]);
     return 'created';
+  } catch (err) {
+    if (err.code !== 'ER_DUP_ENTRY') throw err;
   }
+  const [row] = await tx.query(`SELECT id, by_admin, revoked_at FROM ${table} WHERE user_id = ? AND ${column} = ? FOR UPDATE`, [userId, targetId]);
   if (row.revoked_at === null) {
     if (row.by_admin && !scope.isAdmin) return 'locked';                  // L3
     if (keepDate) return 'kept';                                          // L5: applying a bundle never changes a date
@@ -90,7 +108,7 @@ export async function setHolding(tx, kind, { scope, userId, targetId, dueDate, k
 /** Ends a holding but keeps its row, and with it nothing of the person's progress is touched. Call after lockPerson. */
 export async function removeHolding(tx, kind, { scope, userId, targetId }) {
   const { table, column } = HOLDINGS[kind];
-  const [row] = await tx.query(`SELECT id, by_admin FROM ${table} WHERE user_id = ? AND ${column} = ? AND revoked_at IS NULL`, [userId, targetId]);
+  const [row] = await tx.query(`SELECT id, by_admin FROM ${table} WHERE user_id = ? AND ${column} = ? AND revoked_at IS NULL FOR UPDATE`, [userId, targetId]);
   if (!row) return 'none';
   if (row.by_admin && !scope.isAdmin) return 'locked';
   await tx.query(`UPDATE ${table} SET revoked_at = UTC_TIMESTAMP(3) WHERE id = ?`, [row.id]);

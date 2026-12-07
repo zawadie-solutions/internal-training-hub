@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { assignableCourse, assignablePerson, courseScope, lockCourse, lockPerson,parseDueDate, removeHolding, scopeFor, setHolding, visibleBundle } from '../services/assignments.js';
+import { assignableCourse, assignablePerson, courseScope, lockCourse, lockPerson, parseDueDate, removeHolding, scopeFor, setHolding, visibleBundle, visibleCourse } from '../services/assignments.js';
 import { audit } from '../services/audit.js';
 import { listBundles } from '../services/bundles.js';
-import { toId } from '../validate.js';
 
 const marks = (items) => items.map(() => '?').join(',');
 const LOCKED = 'An administrator assigned this, so only an administrator can change it.';
-const KINDS = [{ kind: 'course', path: 'courses', find: assignableCourse }, { kind: 'bundle', path: 'bundles', find: visibleBundle }];
+// find: what may be given. see: whose holding may be removed.
+const KINDS = [
+  { kind: 'course', path: 'courses', find: assignableCourse, see: visibleCourse },
+  { kind: 'bundle', path: 'bundles', find: visibleBundle, see: visibleBundle },
+];
 
 /** Giving and removing training (FR-ASN-01). Admins for anyone, team leads for members of the teams they lead (L1). */
 export function assignmentsRouter({ db }) {
@@ -42,14 +45,16 @@ export function assignmentsRouter({ db }) {
       scope.isAdmin ? [] : ids);
     if (!users.length) return res.json({ people: [] });
     const userIds = users.map((u) => u.id);
-    // A lead is not told the title of another team's course that has nothing published, even when an admin assigned it.
-    const hidden = scope.isAdmin ? '' : `AND (c.team_id IN (${marks(scope.teamIds)}) OR ${courseScope(scope).published})`;
+    // Only holdings the viewer may also remove (visibleCourse, visibleBundle): a lead is not told of another team's
+    // unpublished course or bundle, even one an admin assigned.
+    const { seen, params: seenParams } = courseScope(scope);
     const courses = await db.query(
       `SELECT a.user_id, a.course_id, c.title, DATE_FORMAT(a.due_date, '%Y-%m-%d') AS due, a.by_admin FROM assignments a JOIN courses c ON c.id = a.course_id
-       WHERE a.revoked_at IS NULL AND a.user_id IN (${marks(userIds)}) ${hidden} ORDER BY c.title`, [...userIds, ...params]);
+       WHERE a.revoked_at IS NULL AND a.user_id IN (${marks(userIds)}) AND ${seen} ORDER BY c.title`, [...userIds, ...seenParams]);
+    const seenBundle = scope.isAdmin ? '1 = 1' : `(b.team_id IS NULL OR b.team_id IN (${marks(scope.teamIds)}))`;
     const bundles = await db.query(
       `SELECT ub.user_id, ub.bundle_id, b.name, DATE_FORMAT(ub.due_date, '%Y-%m-%d') AS due, ub.by_admin FROM user_bundles ub JOIN bundles b ON b.id = ub.bundle_id
-       WHERE ub.revoked_at IS NULL AND ub.user_id IN (${marks(userIds)}) ORDER BY b.name`, userIds);
+       WHERE ub.revoked_at IS NULL AND ub.user_id IN (${marks(userIds)}) AND ${seenBundle} ORDER BY b.name`, [...userIds, ...params]);
     const canChange = (row) => scope.isAdmin || !row.by_admin;
     return res.json({
       people: users.map((u) => ({
@@ -61,7 +66,7 @@ export function assignmentsRouter({ db }) {
     });
   });
 
-  for (const { kind, path, find } of KINDS) {
+  for (const { kind, path, find, see } of KINDS) {
     const url = `/users/:userId/${path}/:targetId`;
 
     router.put(url, async (req, res) => {
@@ -82,12 +87,13 @@ export function assignmentsRouter({ db }) {
       return res.json({ [`${kind}Id`]: target.id, dueDate });
     });
 
-    // Removing needs only the person to be in scope and an active holding: the course may be archived by now.
+    // What the viewer may not see answers 404 before the holding is looked at, so 409 reveals nothing hidden.
     router.delete(url, async (req, res) => {
       const { scope } = req;
       const person = await assignablePerson(db, scope, req.params.userId);
-      const targetId = toId(req.params.targetId);
-      if (!person || !targetId) return missing(res);
+      const target = person ? await see(db, scope, req.params.targetId) : null;
+      if (!target) return missing(res);
+      const targetId = target.id;
       const outcome = await db.transaction(async (tx) => {
         await lockPerson(tx, person.id, scope.userId);
         const result = await removeHolding(tx, kind, { scope, userId: person.id, targetId });

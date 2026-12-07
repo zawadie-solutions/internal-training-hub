@@ -1,5 +1,6 @@
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { removeHolding, setHolding } from '../server/services/assignments.js';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
@@ -229,7 +230,77 @@ describe('what the screens receive', () => {
   });
 });
 
+describe('what a lead cannot see, they cannot remove or detect (FR-ASN-01, L1, L2)', () => {
+  let shared;
+  beforeEach(async () => {
+    shared = await createUser(t.db);
+    await addMember(t.db, w.teamA.id, shared.id);
+    await addMember(t.db, w.teamB.id, shared.id);
+  });
+  afterEach(async () => { await q('DELETE FROM users WHERE id = ?', [shared.id]); });
+
+  test('another team\'s unpublished course answers 404 whether a lead gave it, an admin did, or nobody did', async () => {
+    const byAdmin = await createCourse(t.db, w.teamB.id, 'Admin secret B');
+    const notHeld = await createCourse(t.db, w.teamB.id, 'Unheld secret B');
+    expect((await leadB.put(url(shared.id, unpublishedB), {})).status).toBe(200);
+    expect((await admin.put(url(shared.id, byAdmin), {})).status).toBe(200);
+    for (const courseId of [unpublishedB, byAdmin, notHeld]) expect((await leadA.delete(url(shared.id, courseId))).status).toBe(404);
+    expect((await rows()).map((r) => r.revoked_at)).toEqual([null, null]);
+    expect((await leadB.delete(url(shared.id, unpublishedB))).status).toBe(204);   // their own course
+  });
+
+  test('another team\'s bundle is neither listed nor removable', async () => {
+    const leadMade = await createBundle('Team B starters', w.teamB.id);
+    const adminMade = await createBundle('Team B advanced', w.teamB.id);
+    const company = await createBundle('Onboarding');
+    expect((await leadB.put(bundleUrl(shared.id, leadMade), {})).status).toBe(200);
+    expect((await admin.put(bundleUrl(shared.id, adminMade), {})).status).toBe(200);
+    expect((await admin.put(bundleUrl(shared.id, company), {})).status).toBe(200);
+    const mine = await leadA.get('/api/assignments/people');
+    expect(mine.text).not.toContain('Team B');
+    expect(mine.body.people.find((p) => p.id === shared.id).bundles.map((b) => b.name)).toEqual(['Onboarding']);
+    expect((await leadA.delete(bundleUrl(shared.id, leadMade))).status).toBe(404);
+    expect((await leadA.delete(bundleUrl(shared.id, adminMade))).status).toBe(404);
+    expect((await bundleRows()).map((r) => r.revoked_at)).toEqual([null, null, null]);
+    for (const viewer of [leadB, admin]) {
+      const { body } = await viewer.get('/api/assignments/people');
+      expect(body.people.find((p) => p.id === shared.id).bundles.map((b) => b.name)).toEqual(['Onboarding', 'Team B advanced', 'Team B starters']);
+    }
+    expect((await admin.delete(bundleUrl(shared.id, leadMade))).status).toBe(204);
+  });
+
+  test('another team\'s course that a lead assigned stays listed and removable once archived', async () => {
+    expect((await leadA.put(url(w.learner.id, courseB), {})).status).toBe(200);
+    await q("UPDATE courses SET status = 'archived' WHERE id = ?", [courseB]);
+    const { body } = await leadA.get('/api/assignments/people');
+    expect(body.people.find((p) => p.id === w.learner.id).courses.map((c) => c.courseId)).toEqual([courseB]);
+    expect((await leadA.delete(url(w.learner.id, courseB))).status).toBe(204);
+  });
+});
+
 describe('requests at the same moment (FR-ASN-01, L5)', () => {
+  test('different people assigning to different people for the first time do not deadlock', async () => {
+    for (let round = 0; round < 30; round += 1) {
+      if (round % 2 === 0) await q('DELETE FROM assignments');   // odd rounds change the rows just made
+      const answers = await Promise.all([
+        admin.put(url(w.learner.id, courseA), {}), admin2.put(url(memberB.id, courseA), {}),
+        leadA.put(url(w.leadA.id, courseA), {}), leadB.put(url(w.leadB.id, courseA), {}),
+      ]);
+      expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
+    }
+  });
+
+  test('a holding saved by someone else after the transaction began is seen, not read as missing (L3)', async () => {
+    const scope = { userId: w.leadA.id, isAdmin: false, teamIds: [w.teamA.id] };
+    const args = { scope, userId: w.learner.id, targetId: courseA };
+    await t.db.transaction(async (tx) => {
+      await tx.query('SELECT id FROM users');   // a plain read fixes what later plain reads would see
+      expect((await admin.put(url(w.learner.id, courseA), {})).status).toBe(200);
+      expect(await removeHolding(tx, 'course', args)).toBe('locked');
+      expect(await setHolding(tx, 'course', { ...args, dueDate: null })).toBe('locked');
+    });
+  });
+
   test('several assignments of one course to one person leave one row and no error', async () => {
     const answers = await Promise.all(Array.from({ length: 8 }, (_, i) =>
       (i % 2 ? admin : admin2).put(url(w.learner.id, courseA), { dueDate: `2027-01-1${i}` })));
