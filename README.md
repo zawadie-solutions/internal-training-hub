@@ -19,7 +19,7 @@ Private training platform for Zawadie Solutions.
 
 ## Progress
 - Tracked for each person: which seconds of each video they have played and where they stopped, which SOPs they marked as read, and which lessons they completed. People see only their own.
-- The lesson page sends played seconds every 15 seconds and on pause, end, page hide and leaving the lesson, and the video resumes where it stopped (from the beginning if that was in the last 5 seconds). Seconds that could not be sent are kept in the browser tab (`sessionStorage`) and sent again. The lead preview records nothing.
+- The lesson page sends played seconds every 15 seconds and on pause, end, page hide and leaving the lesson, and the video resumes where it stopped (from the beginning if that was in the last 5 seconds). Seconds that could not be sent are kept in the browser tab (`sessionStorage`) and sent again; they are dropped when the server refuses them for good (for example after the session has expired). The lead preview records nothing.
 - A lesson is complete when `WATCH_THRESHOLD_PERCENT` of its video is watched (default 90, whole number from 1 to 100) and all its SOPs (course SOPs and the lesson's own) are marked as read. A course SOP is marked once for every lesson; a replaced one must be read again. Completed lessons stay completed.
 - A lesson with neither video nor SOP (its SOP was deleted) shows as complete, but this is not saved.
 - Course progress is completed required lessons out of required lessons, the same on every screen.
@@ -58,12 +58,14 @@ Before you start: put the Development values in the git-ignored `.env` with `MUX
 8. Note any 429 or plan error from Mux and that the app showed the safe message.
 9. Publish a lesson with a ready video, then sign in as a learner who is a member of the course's team (not an admin or its lead), open Courses, the course and the lesson, and play the video. It plays with the tokens from `/api/learn/lessons/<id>/playback`.
 
-Steps 10 to 13 check progress. Test assets are only 10 seconds long, so for these set `MUX_TEST_ASSETS=false` and publish a lesson with a video of a few minutes (it counts towards the stored videos). Do them as a learner on the lesson page, not in the lead preview.
+Steps 10 to 15 check progress. Test assets are only 10 seconds long, so for these set `MUX_TEST_ASSETS=false` and publish a lesson with a video of a few minutes (it counts towards the stored videos). Do them as a learner on the lesson page, not in the lead preview.
 
 10. Play part of the video, leave the lesson, then open it again: it starts where you stopped and "Watched n%" is kept.
 11. In a lesson not yet watched, mark its SOPs as read, skip to the end and let it finish: the lesson is not completed.
 12. Watch until 90% (`WATCH_THRESHOLD_PERCENT`) is played, with the SOPs marked as read: "Lesson completed" appears, and the Courses, course and lesson pages show the same progress.
 13. Leave a lesson open past the token lifetime (the video length plus 1 hour, at least 2 hours) and confirm playback continues.
+14. Start the video, switch to another tab for a few minutes while it plays, then come back and reload the lesson: "Watched n%" includes the time played in the background.
+15. Play part of a lesson at 2x speed for a few minutes, then reload it: "Watched n%" includes all of that part.
 
 | Step | Question | Answer (works / differs / fails) | Details (error text, status codes) | Date and who |
 |---|---|---|---|---|
@@ -80,6 +82,8 @@ Steps 10 to 13 check progress. Test assets are only 10 seconds long, so for thes
 | 11 | Skipping to the end leaves the lesson not completed? | not done | | |
 | 12 | Watching 90% completes the lesson? | not done | | |
 | 13 | Playback continues past the token lifetime? | not done | | |
+| 14 | Progress recorded with the tab in the background? | not done | | |
+| 15 | Progress recorded at 2x speed? | not done | | |
 
 ## Deployment (Hostinger)
 - Node.js web app from this repository, Node 22, framework Express (or Other).

@@ -170,7 +170,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | --- | --- | --- | --- |
 | FR-LRN-01 | Lesson page shows player, a button that opens the video's transcript, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
 | FR-PRG-01 | Track unique video segments watched, not only the furthest point | Skipping to the end does not complete the lesson | V1 |
-| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A course SOP marked as read counts for every lesson of the course; a replaced SOP must be read again; completed lessons stay completed. | V1, V2 |
+| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A course SOP marked as read counts for every lesson of the course; a replaced SOP must be read again; completed lessons stay completed. A lesson with nothing to watch or read shows as complete, but this is not saved. | V1, V2 |
 | FR-PRG-03 | Course progress is completed required lessons divided by required lessons | Same figure on every screen | V1 |
 | FR-PRG-04 | Dashboards show progress to admins (everyone), leads (own courses) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
 
