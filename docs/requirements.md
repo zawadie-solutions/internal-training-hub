@@ -170,7 +170,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | --- | --- | --- | --- |
 | FR-LRN-01 | Lesson page shows player, a button that opens the video's transcript, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
 | FR-PRG-01 | Track unique video segments watched, not only the furthest point | Skipping to the end does not complete the lesson | V1 |
-| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists | V1, V2 |
+| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A course SOP marked as read counts for every lesson of the course; a replaced SOP must be read again; completed lessons stay completed. | V1, V2 |
 | FR-PRG-03 | Course progress is completed required lessons divided by required lessons | Same figure on every screen | V1 |
 | FR-PRG-04 | Dashboards show progress to admins (everyone), leads (own courses) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
 
@@ -357,8 +357,9 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `material_chunks` | material\_id, position, heading\_or\_page, text (full-text index) | V1 |
 | `bundles`, `bundle_courses` | name; bundle\_id, course\_id | V1 |
 | `assignments` | user\_id, course\_id, due\_date, assigned\_by, revoked\_at (direct assignments) | V1 |
-| `video_progress` | user\_id, video\_id, watched\_ranges (JSON), last\_position, percent | V1 |
-| `lesson_progress` | user\_id, lesson\_version\_id, sops\_read\_at, quiz\_score, completed\_at | V1 |
+| `video_progress` | user\_id, mux\_asset\_id, watched\_ranges (JSON), last\_position, percent, reported\_at | V1 |
+| `material_reads` | user\_id, stored\_name, read\_at | V1 |
+| `lesson_progress` | user\_id, lesson\_id, lesson\_version\_id, quiz\_score (V2), completed\_at | V1 |
 | `jobs` | type, payload, status, attempts, run\_after, locked\_at, locked\_by, last\_error | V1 |
 | `webhook_events` | provider, event\_id (unique), received\_at | V1 |
 | `review_notes` | lesson\_version\_id (unique), comment, created\_by, created\_at | V1 |
@@ -475,6 +476,7 @@ SMTP_PASSWORD=       MAIL_FROM=
 UPLOAD_DIR=          # absolute, non-public, outside the build folder
 MUX_TOKEN_ID=        MUX_TOKEN_SECRET=    MUX_WEBHOOK_SECRET=
 MUX_SIGNING_KEY_ID=  MUX_SIGNING_PRIVATE_KEY=   MUX_TEST_ASSETS=
+WATCH_THRESHOLD_PERCENT=90
 AI_ENABLED=false
 OPENAI_API_KEY=      OPENAI_MODEL=gpt-6-luna    OPENAI_MODEL_AUTHORING=
 AI_DAILY_USER_LIMIT=50    AI_MONTHLY_BUDGET_USD=

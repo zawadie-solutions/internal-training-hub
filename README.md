@@ -6,7 +6,7 @@ Private training platform for Zawadie Solutions.
 1. Node.js 22 and a MySQL or MariaDB server.
 2. `npm install`, then copy `.env.example` to `.env`.
 3. Fill in `.env`. Set `SESSION_SECRET` (at least 32 characters; make one with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`) and `BOOTSTRAP_ADMIN_EMAIL` to your address, plus the database and `UPLOAD_DIR` values. Leave `SMTP_HOST` empty locally.
-4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start, including `004_course_materials.sql` (course SOPs) on a database from an earlier version.
+4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start; on a database from an earlier version this adds, among others, `004_course_materials.sql` (course SOPs) and `006_progress.sql` (progress).
 5. With the app running, run `npm run worker`. The worker sends the first admin's invitation: with no SMTP settings it is saved as a text file in `UPLOAD_DIR/dev-mail`. Open the file, copy the link into the browser and choose a password. Run `npm run worker` again whenever you invite someone.
 
 ## Courses, SOPs and learners
@@ -15,7 +15,16 @@ Private training platform for Zawadie Solutions.
 - A lesson can be published with a video, or with a course SOP whose text has been read ("Ready"; this needs `npm run worker`). An older lesson SOP also counts.
 - Team members open their team's active courses that have a published lesson; admins open every such course. Under "Courses" they find the course, its lessons and the lesson page with video, SOP downloads and screenshots. Add people to a team on the Teams screen (admin).
 - Learners see only their own teams on the Teams screen.
-- Not built yet: assigning courses, bundles, due dates, progress and resume, marking SOPs as read, the dashboard and analytics.
+- Not built yet: assigning courses, bundles, due dates, the dashboard, analytics, and progress reports for leads and admins.
+
+## Progress
+- Tracked for each person: which seconds of each video they have played and where they stopped, which SOPs they marked as read, and which lessons they completed. People see only their own.
+- The lesson page sends played seconds every 15 seconds and on pause, end, page hide and leaving the lesson, and the video resumes where it stopped (from the beginning if that was in the last 5 seconds). Seconds that could not be sent are kept in the browser tab (`sessionStorage`) and sent again. The lead preview records nothing.
+- A lesson is complete when `WATCH_THRESHOLD_PERCENT` of its video is watched (default 90, whole number from 1 to 100) and all its SOPs (course SOPs and the lesson's own) are marked as read. A course SOP is marked once for every lesson; a replaced one must be read again. Completed lessons stay completed.
+- A lesson with neither video nor SOP (its SOP was deleted) shows as complete, but this is not saved.
+- Course progress is completed required lessons out of required lessons, the same on every screen.
+- The server refuses video time added faster than twice real time (with a 10 second margin). This limits speed; it does not prove that someone watched.
+- Endpoints: `POST /api/progress/lessons/:id/watched` and `POST /api/progress/materials/:id/read`. The rule is in `server/services/progress.js`.
 
 ## Tests
 Set `TEST_DB_URL` to an account that may create and drop databases, then `npm test`.
@@ -49,6 +58,13 @@ Before you start: put the Development values in the git-ignored `.env` with `MUX
 8. Note any 429 or plan error from Mux and that the app showed the safe message.
 9. Publish a lesson with a ready video, then sign in as a learner who is a member of the course's team (not an admin or its lead), open Courses, the course and the lesson, and play the video. It plays with the tokens from `/api/learn/lessons/<id>/playback`.
 
+Steps 10 to 13 check progress. Test assets are only 10 seconds long, so for these set `MUX_TEST_ASSETS=false` and publish a lesson with a video of a few minutes (it counts towards the stored videos). Do them as a learner on the lesson page, not in the lead preview.
+
+10. Play part of the video, leave the lesson, then open it again: it starts where you stopped and "Watched n%" is kept.
+11. In a lesson not yet watched, mark its SOPs as read, skip to the end and let it finish: the lesson is not completed.
+12. Watch until 90% (`WATCH_THRESHOLD_PERCENT`) is played, with the SOPs marked as read: "Lesson completed" appears, and the Courses, course and lesson pages show the same progress.
+13. Leave a lesson open past the token lifetime (the video length plus 1 hour, at least 2 hours) and confirm playback continues.
+
 | Step | Question | Answer (works / differs / fails) | Details (error text, status codes) | Date and who |
 |---|---|---|---|---|
 | 1 | Test-asset direct upload works? | works | Test upload gave a 10 second watermarked video. With `MUX_TEST_ASSETS=false` a 171 second video kept its length. | 7 December 2026, developer and Claude |
@@ -60,6 +76,10 @@ Before you start: put the Development values in the git-ignored `.env` with `MUX
 | 7 | Asset deleted, shared asset kept? | | | |
 | 8 | 429 or plan error shown safely? | | | |
 | 9 | A team member who is a learner can play the published video? | works | Checked with the 10 second test video in a headless browser. | 7 December 2026, developer and Claude |
+| 10 | Resumes where it stopped? | not done | | |
+| 11 | Skipping to the end leaves the lesson not completed? | not done | | |
+| 12 | Watching 90% completes the lesson? | not done | | |
+| 13 | Playback continues past the token lifetime? | not done | | |
 
 ## Deployment (Hostinger)
 - Node.js web app from this repository, Node 22, framework Express (or Other).
