@@ -12,7 +12,10 @@ export default function LessonPlayer({ playback, title, onError, onPlaying, star
       {...events}
       startTime={startTime || undefined}
       playbackId={playback.playbackId}
-      tokens={playback.tokens}
+      // One prop each: they become attributes, so fresh tokens reload the video. The `tokens` object prop does not.
+      playbackToken={playback.tokens.playback}
+      thumbnailToken={playback.tokens.thumbnail}
+      storyboardToken={playback.tokens.storyboard}
       streamType="on-demand"
       metadata={{ video_title: title }}
       disableTracking
