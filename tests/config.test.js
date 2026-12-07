@@ -29,7 +29,19 @@ describe('configuration (spec section 13)', () => {
       allowedOrigins: ['http://localhost:3000', 'http://localhost:5173'],
       mux: null,
       maxStoredVideos: 10,
+      watchThresholdPercent: 90,
     });
+  });
+
+  test('WATCH_THRESHOLD_PERCENT is a whole number from 1 to 100, 90 by default (FR-PRG-02)', () => {
+    expect(load().watchThresholdPercent).toBe(90);
+    expect(load({ WATCH_THRESHOLD_PERCENT: '75' }).watchThresholdPercent).toBe(75);
+    expect(load({ WATCH_THRESHOLD_PERCENT: '1' }).watchThresholdPercent).toBe(1);
+    expect(load({ WATCH_THRESHOLD_PERCENT: '100' }).watchThresholdPercent).toBe(100);
+    for (const bad of ['0', '101', 'x', '89.5', '-1']) {
+      expect(() => load({ WATCH_THRESHOLD_PERCENT: bad })).toThrow(ConfigError);
+      expect(() => load({ WATCH_THRESHOLD_PERCENT: bad })).toThrow(/WATCH_THRESHOLD_PERCENT/);
+    }
   });
 
   test('Mux is optional locally: no MUX_TOKEN_ID means no Mux and a default storage limit of 10', () => {

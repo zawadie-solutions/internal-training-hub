@@ -11,5 +11,6 @@ export const testConfig = (overrides = {}) => ({
   allowedOrigins: ['http://localhost:3000'],
   mux: null,
   maxStoredVideos: 10,
+  watchThresholdPercent: 90,
   ...overrides,
 });
