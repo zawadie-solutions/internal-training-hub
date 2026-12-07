@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import { loadSession, verifyCsrf, verifyOrigin } from './middleware/auth.js';
+import { assignmentsRouter } from './routes/assignments.js';
 import { authRouter } from './routes/auth.js';
 import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
@@ -88,6 +89,7 @@ export function createApp({ db, config, storage, clientDir, video }) {
   app.use('/api/materials', materialsRouter({ db, config }));
   app.use('/api/learn', learnRouter({ db, config, video }));
   app.use('/api/progress', progressRouter({ db, config }));
+  app.use('/api/assignments', assignmentsRouter({ db }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {
