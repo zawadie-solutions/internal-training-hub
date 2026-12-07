@@ -86,7 +86,14 @@ export async function saveWatched(db, userId, versionId, { ranges, position }) {
     const merged = mergeRanges([...before, ...added]);
     const growth = coveredSeconds(merged) - coveredSeconds(before);
     const elapsed = row.elapsed === null ? FIRST_REPORT_SECONDS : Math.max(MIN_ELAPSED_SECONDS, Number(row.elapsed));
-    if (growth > 0 && !growthAllowed(growth, elapsed)) return { error: 'too_fast' };
+    if (growth > 0 && !growthAllowed(growth, elapsed)) {
+      // A refused first report still starts the clock. Without this, every retry would count as 15 seconds again.
+      if (row.elapsed === null) {
+        await tx.query('UPDATE video_progress SET reported_at = UTC_TIMESTAMP(3) - INTERVAL ? SECOND WHERE user_id = ? AND mux_asset_id = ?',
+          [FIRST_REPORT_SECONDS, userId, video.mux_asset_id]);
+      }
+      return { error: 'too_fast' };
+    }
     const percent = percentOf(coveredSeconds(merged), duration);
     await tx.query(
       `UPDATE video_progress SET watched_ranges = ?, last_position = ?, percent = ?,

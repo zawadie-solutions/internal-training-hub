@@ -79,6 +79,14 @@ describe('watched video (FR-PRG-01)', () => {
     expect((await q('SELECT percent FROM video_progress'))[0].percent).toBe(20);
   });
 
+  test('a refused first report starts the clock, so sending it again later works', async () => {
+    await video(lesson.versionId, 'as_1', 1000);
+    expect((await watch([[0, 60]], 60)).status).toBe(422);          // e.g. a player that was offline
+    expect((await watch([[0, 60]], 60)).status).toBe(422);          // not enough time yet
+    await pass(10);
+    expect((await watch([[0, 60]], 60)).status).toBe(200);
+  });
+
   test('the margin is used once, not once per report', async () => {
     await video(lesson.versionId, 'as_1', 1000);
     expect((await watch([[0, 40]], 40)).status).toBe(200);          // 2 x 15, plus the whole margin
