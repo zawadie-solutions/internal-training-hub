@@ -75,7 +75,7 @@ Steps 10 to 15 check progress. Test assets are only 10 seconds long, so for thes
 | 4 | 403 for no, expired and wrong token; 200 with a fresh one; signed-only; RS256 signer accepted? | works (expired token not checked) | No token 403, mismatched key ID 403, correct key 200, playback policy signed only. Our RS256 signer is accepted. | 7 December 2026, developer and Claude |
 | 5 | CSP violations still logged | as expected | Learner lesson page: inline style attributes and the blocked Google Cast script. The video played. | 7 December 2026, developer and Claude |
 | 6 | Resume after offline and after reload? | | | |
-| 7 | Asset deleted, shared asset kept? | | | |
+| 7 | Asset deleted, shared asset kept? | works (partly) | Removing a draft's copy of a shared video kept the asset; deleting the archived version that held it removed it from Mux (1 asset left). Deleting a draft with its own video not checked. | 7 December 2026, developer and Claude |
 | 8 | 429 or plan error shown safely? | | | |
 | 9 | A team member who is a learner can play the published video? | works | Checked with the 10 second test video in a headless browser. | 7 December 2026, developer and Claude |
 | 10 | Resumes where it stopped? | not done | | |
