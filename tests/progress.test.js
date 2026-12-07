@@ -2,7 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { courseStates } from '../server/services/progress.js';
 import { coveredSeconds } from '../server/services/watched.js';
-import { signedIn } from './helpers/accounts.js';
+import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
 
@@ -288,6 +288,31 @@ describe('the same figures on every screen (FR-PRG-03, FR-LRN-01)', () => {
     expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).sops[0].read).toBe(false);
     await read(id);
     expect((await get(`/api/learn/courses/${courseId}`)).sops[0].read).toBe(true);
+  });
+
+  test("one person's watching never shows for a team mate, or changes with theirs (FR-PRG-01, FR-PRG-03)", async () => {
+    await video(lesson.versionId, 'as_1', 20);
+    expect((await watch([[0, 20]], 12)).body).toEqual({ percent: 100, completed: true });
+    const mate = await createUser(t.db, { role: 'learner' });
+    await addMember(t.db, w.teamA.id, mate.id);
+    const other = await signedIn(t.app, mate.email);
+    const rowOf = (userId) => q('SELECT * FROM video_progress WHERE user_id = ?', [userId]);
+    const before = await rowOf(w.learner.id);
+
+    const nothing = { completed: 0, total: 1, percent: 0 };
+    expect((await other.get('/api/learn/courses')).body.courses[0].progress).toEqual(nothing);
+    const course = (await other.get(`/api/learn/courses/${courseId}`)).body;
+    expect(course.course.progress).toEqual(nothing);
+    expect(course.lessons.map((l) => l.status)).toEqual(['not_started']);
+    const page = (await other.get(`/api/learn/lessons/${lesson.lessonId}`)).body;
+    expect(page.course.progress).toEqual(nothing);
+    expect(page.lessons.map((l) => l.status)).toEqual(['not_started']);
+    expect(page.lesson).toMatchObject({ completed: false, video: { percent: 0, resumeAt: 0 } });
+
+    expect((await watch([[0, 5]], 5, lesson, other)).body).toEqual({ percent: 25, completed: false });
+    expect(await rowOf(w.learner.id)).toEqual(before);
+    expect(await rowOf(mate.id)).toHaveLength(1);
+    expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).lesson).toMatchObject({ completed: true, video: { percent: 100, resumeAt: 12 } });
   });
 
   test('a position at the very end resumes from the start', async () => {
