@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { assignableCourse, assignablePerson, courseScope, lockCourse, lockPerson, parseDueDate, removeHolding, scopeFor, setHolding, visibleBundle, visibleCourse } from '../services/assignments.js';
 import { audit } from '../services/audit.js';
-import { listBundles } from '../services/bundles.js';
+import { listBundles, lockBundle } from '../services/bundles.js';
 
 const marks = (items) => items.map(() => '?').join(',');
 const LOCKED = 'An administrator assigned this, so only an administrator can change it.';
@@ -78,11 +78,13 @@ export function assignmentsRouter({ db }) {
       if (dueDate === undefined) return res.status(400).json({ error: 'The due date must be a real date, as YYYY-MM-DD.' });
       const outcome = await db.transaction(async (tx) => {
         if (kind === 'course') await lockCourse(tx, target.id);
+        else if (!(await lockBundle(tx, target.id))) return 'gone';
         await lockPerson(tx, person.id, scope.userId);
         const result = await setHolding(tx, kind, { scope, userId: person.id, targetId: target.id, dueDate });
         if (result !== 'locked') await audit(tx, scope.userId, 'assignment.set', 'user', person.id, { [`${kind}Id`]: target.id, dueDate });
         return result;
       });
+      if (outcome === 'gone') return missing(res);
       if (outcome === 'locked') return res.status(409).json({ error: LOCKED });
       return res.json({ [`${kind}Id`]: target.id, dueDate });
     });

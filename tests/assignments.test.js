@@ -221,7 +221,7 @@ describe('what the screens receive', () => {
     expect(mine.body.courses.map((c) => c.title).sort()).toEqual(['Course A', 'Course B']);
     expect(mine.body.courses.every((c) => c.published)).toBe(true);
     expect(mine.body.teams.map((x) => x.id)).toEqual([w.teamA.id]);
-    expect(mine.body.bundles).toEqual([{ id: company, name: 'Onboarding', teamId: null, teamName: null, courseIds: [courseA], editable: false }]);
+    expect(mine.body.bundles).toEqual([{ id: company, name: 'Onboarding', teamId: null, teamName: null, courseIds: [courseA], hiddenCourses: 0, editable: false }]);
     expect(mine.text).not.toContain('Secret plan B');
     const all = (await admin.get('/api/assignments/options')).body.courses;
     expect(all).toHaveLength(3);
