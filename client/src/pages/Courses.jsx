@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import Icon from '../components/Icon.jsx';
+import ProgressBar from '../components/ProgressBar.jsx';
 import { EmptyState, ErrorState, Loading } from '../components/States.jsx';
 import { card, primaryButton } from '../components/ui.js';
 
@@ -33,6 +34,7 @@ export default function Courses() {
             <h2 className="mt-1 break-words text-xl font-bold">{c.title}</h2>
             {c.description && <p className="mt-2 break-words text-ink-soft">{c.description}</p>}
             <p className="mt-3 text-sm text-ink-soft">{c.lessonCount} {c.lessonCount === 1 ? 'lesson' : 'lessons'}</p>
+            <div className="mt-2"><ProgressBar progress={c.progress} /></div>
             <Link to={`/courses/${c.id}`} className={`${primaryButton} mt-4 self-start`}>
               <Icon name="play_arrow" />Open course<span className="sr-only">: {c.title}</span>
             </Link>
