@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { openLesson, openMaterial } from '../services/learning.js';
 import { markRead, recordCompletions, saveWatched } from '../services/progress.js';
 import { rateLimit } from '../services/rateLimit.js';
+import { myTraining } from '../services/reports.js';
 
 const REFUSALS = {
   no_video: [409, 'This lesson has no video to track.'],
@@ -18,7 +19,9 @@ export function progressRouter({ db, config }) {
   const missing = (res) => res.status(404).json({ error: 'Not found.' });
   const threshold = config.watchThresholdPercent;
 
-  router.post('/lessons/:id/watched', async (req, res) => {
+  router.get('/me', async (req, res) => res.json(await myTraining(db, req.auth.user, threshold)));
+
+  router.post('/lessons/:id/watched',async (req, res) => {
     const userId = req.auth.user.id;
     const lesson = await openLesson(db, req.auth.user, req.params.id);
     if (!lesson) return missing(res);

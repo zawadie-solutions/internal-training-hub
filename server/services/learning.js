@@ -1,4 +1,5 @@
 import { toId } from '../validate.js';
+import { LEADS } from './handover.js';
 import { recordCompletions, recordMany } from './progress.js';
 
 /** A lesson learners can see: its published pointer leads to its own version, and that version says published. */
@@ -33,11 +34,49 @@ async function dueDates(db, userId) {
   return new Map(rows.map((row) => [row.course_id, row.due]));
 }
 
-/** A course as a learner is sent it. Overdue from the day after the due date (UTC) while a required lesson is not complete (L6). */
+export const today = () => new Date().toISOString().slice(0, 10);
+
+/** Overdue from the day after the due date (UTC) while a required lesson is not complete (L6). */
+export const isOverdue = (dueDate, progress, on = today()) => dueDate !== null && dueDate < on && progress.completed < progress.total;
+
+/**
+ * Who is expected to take what (N4): a member of a course's team, or anyone holding the course, with the earliest due
+ * date they hold. Only active courses with a published lesson, and nobody deactivated. Every pair is a course that
+ * person can open (OPEN_COURSE), so keep the two in step.
+ * A team's lead is not expected to take its courses unless assigned; `includeLed` adds them for the lead's own list.
+ * userIds limits the people. scopeTeamIds is a lead's view (N1): courses of those teams, and members of those teams.
+ */
+export async function trainingPairs(db, { userIds = null, scopeTeamIds = null, includeLed = false } = {}) {
+  if (userIds?.length === 0 || scopeTeamIds?.length === 0) return [];
+  const marks = (items) => items.map(() => '?').join(',');
+  const conditions = ["u.status <> 'deactivated'", "c.status = 'active'", `EXISTS (SELECT 1 FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = c.id)`];
+  const params = [];
+  if (userIds) { conditions.push(`p.user_id IN (${marks(userIds)})`); params.push(...userIds); }
+  if (scopeTeamIds) {
+    conditions.push(`(c.team_id IN (${marks(scopeTeamIds)})
+      OR EXISTS (SELECT 1 FROM team_members s WHERE s.user_id = p.user_id AND s.team_id IN (${marks(scopeTeamIds)})))`);
+    params.push(...scopeTeamIds, ...scopeTeamIds);
+  }
+  const rows = await db.query(
+    `SELECT p.user_id, p.course_id, DATE_FORMAT(MIN(p.due_date), '%Y-%m-%d') AS due FROM (
+       SELECT tm.user_id, tc.id AS course_id, NULL AS due_date FROM team_members tm
+         JOIN courses tc ON tc.team_id = tm.team_id JOIN users u ON u.id = tm.user_id
+         ${includeLed ? '' : `WHERE NOT (${LEADS})`}
+       UNION ALL
+       SELECT user_id, course_id, due_date FROM assignments WHERE revoked_at IS NULL
+       UNION ALL
+       SELECT ub.user_id, bc.course_id, ub.due_date FROM user_bundles ub
+         JOIN bundle_courses bc ON bc.bundle_id = ub.bundle_id WHERE ub.revoked_at IS NULL
+     ) p JOIN users u ON u.id = p.user_id JOIN courses c ON c.id = p.course_id
+     WHERE ${conditions.join(' AND ')}
+     GROUP BY p.user_id, p.course_id`, params);
+  return rows.map((row) => ({ userId: row.user_id, courseId: row.course_id, dueDate: row.due }));
+}
+
+/** A course as a learner is sent it. */
 const withDue = (course, progress, due) => {
   const dueDate = due.get(course.id) ?? null;
-  const today = new Date().toISOString().slice(0, 10);
-  return { ...course, progress, dueDate, overdue: dueDate !== null && dueDate < today && progress.completed < progress.total };
+  return { ...course, progress, dueDate, overdue: isOverdue(dueDate, progress) };
 };
 
 const COURSE_COLUMNS = `c.id, c.team_id, t.name AS team_name, c.title, c.description,
