@@ -108,7 +108,7 @@ There are three roles, and the server must enforce them on every request.
 | Manage bundles and assign training | Yes | Members of own teams; own teams' bundles | No |
 | Open course content | All | Own teams and assigned | Own teams and assigned |
 | Use the AI coach | On content they can open | On content they can open | On assigned lessons |
-| See progress | Everyone | Learners on own teams' courses | Own only |
+| See progress | Everyone | Courses of own teams, and own teams' members on any course | Own only |
 | View audit log and AI usage | Yes | No | No |
 
 - A user has one role. A team lead can lead one or more teams.
@@ -173,7 +173,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | FR-PRG-01 | Track unique video segments watched, not only the furthest point | Skipping to the end does not complete the lesson | V1 |
 | FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A course SOP marked as read counts for every lesson of the course; a replaced SOP must be read again; completed lessons stay completed. A lesson with nothing to watch or read shows as complete, but this is not saved. | V1, V2 |
 | FR-PRG-03 | Course progress is completed required lessons divided by required lessons | Same figure on every screen | V1 |
-| FR-PRG-04 | Dashboards show progress to admins (everyone), leads (own courses) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
+| FR-PRG-04 | Dashboards show progress to admins (everyone), team leads (courses of their teams, and their members on any course) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
 
 ### AI coach
 
@@ -203,7 +203,7 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 | Screen | Route | Who | Contents | Phase |
 | --- | --- | --- | --- | --- |
 | Login, invite, reset | `/login`, `/invite`, `/reset` | All | Account forms | V1 |
-| Dashboard | `/` | All | Assigned work, due dates, resume last lesson | V1 |
+| Dashboard | `/` | All | Assigned work, due dates, resume last lesson; admins and leads also see progress totals, completion per team and the five most overdue | V1 |
 | My Courses | `/courses` | All | Assigned courses with progress | V1 |
 | Teams | `/teams` | All | Cards: team, lead, members, progress, "Access Learning Portal" button | V1 |
 | Learning page | `/lessons/:id` | Permitted users | Video player and lesson list; materials tabs; coach panel in V2 | V1, V2 |

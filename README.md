@@ -15,7 +15,7 @@ Private training platform for Zawadie Solutions.
 - A lesson can be published with a video, or with a course SOP whose text has been read ("Ready"; this needs `npm run worker`). An older lesson SOP also counts.
 - Team members open their team's active courses that have a published lesson; admins open every such course; anyone else opens such a course once it is assigned to them (see below). Under "Courses" they find the course, its lessons and the lesson page with video, SOP downloads and screenshots. Add people to a team on the Teams screen (admin).
 - Learners see only their own teams on the Teams screen.
-- Not built yet: the dashboard, analytics, progress reports for leads and admins, and assignment or reminder emails.
+- Not built yet: assignment or reminder emails.
 
 ## Assignments, bundles and due dates
 - "Assignments" in the sidebar (admins and team leads) has two tabs: People (give or remove a course or bundle, with an optional due date) and Bundles (make, change, delete, apply to a team). A person's card lists what was assigned to them, not what their team membership opens.
@@ -32,13 +32,24 @@ Private training platform for Zawadie Solutions.
 - An invited lead counts as a lead, also after the invite has expired: no email is sent and no warning shows. Resend the invite or appoint someone else.
 
 ## Progress
-- Tracked for each person: which seconds of each video they have played and where they stopped, which SOPs they marked as read, and which lessons they completed. People see only their own.
+- Tracked for each person: which seconds of each video they have played and where they stopped, which SOPs they marked as read, and which lessons they completed. Learners see only their own; who else sees what is under "Dashboard and analytics".
 - The lesson page sends played seconds every 15 seconds and on pause, end, page hide and leaving the lesson, and the video resumes where it stopped (from the beginning if that was in the last 5 seconds). Seconds that could not be sent are kept in the browser tab (`sessionStorage`) and sent again; they are dropped when the server refuses them for good (for example after the session has expired). The lead preview records nothing.
 - A lesson is complete when `WATCH_THRESHOLD_PERCENT` of its video is watched (default 90, whole number from 1 to 100) and all its SOPs (course SOPs and the lesson's own) are marked as read. A course SOP is marked once for every lesson; a replaced one must be read again. Completed lessons stay completed.
 - A lesson with neither video nor SOP (its SOP was deleted) shows as complete, but this is not saved.
 - Course progress is completed required lessons out of required lessons, the same on every screen.
 - The server refuses video time added faster than twice real time (with a 10 second margin). This limits speed; it does not prove that someone watched.
 - Endpoints: `POST /api/progress/lessons/:id/watched` and `POST /api/progress/materials/:id/read`. The rule is in `server/services/progress.js`.
+
+## Dashboard and analytics
+- Dashboard (`/`, everyone): the person's courses from their teams (also teams they lead) and from assignments, overdue first, then due within 7 days, in progress, not started, completed and those with no required lessons; counts of courses, completed and due this week; and a "Resume lesson" card for the unfinished lesson watched or read last.
+- Admins and team leads also see, below it: people with training, the share of courses completed and the number overdue, completion by team, and the five most overdue. A "course" in these figures is one person on one course.
+- Analytics (`/progress`, admins and team leads): the views People (most overdue first), Courses and Teams, filtered by course team, course, status and name or email. The filters are kept in the page address. The team filter and the Teams view mean the team the course belongs to.
+- Who sees whom: admins see everyone. A team lead sees everyone taking the courses of the teams they lead, and the members of those teams on any course. Learners see only their own.
+- Who is counted: members of a course's team and anyone it is assigned to. A team lead is not counted on their own team's courses unless assigned. Invited people are marked "Invited"; deactivated people are left out. Only active courses with a published lesson and at least one required lesson are reported.
+- "Export CSV" (admins only) gives one row per person and course, with the filters applied. A value a spreadsheet could run as a formula gets an apostrophe in front.
+- Team cards: admins see each team's figure, leads see it for the teams they lead, and anyone else on a team sees their own progress on its courses. A team with nothing to count shows none.
+- Endpoints: `GET /api/progress/me` and `/teams` (signed in), `/overview` and `/report` (admins and team leads) and `/report.csv` (admins). Together with the two above they share one limit of 120 requests a minute per person. The rules are in `server/services/reports.js`.
+- Reports are worked out afresh on each request and are not paged.
 
 ## Tests
 Set `TEST_DB_URL` to an account that may create and drop databases, then `npm test`.
