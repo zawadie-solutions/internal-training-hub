@@ -4,6 +4,8 @@ export function createDb(dbConfig, poolOptions = {}) {
   const pool = mysql.createPool({
     ...dbConfig,
     connectionLimit: 5, // shared hosting: keep pools small
+    // Each IN list length is its own statement, and the server counts open ones against a limit shared by everyone.
+    maxPreparedStatements: 100, // per connection; the least recently used is closed
     charset: 'utf8mb4',
     timezone: 'Z',
     ...poolOptions,
