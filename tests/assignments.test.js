@@ -4,6 +4,7 @@ import { removeHolding, setHolding } from '../server/services/assignments.js';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { race } from './helpers/race.js';
 
 let t, w, admin, admin2, secondAdmin, leadA, leadB, learner, memberB, courseA, courseB, unpublishedB;
 const q = (sql, params) => t.db.query(sql, params);
@@ -280,14 +281,26 @@ describe('what a lead cannot see, they cannot remove or detect (FR-ASN-01, L1, L
 
 describe('requests at the same moment (FR-ASN-01, L5)', () => {
   test('different people assigning to different people for the first time do not deadlock', async () => {
-    for (let round = 0; round < 30; round += 1) {
-      if (round % 2 === 0) await q('DELETE FROM assignments');   // odd rounds change the rows just made
-      const answers = await Promise.all([
-        admin.put(url(w.learner.id, courseA), {}), admin2.put(url(memberB.id, courseA), {}),
-        leadA.put(url(w.leadA.id, courseA), {}), leadB.put(url(w.leadB.id, courseA), {}),
+    // New people each time, so their rows all go into the same last gap of the index; reading a missing row FOR UPDATE
+    // before inserting it would lock that gap in each request, and the inserts would deadlock. Deleting the rows between
+    // rounds instead would leave deleted keys that InnoDB has not purged yet, which the app never has (it keeps rows).
+    const everyone = [];
+    let people;
+    for (let round = 0; round < 4; round += 1) {
+      if (round % 2 === 0) {                                     // odd rounds change the rows just made
+        people = await Promise.all([1, 2, 3, 4].map(() => createUser(t.db, { role: 'learner' })));
+        await addMember(t.db, w.teamA.id, people[2].id);
+        await addMember(t.db, w.teamB.id, people[3].id);
+        everyone.push(...people.map((p) => p.id));
+      }
+      const answers = await race(t.dbConfig, [['SELECT id FROM courses WHERE id = ? FOR UPDATE', [courseA]]], [
+        () => admin.put(url(people[0].id, courseA), {}), () => admin2.put(url(people[1].id, courseA), {}),
+        () => leadA.put(url(people[2].id, courseA), {}), () => leadB.put(url(people[3].id, courseA), {}),
       ]);
       expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
     }
+    expect(await q('SELECT COUNT(*) AS n FROM assignments')).toEqual([{ n: 8 }]);
+    await q(`DELETE FROM team_members WHERE user_id IN (${everyone.map(() => '?').join(',')})`, everyone);
   });
 
   test('a holding saved by someone else after the transaction began is seen, not read as missing (L3)', async () => {
@@ -329,13 +342,15 @@ describe('requests at the same moment (FR-ASN-01, L5)', () => {
   });
 
   test('two people assigning to each other do not deadlock', async () => {
-    for (let round = 0; round < 10; round += 1) {
-      await q('DELETE FROM assignments');
-      const answers = await Promise.all([
-        admin.put(url(secondAdmin.id, courseA), {}), admin2.put(url(w.admin.id, courseA), {}),
-        admin.put(url(secondAdmin.id, courseB), {}), admin2.put(url(w.admin.id, courseB), {}),
+    // Each locks the person it assigns to, then share-locks its own row for the audit entry: without also locking the
+    // actor first, in id order, the two cross. The first round creates the rows, the second changes them.
+    for (let round = 0; round < 2; round += 1) {
+      const answers = await race(t.dbConfig, [['SELECT id FROM courses WHERE id IN (?, ?) FOR UPDATE', [courseA, courseB]]], [
+        () => admin.put(url(secondAdmin.id, courseA), {}), () => admin2.put(url(w.admin.id, courseA), {}),
+        () => admin.put(url(secondAdmin.id, courseB), {}), () => admin2.put(url(w.admin.id, courseB), {}),
       ]);
       expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
     }
+    expect(await rows()).toHaveLength(4);
   });
 });

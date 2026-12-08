@@ -4,6 +4,7 @@ import { setHolding } from '../server/services/assignments.js';
 import { addMember, createTeam, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { race } from './helpers/race.js';
 
 let t, w, admin, admin2, leadA, leadB, learner, memberB, courseA, courseB, unpublishedB;
 const q = (sql, params) => t.db.query(sql, params);
@@ -292,32 +293,34 @@ describe('courses a lead cannot see inside a bundle (FR-ASN-02, L1, L2)', () => 
 describe('requests at the same moment (FR-ASN-02, L4, L5)', () => {
   const pause = () => new Promise((resolve) => { setTimeout(resolve, 500); });
   const statuses = (answers) => answers.map((a) => a.status);
+  const lockBundles = (...ids) => [`SELECT id FROM bundles WHERE id IN (${ids.map(() => '?').join(',')}) FOR UPDATE`, ids];
 
+  // Both lock the bundle first, so they run one after the other: each order is tried once. A new bundle each time,
+  // because deleted holdings that InnoDB has not purged yet lock gaps that the app's own rows never do (it keeps rows).
   test('applying while someone else gives the same bundle to a member', async () => {
-    const id = await make(admin, { name: 'Onboarding' });
-    for (let round = 0; round < 15; round += 1) {
-      await q('DELETE FROM user_bundles');
-      const answers = await Promise.all([
-        leadA.post(applyUrl(id), { teamId: w.teamA.id }), admin2.put(holdingUrl(w.learner.id, id), { dueDate: '2027-01-15' }),
-      ]);
+    for (const applyFirst of [true, false]) {
+      const id = await make(admin, { name: 'Onboarding' });
+      const apply = () => leadA.post(applyUrl(id), { teamId: w.teamA.id });
+      const give = () => admin2.put(holdingUrl(w.learner.id, id), { dueDate: '2027-01-15' });
+      const answers = await race(t.dbConfig, [lockBundles(id)], applyFirst ? [apply, give] : [give, apply], { inOrder: true });
       expect(statuses(answers)).toEqual([200, 200]);
-      expect(await holdings()).toHaveLength(2);
-      expect((await holdings()).find((h) => h.user_id === w.learner.id)).toMatchObject({ due: '2027-01-15', by_admin: 1 });
+      const given = (await holdings()).filter((h) => h.bundle_id === id);
+      expect(given).toHaveLength(2);
+      expect(given.find((h) => h.user_id === w.learner.id)).toMatchObject({ due: '2027-01-15', by_admin: 1 });
     }
   });
 
   test('two applies at once, of one bundle and of two bundles, give each person each bundle once', async () => {
-    const first = await make(admin, { name: 'One' });
-    const second = await make(admin, { name: 'Two' });
-    for (let round = 0; round < 15; round += 1) {
-      await q('DELETE FROM user_bundles');
-      const answers = await Promise.all([
-        admin.post(applyUrl(first), { teamId: w.teamA.id }), admin2.post(applyUrl(first), { teamId: w.teamA.id }),
-        leadA.post(applyUrl(second), { teamId: w.teamA.id }), admin.post(applyUrl(second), { teamId: w.teamB.id }),
+    for (let round = 0; round < 3; round += 1) {
+      const first = await make(admin, { name: 'One' });
+      const second = await make(admin, { name: 'Two' });
+      const answers = await race(t.dbConfig, [lockBundles(first, second)], [
+        () => admin.post(applyUrl(first), { teamId: w.teamA.id }), () => admin2.post(applyUrl(first), { teamId: w.teamA.id }),
+        () => leadA.post(applyUrl(second), { teamId: w.teamA.id }), () => admin.post(applyUrl(second), { teamId: w.teamB.id }),
       ]);
       expect(statuses(answers)).toEqual([200, 200, 200, 200]);
       expect(answers[0].body.assigned + answers[1].body.assigned).toBe(2);
-      expect(await holdings()).toHaveLength(6);
+      expect((await holdings()).filter((h) => [first, second].includes(h.bundle_id))).toHaveLength(6);
     }
   });
 
@@ -355,28 +358,37 @@ describe('requests at the same moment (FR-ASN-02, L4, L5)', () => {
     expect(await holdings()).toEqual([]);
   });
 
+  // Both lock the bundle first, so each order is tried once: an edit that came first is saved before the bundle is
+  // given; one that came second is refused, because the admin's holder would be changed.
   test('a lead editing while an admin gives the bundle never changes what the admin\'s holder was given', async () => {
-    for (let round = 0; round < 15; round += 1) {
+    for (const editFirst of [true, false]) {
       const id = await teamBundle();
-      const [edit, give] = await Promise.all([leadA.patch(url(id), { courseIds: [courseB] }), admin.put(holdingUrl(w.learner.id, id), {})]);
-      expect(give.status).toBe(200);
-      expect([200, 409]).toContain(edit.status);
+      const edit = () => leadA.patch(url(id), { courseIds: [courseB] });
+      const give = () => admin.put(holdingUrl(w.learner.id, id), {});
+      const answers = await race(t.dbConfig, [lockBundles(id)], editFirst ? [edit, give] : [give, edit], { inOrder: true });
+      const [edited, gave] = editFirst ? answers : [answers[1], answers[0]];
+      expect(gave.status).toBe(200);
       const [given] = await q("SELECT id FROM audit_log WHERE action = 'assignment.set' AND details = ?", [JSON.stringify({ bundleId: id, dueDate: null })]);
-      const updates = await audits('bundle.update', id);
-      if (edit.status === 200) expect(updates[0].id).toBeLessThan(given.id);
-      else expect(await courseIdsOf(id)).toEqual([courseA]);
+      if (editFirst) {
+        expect(edited.status).toBe(200);
+        expect((await audits('bundle.update', id))[0].id).toBeLessThan(given.id);
+      } else {
+        expect(edited.status).toBe(409);
+        expect(await courseIdsOf(id)).toEqual([courseA]);
+      }
     }
   });
 
   test('deleting, removing, giving and applying at once never fail', async () => {
-    for (let round = 0; round < 15; round += 1) {
+    for (let round = 0; round < 3; round += 1) {
       const id = await teamBundle();
       const other = await teamBundle();
       await leadA.post(applyUrl(id), { teamId: w.teamA.id });
-      const answers = await Promise.all([
-        leadA.delete(url(id), { confirm: true }), admin.delete(holdingUrl(w.leadA.id, id)),
-        admin2.put(holdingUrl(w.learner.id, id), {}), admin.post(applyUrl(other), { teamId: w.teamA.id }),
-        admin2.post(applyUrl(id), { teamId: w.teamA.id }),
+      // The removal locks people, not the bundle, so its first lock is held as well.
+      const answers = await race(t.dbConfig, [lockBundles(id, other), ['SELECT id FROM users WHERE id IN (?, ?) FOR UPDATE', [w.admin.id, w.leadA.id]]], [
+        () => leadA.delete(url(id), { confirm: true }), () => admin.delete(holdingUrl(w.leadA.id, id)),
+        () => admin2.put(holdingUrl(w.learner.id, id), {}), () => admin.post(applyUrl(other), { teamId: w.teamA.id }),
+        () => admin2.post(applyUrl(id), { teamId: w.teamA.id }),
       ]);
       for (const answer of answers) expect([200, 204, 404, 409]).toContain(answer.status);
     }
@@ -411,27 +423,29 @@ describe('requests at the same moment (FR-ASN-02, L4, L5)', () => {
   });
 
   test('deleting one bundle while a holder of it changes the next one never fails', async () => {
-    for (let round = 0; round < 30; round += 1) {
+    // Each held bundle (empty or not) with each change (adding before or after the next bundle's course).
+    for (const [heldCourses, nextCourses] of [[[], [courseA]], [[courseA, courseB], [courseA]], [[], [courseA, courseB]], [[courseA, courseB], [courseA, courseB]]]) {
       await q('DELETE FROM bundles');
-      const held = await teamBundle(round % 3 === 0 ? [] : [courseA, courseB]);
+      const held = await teamBundle(heldCourses);
       const next = await teamBundle([courseB]);
       expect((await leadA.put(holdingUrl(w.leadA.id, held), {})).status).toBe(200);
-      const answers = await Promise.all([
-        admin.delete(url(held), { confirm: true }), leadA.patch(url(next), { courseIds: round % 2 ? [courseA, courseB] : [courseA] }),
+      const answers = await race(t.dbConfig, [lockBundles(held, next)], [
+        () => admin.delete(url(held), { confirm: true }), () => leadA.patch(url(next), { courseIds: nextCourses }),
       ]);
       expect(statuses(answers)).toEqual([204, 200]);
     }
   });
 
   test('changing the courses of different bundles at once does not deadlock', async () => {
-    for (let round = 0; round < 15; round += 1) {
+    for (let round = 0; round < 3; round += 1) {
       await q('DELETE FROM bundles');
       const ids = [];
       for (let i = 0; i < 4; i += 1) ids.push(await make(admin, { courseIds: [] }));
-      const change = (courseIds) => Promise.all(ids.map((id, i) => (i % 2 ? admin : admin2).patch(url(id), { courseIds })));
+      const together = (send) => race(t.dbConfig, [lockBundles(...ids)], ids.map((id, i) => () => send(id, i)));
+      const change = (courseIds) => together((id, i) => (i % 2 ? admin : admin2).patch(url(id), { courseIds }));
       expect(statuses(await change([courseA, courseB]))).toEqual([200, 200, 200, 200]);
       expect(statuses(await change([unpublishedB, courseA]))).toEqual([200, 200, 200, 200]);
-      expect(statuses(await Promise.all(ids.map((id) => admin.delete(url(id), { confirm: true }))))).toEqual([204, 204, 204, 204]);
+      expect(statuses(await together((id) => admin.delete(url(id), { confirm: true })))).toEqual([204, 204, 204, 204]);
     }
   });
 });
