@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { LEADS, withHandover } from '../services/handover.js';
+import { openTeamIds } from '../services/learning.js';
 import { isTeamLocked } from '../services/permissions.js';
 import { cleanName, toId } from '../validate.js';
 
@@ -14,6 +15,7 @@ async function listTeams(db, viewer) {
     `SELECT tm.team_id, (${LEADS}) AS is_lead, u.id AS user_id, u.name, u.status FROM team_members tm
      JOIN users u ON u.id = tm.user_id WHERE u.status IN ('active', 'invited')`,
   );
+  const openTeams = await openTeamIds(db, viewer);
   const all = teams.map((team) => {
     const onTeam = people.filter((p) => p.team_id === team.id);
     const members = onTeam.filter((p) => p.status === 'active');
@@ -29,7 +31,7 @@ async function listTeams(db, viewer) {
       leads: leads.map((l) => ({ id: l.user_id, name: l.name })),
       invitedLeads,
       isMember,
-      locked: isTeamLocked(viewer, isMember),
+      locked: isTeamLocked(viewer, isMember) && !openTeams.has(team.id),
     };
   });
   // A learner is told about their own teams only (developer decision, 4 December).

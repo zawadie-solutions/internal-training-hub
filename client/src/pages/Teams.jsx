@@ -210,7 +210,7 @@ function TeamCard({ team, isAdmin, onEdit, onMembers }) {
         <Icon name={team.locked ? 'lock' : 'lock_open'} className="!text-lg text-ink-soft" />
         <span>
           <strong>{team.locked ? 'Locked' : 'Open'}</strong>
-          {team.locked && <span className="block text-ink-soft">Training for this team is open to its members</span>}
+          {team.locked && <span className="block text-ink-soft">Training for this team is open to its members and to people assigned one of its courses</span>}
         </span>
       </p>
       {!team.locked && (

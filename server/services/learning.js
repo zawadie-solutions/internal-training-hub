@@ -57,6 +57,12 @@ export async function openCourses(db, user, threshold) {
   return courses;
 }
 
+/** The ids of the teams that have a course this person can open, for the Teams screen's locked state (FR-TEAM-01). */
+export async function openTeamIds(db, user) {
+  const rows = await db.query(`SELECT DISTINCT c.team_id FROM courses c WHERE ${OPEN_COURSE}`, who(user));
+  return new Set(rows.map((row) => row.team_id));
+}
+
 async function openCourse(db, user, courseId) {
   const [row] = await db.query(`SELECT ${COURSE_COLUMNS} FROM courses c JOIN teams t ON t.id = c.team_id WHERE c.id = ? AND ${OPEN_COURSE}`, [courseId, ...who(user)]);
   return row ? courseJson(row) : null;

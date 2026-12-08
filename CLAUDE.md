@@ -104,7 +104,7 @@ MySQL cannot roll back table changes, so write migration statements that are saf
 - The server merges watched ranges, caps them to video length and rejects growth faster than twice real time (a 10 second margin, given once and made up by real time). The player keeps unsent seconds in `sessionStorage` and sends them again; they are dropped when the server refuses them for good (for example after the session has expired).
 - Invite and reset links are secrets: store tokens only as hashes, keep links out of logs and clear job payloads after sending.
 - Escape all user, document and AI text. Audit invites, role changes, deactivations, assignments, publishing and deletions.
-- A role change or deactivation applies at once because the user is read on every request. Admins cannot change their own role or deactivate themselves. A team is locked unless the viewer is an admin or a member of it (`isTeamLocked`); `GET /api/teams` sends learners their own teams only.
+- A role change or deactivation applies at once because the user is read on every request. Admins cannot change their own role or deactivate themselves. A team is locked unless the viewer is an admin, a member of it (`isTeamLocked`) or can open one of its courses through an assignment or bundle (`openTeamIds` in `server/services/learning.js`); `GET /api/teams` sends learners their own teams only.
 - Phases: V1 is the training platform; the AI coach is V2 (hidden entirely in V1); V3 is later improvements. Do not build ahead.
 
 ## Design

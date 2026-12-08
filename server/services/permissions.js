@@ -1,4 +1,7 @@
-/** A team's training is open to admins and to the team's members (decision S5, S6). */
+/**
+ * Membership alone: a team's training is open to admins and to the team's members (decision S5, S6). The Teams screen
+ * also unlocks a team for someone who can open one of its courses through a holding (openTeamIds in learning.js).
+ */
 export const isTeamLocked = (user, isMemberOfTeam) => !(user.role === 'admin' || isMemberOfTeam);
 
 const RESOURCE_SQL = {
