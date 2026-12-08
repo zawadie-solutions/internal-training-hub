@@ -6,16 +6,30 @@ Private training platform for Zawadie Solutions.
 1. Node.js 22 and a MySQL or MariaDB server.
 2. `npm install`, then copy `.env.example` to `.env`.
 3. Fill in `.env`. Set `SESSION_SECRET` (at least 32 characters; make one with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`) and `BOOTSTRAP_ADMIN_EMAIL` to your address, plus the database and `UPLOAD_DIR` values. Leave `SMTP_HOST` empty locally.
-4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start; on a database from an earlier version this adds, among others, `004_course_materials.sql` (course SOPs) and `006_progress.sql` (progress).
+4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start; on a database from an earlier version this adds, among others, `004_course_materials.sql` (course SOPs), `006_progress.sql` (progress), `007_assignments.sql` (assignments and bundles) and `008_app_locks.sql` (used when a team's lead changes).
 5. With the app running, run `npm run worker`. The worker sends the first admin's invitation: with no SMTP settings it is saved as a text file in `UPLOAD_DIR/dev-mail`. Open the file, copy the link into the browser and choose a password. Run `npm run worker` again whenever you invite someone.
 
 ## Courses, SOPs and learners
 - SOPs are uploaded once per course: Media Hub, open the course, "SOPs" (PDF, DOCX, TXT or MD, up to 20 MB). They appear in every lesson of the course. Screenshots are uploaded in the lesson editor. SOPs uploaded to a single lesson before this change stay visible and can be deleted from a draft.
 - Course SOPs have no draft or review step: learners can see and download them as soon as the course has a published lesson. Deleting one removes it from every lesson; published lessons stay published.
 - A lesson can be published with a video, or with a course SOP whose text has been read ("Ready"; this needs `npm run worker`). An older lesson SOP also counts.
-- Team members open their team's active courses that have a published lesson; admins open every such course. Under "Courses" they find the course, its lessons and the lesson page with video, SOP downloads and screenshots. Add people to a team on the Teams screen (admin).
+- Team members open their team's active courses that have a published lesson; admins open every such course; anyone else opens such a course once it is assigned to them (see below). Under "Courses" they find the course, its lessons and the lesson page with video, SOP downloads and screenshots. Add people to a team on the Teams screen (admin).
 - Learners see only their own teams on the Teams screen.
-- Not built yet: assigning courses, bundles, due dates, the dashboard, analytics, and progress reports for leads and admins.
+- Not built yet: the dashboard, analytics, progress reports for leads and admins, and assignment or reminder emails.
+
+## Assignments, bundles and due dates
+- "Assignments" in the sidebar (admins and team leads) has two tabs: People (give or remove a course or bundle, with an optional due date) and Bundles (make, change, delete, apply to a team). A person's card lists what was assigned to them, not what their team membership opens.
+- Admins assign any active course or bundle to anyone who is not deactivated. Team leads assign to members of the teams they lead (themselves included): active courses of those teams, any active course with a published lesson, company-wide bundles and those teams' bundles. A lead cannot change or remove what an admin assigned.
+- A course with nothing published can be assigned (by a lead only for their own teams); it appears under Courses once a lesson is published.
+- Admins make company-wide bundles and manage all bundles. Leads make and manage bundles of the teams they lead, but cannot change or delete one while someone holds it from an admin or is no longer on their teams. A company-wide bundle may hold courses a lead cannot see; the screen gives their number, and assigning the bundle gives them too.
+- Applying a bundle reaches the team's current members only, and never changes a due date someone already has. Courses added to a bundle later reach its holders.
+- Admins can choose courses and bundles, with one due date, while inviting a person (People screen); they are there at the first sign-in.
+- If due dates differ, the earliest applies. A course is overdue from the day after (UTC) while a required lesson is not complete. Courses and the course page show the date; Courses lists overdue ones first.
+- Removing an assignment, taking a course out of a bundle or deleting a bundle ends that access at once and keeps progress. Leaving a team does not remove assigned training.
+
+## Teams without a lead
+- When a team loses its last lead (the lead is deactivated, removed from the team or stops being its lead), active admins are emailed (`npm run worker` sends it) and the Teams screen shows admins "No lead: appoint one under Manage members". Courses, bundles and assignments stay; the team's other leads, or admins, manage them.
+- An invited lead counts as a lead, also after the invite has expired: no email is sent and no warning shows. Resend the invite or appoint someone else.
 
 ## Progress
 - Tracked for each person: which seconds of each video they have played and where they stopped, which SOPs they marked as read, and which lessons they completed. People see only their own.
@@ -78,9 +92,9 @@ Steps 10 to 15 check progress. Test assets are only 10 seconds long, so for thes
 | 7 | Asset deleted, shared asset kept? | works (partly) | Removing a draft's copy of a shared video kept the asset; deleting the archived version that held it removed it from Mux (1 asset left). Deleting a draft with its own video not checked. | 7 December 2026, developer and Claude |
 | 8 | 429 or plan error shown safely? | | | |
 | 9 | A team member who is a learner can play the published video? | works | Checked with the 10 second test video in a headless browser. | 7 December 2026, developer and Claude |
-| 10 | Resumes where it stopped? | not done | | |
-| 11 | Skipping to the end leaves the lesson not completed? | not done | | |
-| 12 | Watching 90% completes the lesson? | not done | | |
+| 10 | Resumes where it stopped? | not confirmed step by step | Developer reports progress works; this step was not named. | 7 December 2026, developer |
+| 11 | Skipping to the end leaves the lesson not completed? | not confirmed step by step | Developer reports progress works; this step was not named. | 7 December 2026, developer |
+| 12 | Watching 90% completes the lesson? | not confirmed step by step | Developer reports progress works; this step was not named. | 7 December 2026, developer |
 | 13 | Playback continues past the token lifetime? | not done | | |
 | 14 | Progress recorded with the tab in the background? | not done | | |
 | 15 | Progress recorded at 2x speed? | not done | | |

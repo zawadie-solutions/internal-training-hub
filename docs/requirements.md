@@ -105,7 +105,7 @@ There are three roles, and the server must enforce them on every request.
 | Create and edit courses and lessons | All teams | Own teams | No |
 | Upload videos, SOPs and screenshots | All teams | Own teams | No |
 | Review and publish lessons and questions | All teams | Own teams | No |
-| Manage bundles and assign training | Yes | No (default) | No |
+| Manage bundles and assign training | Yes | Members of own teams; own teams' bundles | No |
 | Open course content | All | Own teams and assigned | Own teams and assigned |
 | Use the AI coach | On content they can open | On content they can open | On assigned lessons |
 | See progress | Everyone | Learners on own teams' courses | Own only |
@@ -148,9 +148,10 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
 | FR-TEAM-01 | Admins and leads browse all teams with lead and member count; learners see their own teams | Teams without accessible training show a locked state and no content; other teams are not sent to learners | V1 |
+| FR-TEAM-02 | When a team is left without a lead, admins are emailed and the team shows it until a lead is appointed | Courses, bundles and assignments stay with the team | V1 |
 | FR-CRS-01 | Leads create courses and ordered, optionally required, lessons for their teams | A lead cannot edit another team's course | V1 |
-| FR-ASN-01 | Admin assigns or removes courses and bundles for people, with an optional due date | Access changes on the next request; progress is kept after removal | V1 |
-| FR-ASN-02 | Bundles can be applied to all current members of a team | No duplicate assignments are created; courses added to a bundle later reach its holders | V1 |
+| FR-ASN-01 | Admin or team lead assigns or removes courses and bundles for people, with an optional due date; leads only for members of the teams they lead, and they cannot change or remove an assignment an admin made | Access changes on the next request; progress is kept after removal | V1 |
+| FR-ASN-02 | Bundles can be applied to all current members of a team, by an admin (any team) or a team lead (a team they lead, with a company-wide bundle or one of their own teams' bundles) | No duplicate assignments are created; courses added to a bundle later reach its holders | V1 |
 
 ### Content
 
@@ -207,8 +208,9 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 | Teams | `/teams` | All | Cards: team, lead, members, progress, "Access Learning Portal" button | V1 |
 | Learning page | `/lessons/:id` | Permitted users | Video player and lesson list; materials tabs; coach panel in V2 | V1, V2 |
 | Media Hub | `/manage` | Lead, admin | Courses, lessons, uploads, processing status, review and publish | V1 |
+| Assignments | `/assignments` | Lead, admin | Assign training, bundles | V1 |
 | Analytics | `/progress` | Lead, admin | Progress by person, team and course | V1 |
-| People | `/settings/people` | Admin | Invites, roles, teams, assignments, bundles | V1 |
+| People | `/settings/people` | Admin | Invites, roles, teams | V1 |
 | Process library and search | `/processes` | All | Accessible SOPs and search | V3 |
 | AI helper | `/helper` | All | Questions across assigned courses | V3 |
 
@@ -355,8 +357,8 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `transcript_segments` | video\_id, start\_ms, end\_ms, text | V1 |
 | `materials` | lesson\_version\_id or course\_id, type (sop, screenshot), stored\_name, original\_name, mime, size, caption, position, status, ai\_description, description\_approved\_at | V1 |
 | `material_chunks` | material\_id, position, heading\_or\_page, text (full-text index) | V1 |
-| `bundles`, `bundle_courses` | name; bundle\_id, course\_id | V1 |
-| `assignments` | user\_id, course\_id, due\_date, assigned\_by, revoked\_at (direct assignments) | V1 |
+| `bundles`, `bundle_courses` | name, team\_id (empty for a company-wide bundle); bundle\_id, course\_id | V1 |
+| `assignments` | user\_id, course\_id, due\_date, by\_admin, assigned\_by, revoked\_at (direct assignments) | V1 |
 | `video_progress` | user\_id, mux\_asset\_id, watched\_ranges (JSON), last\_position, percent, reported\_at | V1 |
 | `material_reads` | user\_id, stored\_name, read\_at | V1 |
 | `lesson_progress` | user\_id, lesson\_id, lesson\_version\_id, quiz\_score (V2), completed\_at | V1 |
@@ -370,7 +372,7 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `escalations` | user\_id, lesson\_version\_id, question, reply, status, type (uncovered, conflict) | V2 |
 | `ai_usage` | user\_id, task, model, input\_tokens, output\_tokens, latency\_ms, status | V2 |
 | `notifications`, `feedback` | recipient or author, lesson, type, status | V3 |
-| user\_bundles | user\_id, bundle\_id, due\_date, assigned\_by, revoked\_at | V1 |
+| user\_bundles | user\_id, bundle\_id, due\_date, by\_admin, assigned\_by, revoked\_at | V1 |
 | rate\_limits | limit\_key, window\_start, request\_count | V1 |
 
 - Completion belongs to a lesson version. Publishing a new version does not remove an earlier completion in V1; the lesson counts as complete if any version was completed.
@@ -394,7 +396,7 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | `/api/lessons/:id/playback` | signed playback tokens | By permission |
 | `/api/learn` | courses, course, lesson, transcript, playback, download | Signed in, content the person may open |
 | `/api/progress` | save watched ranges, mark SOP read, reports, CSV | By permission |
-| `/api/assignments`, `/api/bundles` | manage | Admin |
+| `/api/assignments`, `/api/bundles` | manage | Admin; leads for their teams |
 | `/api/coach` (V2) | questions, ask, answer checkpoint, escalate, reply | By permission |
 | `/api/webhooks/mux` | receive events | Signature check, no session |
 | `/api/health` | app and database status, no sensitive detail | Public |
@@ -535,7 +537,7 @@ The build can start now using the defaults below; confirm them with the project 
 
 | Decision | Default until confirmed | Needed by |
 | --- | --- | --- |
-| Can team leads assign training? | No, admins only | M4 |
+| Can team leads assign training? | Yes (developer decision, 7 December 2026) | M4 |
 | Company Google or Microsoft sign-in? | Email and password; single sign-on can be added later | M2 |
 | Restrict invites to a company email domain? | Optional `ALLOWED_EMAIL_DOMAINS` setting, empty by default | M2 |
 | Must a second person review lessons? | No, a team lead may review and publish their own | M3 |
