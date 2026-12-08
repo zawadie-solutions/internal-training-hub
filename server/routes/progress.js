@@ -1,9 +1,10 @@
 import { Router } from 'express';
-import { requireAuth } from '../middleware/auth.js';
-import { openLesson, openMaterial } from '../services/learning.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import { openLesson, openMaterial, today } from '../services/learning.js';
 import { markRead, recordCompletions, saveWatched } from '../services/progress.js';
 import { rateLimit } from '../services/rateLimit.js';
-import { myTraining } from '../services/reports.js';
+import { myTraining, overview, report, reportCsv, STATUSES, teamProgress } from '../services/reports.js';
+import { toId } from '../validate.js';
 
 const REFUSALS = {
   no_video: [409, 'This lesson has no video to track.'],
@@ -11,7 +12,24 @@ const REFUSALS = {
   too_fast: [422, 'That is more video than could have been watched in this time.'],
 };
 
-/** A person's own progress. What they may report on is the same rule as what they may open. */
+const managers = requireRole('admin', 'team_lead');
+
+/** Returns the report filters, or null when one is not understood. An empty one is no filter. */
+function readFilters({ teamId, courseId, status, q }) {
+  const filters = {};
+  if (teamId) { filters.teamId = toId(teamId); if (!filters.teamId) return null; }
+  if (courseId) { filters.courseId = toId(courseId); if (!filters.courseId) return null; }
+  // 'optional' is last and never appears in a report (N6).
+  if (status) { if (!STATUSES.slice(0, -1).includes(status)) return null; filters.status = status; }
+  if (q) { if (typeof q !== 'string' || q.length > 100) return null; filters.q = q.trim(); }
+  return filters;
+}
+const badFilter = (res) => res.status(400).json({ error: 'That filter was not understood.' });
+
+/**
+ * A person's own progress, and the reports built from everyone's. What a person may report on is the same rule as what
+ * they may open; who sees whose figures is decided in services/reports.js (N1).
+ */
 export function progressRouter({ db, config }) {
   const router = Router();
   router.use(requireAuth);
@@ -21,7 +39,22 @@ export function progressRouter({ db, config }) {
 
   router.get('/me', async (req, res) => res.json(await myTraining(db, req.auth.user, threshold)));
 
-  router.post('/lessons/:id/watched',async (req, res) => {
+  router.get('/teams', async (req, res) => res.json(await teamProgress(db, req.auth.user, threshold)));
+  router.get('/overview', managers, async (req, res) => res.json(await overview(db, req.auth.user, threshold)));
+  router.get('/report', managers, async (req, res) => {
+    const filters = readFilters(req.query);
+    return filters ? res.json(await report(db, req.auth.user, filters, threshold)) : badFilter(res);
+  });
+  router.get('/report.csv', requireRole('admin'), async (req, res) => {
+    const filters = readFilters(req.query);
+    if (!filters) return badFilter(res);
+    // The headers are set only once there is a file, so that an error is not saved as one.
+    const file = await reportCsv(db, req.auth.user, filters, threshold);
+    res.set({ 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="training-progress-${today()}.csv"` });
+    return res.type('text/csv').send(file);
+  });
+
+  router.post('/lessons/:id/watched', async (req, res) => {
     const userId = req.auth.user.id;
     const lesson = await openLesson(db, req.auth.user, req.params.id);
     if (!lesson) return missing(res);
