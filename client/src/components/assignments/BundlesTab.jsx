@@ -6,7 +6,7 @@ import { EmptyState } from '../States.jsx';
 import { primaryButton, smallButton, smallDangerButton } from '../ui.js';
 import ApplyBundleDialog from './ApplyBundleDialog.jsx';
 import BundleDialog, { UNKNOWN_COURSE } from './BundleDialog.jsx';
-import { countOf, isStale } from './shared.jsx';
+import { countOf, HiddenCoursesNote, isStale } from './shared.jsx';
 
 const NEW_ID = 'new-bundle';
 const editId = (id) => `edit-bundle-${id}`;
@@ -50,10 +50,12 @@ function BundleCard({ bundle, courses, onApply, onEdit, onDelete }) {
 export default function BundlesTab({ options, isAdmin, onOpen, onChanged, onStale }) {
   const [dialog, setDialog] = useState(null); // { kind: 'new' | 'edit' | 'apply' | 'delete', bundle? }
   const { bundles, courses, teams } = options;
-  const open = (next) => { onOpen(); setDialog(next); };
+  // Not before the last change has been read back: a dialog must not start from what it replaced.
+  const open = async (next) => { if (await onOpen()) setDialog(next); };
+  const current = dialog?.bundle && (bundles.find((b) => b.id === dialog.bundle.id) ?? dialog.bundle);
 
   async function remove() {
-    const { bundle } = dialog;
+    const bundle = current;
     try {
       await api(`/bundles/${bundle.id}`, { method: 'DELETE', body: { confirm: true } });
     } catch (err) {
@@ -72,7 +74,7 @@ export default function BundlesTab({ options, isAdmin, onOpen, onChanged, onStal
       {bundles.length === 0 ? (
         <EmptyState title="No bundles yet" text="A bundle is a set of courses that you can assign in one go." />
       ) : (
-        <ul className="grid gap-3 md:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {bundles.map((b) => (
             <BundleCard
               key={b.id}
@@ -88,32 +90,33 @@ export default function BundlesTab({ options, isAdmin, onOpen, onChanged, onStal
 
       {(dialog?.kind === 'new' || dialog?.kind === 'edit') && (
         <BundleDialog
-          bundle={dialog.bundle}
+          bundle={current}
           options={options}
           isAdmin={isAdmin}
           onClose={() => setDialog(null)}
           onStale={onStale}
-          onSaved={(message) => { setDialog(null); onChanged(message, dialog.bundle ? editId(dialog.bundle.id) : NEW_ID); }}
+          onSaved={(message) => { setDialog(null); onChanged(message, current ? editId(current.id) : NEW_ID); }}
         />
       )}
       {dialog?.kind === 'apply' && (
         <ApplyBundleDialog
-          bundle={dialog.bundle}
+          bundle={current}
           teams={teams}
           onClose={() => setDialog(null)}
           onStale={onStale}
-          onApplied={(message) => { setDialog(null); onChanged(message, applyId(dialog.bundle.id)); }}
+          onApplied={(message) => { setDialog(null); onChanged(message, applyId(current.id)); }}
         />
       )}
       {dialog?.kind === 'delete' && (
         <ConfirmDialog
-          title={`Delete ${dialog.bundle.name}?`}
+          title={`Delete ${current.name}?`}
           confirmLabel="Delete bundle"
           busyLabel="Deleting…"
           onConfirm={remove}
           onClose={() => setDialog(null)}
         >
           <p>People who hold this bundle lose access to its courses unless something else gives it. Their progress is kept.</p>
+          <HiddenCoursesNote bundle={current} lost />
         </ConfirmDialog>
       )}
     </>

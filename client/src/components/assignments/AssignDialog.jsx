@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
 import Dialog from '../Dialog.jsx';
+import FormError from '../FormError.jsx';
 import { inputClass, labelClass, primaryButton, secondaryButton } from '../ui.js';
-import { DueDateField, dueText, FormError, HiddenCoursesNote, isStale, nameOf } from './shared.jsx';
+import { DueDateField, dueText, HiddenCoursesNote, isStale, nameOf } from './shared.jsx';
 
 const KINDS = [
   { kind: 'course', label: 'Course', path: 'courses', key: 'courseId' },
@@ -16,7 +17,7 @@ const bundleLabel = (b) => `${b.name} (${b.teamName ?? 'Company-wide'})`;
 export default function AssignDialog({ person, options, onClose, onSaved, onStale }) {
   const [kind, setKind] = useState('course');
   const [targetId, setTargetId] = useState('');
-  const [dueDate, setDueDate] = useState('');
+  const [typedDate, setDueDate] = useState(null); // null until the field is used
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -24,6 +25,9 @@ export default function AssignDialog({ person, options, onClose, onSaved, onStal
   const targets = options[chosen.path];
   const target = targets.find((t) => String(t.id) === targetId);
   const held = target && person[chosen.path].find((h) => h[chosen.key] === target.id);
+  const locked = held ? !held.canChange : false;
+  // What they already have is shown with its date, so saving does not clear it unasked.
+  const dueDate = typedDate ?? held?.dueDate ?? '';
 
   async function onSubmit(event) {
     event.preventDefault();
@@ -66,22 +70,23 @@ export default function AssignDialog({ person, options, onClose, onSaved, onStal
           {targets.length === 0 ? (
             <p id="assign-target" className="text-ink-soft">There are no {chosen.path} you can assign yet.</p>
           ) : (
-            <select id="assign-target" value={targetId} onChange={(e) => { setTargetId(e.target.value); setError(''); }} required className={inputClass}>
+            <select id="assign-target" value={target ? targetId : ''} onChange={(e) => { setTargetId(e.target.value); setError(''); }} required className={inputClass}>
               <option value="">Choose a {chosen.kind}</option>
               {targets.map((t) => <option key={t.id} value={t.id}>{kind === 'course' ? courseLabel(t) : bundleLabel(t)}</option>)}
             </select>
           )}
         </div>
         {kind === 'bundle' && <HiddenCoursesNote bundle={target} />}
-        {held?.canChange && (
-          <p role="status" className="text-sm text-ink-soft">
-            {nameOf(person)} already has this ({dueText(held.dueDate)}). Saving replaces the due date with the one below.
+        {held && (
+          <p id="assign-held" role="status" className={locked ? 'rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800' : 'text-sm text-ink-soft'}>
+            {nameOf(person)} already has this ({dueText(held.dueDate)}).{' '}
+            {locked ? 'An administrator assigned it, so only an administrator can change it.' : 'Saving sets its due date to the one below.'}
           </p>
         )}
-        <DueDateField id="assign-due" value={dueDate} onChange={setDueDate} />
+        <DueDateField id="assign-due" value={dueDate} onChange={setDueDate} describedBy={held ? 'assign-held' : undefined} />
         <div className="flex flex-wrap justify-end gap-3 pt-2">
           <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>
-          <button type="submit" disabled={busy || targets.length === 0} className={primaryButton}>{busy ? 'Assigning…' : 'Assign'}</button>
+          <button type="submit" disabled={busy || locked || targets.length === 0} className={primaryButton}>{busy ? 'Assigning…' : 'Assign'}</button>
         </div>
       </form>
     </Dialog>

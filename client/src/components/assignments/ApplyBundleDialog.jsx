@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
 import Dialog from '../Dialog.jsx';
+import FormError from '../FormError.jsx';
 import { inputClass, labelClass, primaryButton, secondaryButton } from '../ui.js';
-import { countOf, DueDateField, FormError, HiddenCoursesNote, isStale } from './shared.jsx';
+import { countOf, DueDateField, HiddenCoursesNote, isStale } from './shared.jsx';
 
 /** Gives a bundle to everyone on a team today (FR-ASN-02). Whoever already has it keeps their date. */
 export default function ApplyBundleDialog({ bundle, teams, onClose, onApplied, onStale }) {

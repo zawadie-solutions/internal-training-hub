@@ -1,28 +1,40 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
 import Dialog from '../Dialog.jsx';
+import FormError from '../FormError.jsx';
 import { inputClass, labelClass, primaryButton, secondaryButton } from '../ui.js';
-import { countOf, FormError, isStale } from './shared.jsx';
+import { countOf, isStale } from './shared.jsx';
 
 const COMPANY = 'company';
 export const UNKNOWN_COURSE = 'A course you cannot assign';
+const sameCourses = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
 
 /**
  * Create (no `bundle`) or edit a bundle (FR-ASN-02). `teams` are those the person may create for; a bundle never moves
  * to another team. Courses the person cannot see are not listed and the server keeps them in place.
+ * Only what was changed here is sent, so a rename does not undo courses someone else added meanwhile.
  */
 export default function BundleDialog({ bundle, options, isAdmin, onClose, onSaved, onStale }) {
   const { courses, teams } = options;
-  const [name, setName] = useState(bundle?.name ?? '');
+  const [typedName, setName] = useState(null); // null until the field is used
   const [team, setTeam] = useState(!isAdmin && teams.length === 1 ? String(teams[0].id) : '');
-  const [chosen, setChosen] = useState(bundle?.courseIds ?? []); // in the bundle's order; new ones go at the end
+  const [picked, setPicked] = useState(null); // { from, ids } once a box has been used
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const name = typedName ?? bundle?.name ?? '';
+  const current = bundle?.courseIds ?? [];
   // A course the bundle holds but the options do not (archived) stays listed, so it can be kept or taken out.
-  const extras = (bundle?.courseIds ?? []).filter((id) => !courses.some((c) => c.id === id)).map((id) => ({ id, title: UNKNOWN_COURSE }));
+  const extras = current.filter((id) => !courses.some((c) => c.id === id)).map((id) => ({ id, title: UNKNOWN_COURSE }));
   const all = [...courses, ...extras];
+  // In the bundle's order, new ones at the end. A ticked course that has no box any more (archived meanwhile) is left out.
+  const wantedIds = picked?.ids ?? current;
+  const chosen = wantedIds.filter((id) => all.some((c) => c.id === id));
+  const toggle = (id, on) => setPicked((before) => {
+    const ids = before?.ids ?? current;
+    return { from: before?.from ?? current, ids: on ? [...ids, id] : ids.filter((other) => other !== id) };
+  });
   const wanted = filter.trim().toLowerCase();
   const shown = wanted ? all.filter((c) => `${c.title} ${c.teamName ?? ''}`.toLowerCase().includes(wanted)) : all;
 
@@ -43,10 +55,15 @@ export default function BundleDialog({ bundle, options, isAdmin, onClose, onSave
   async function onSubmit(event) {
     event.preventDefault();
     if (!name.trim()) { setError('Enter a bundle name of up to 120 characters.'); return; }
+    const changes = bundle && {
+      ...(typedName !== null && typedName.trim() !== bundle.name ? { name: typedName } : {}),
+      ...(picked && !sameCourses(picked.from, chosen) ? { courseIds: chosen } : {}),
+    };
+    if (changes && Object.keys(changes).length === 0) { onClose(); return; }
     setBusy(true);
     setError('');
     try {
-      if (bundle) await api(`/bundles/${bundle.id}`, { method: 'PATCH', body: { name, courseIds: chosen } });
+      if (bundle) await api(`/bundles/${bundle.id}`, { method: 'PATCH', body: changes });
       else await api('/bundles', { method: 'POST', body: { name, teamId: team === COMPANY ? null : Number(team), courseIds: chosen } });
       onSaved(`Bundle ${name.trim()} ${bundle ? 'saved' : 'created'}`);
     } catch (err) {
@@ -102,7 +119,7 @@ export default function BundleDialog({ bundle, options, isAdmin, onClose, onSave
                       <input
                         type="checkbox"
                         checked={chosen.includes(c.id)}
-                        onChange={(e) => setChosen((ids) => (e.target.checked ? [...ids, c.id] : ids.filter((id) => id !== c.id)))}
+                        onChange={(e) => toggle(c.id, e.target.checked)}
                         className="mt-1 size-4 shrink-0"
                       />
                       <span className="min-w-0 break-words">
@@ -116,6 +133,11 @@ export default function BundleDialog({ bundle, options, isAdmin, onClose, onSave
             </>
           )}
         </fieldset>
+        {chosen.length < wantedIds.length && (
+          <p role="status" className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+            A course you had chosen can no longer be added, so it has been left out.
+          </p>
+        )}
         {bundle?.hiddenCourses > 0 && (
           <p className="text-sm text-ink-soft">
             {countOf(bundle.hiddenCourses, 'more course')} you cannot see {bundle.hiddenCourses === 1 ? 'stays' : 'stay'} in this bundle.

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Dialog from '../Dialog.jsx';
+import FormError from '../FormError.jsx';
 import { dangerButton, primaryButton, secondaryButton } from '../ui.js';
 
 /**
@@ -24,7 +25,7 @@ export default function ConfirmDialog({ title, confirmLabel, busyLabel, danger =
   return (
     <Dialog title={title} onClose={onClose}>
       <div className="space-y-4">
-        {error && <p role="alert" className="rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{error}</p>}
+        <FormError>{error}</FormError>
         <div className="space-y-2">{children}</div>
         <div className="flex flex-wrap justify-end gap-3 pt-2">
           <button type="button" data-autofocus onClick={onClose} className={secondaryButton}>Cancel</button>

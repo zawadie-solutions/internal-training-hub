@@ -5,17 +5,23 @@ import Icon from '../Icon.jsx';
 import { EmptyState } from '../States.jsx';
 import { inputClass, labelClass, smallButton, smallDangerButton } from '../ui.js';
 import AssignDialog from './AssignDialog.jsx';
-import { countOf, dueText, isStale, nameOf } from './shared.jsx';
+import { countOf, dueText, HiddenCoursesNote, isStale, nameOf } from './shared.jsx';
 
 const assignId = (person) => `assign-${person.id}`;
 
 /** Courses and bundles in one list, each knowing the address that removes it. */
 const trainingOf = (person) => [
   ...person.courses.map((c) => ({ path: `courses/${c.courseId}`, kind: 'Course', title: c.title, dueDate: c.dueDate, canChange: c.canChange })),
-  ...person.bundles.map((b) => ({ path: `bundles/${b.bundleId}`, kind: 'Bundle', title: b.name, dueDate: b.dueDate, canChange: b.canChange })),
+  ...person.bundles.map((b) => ({ path: `bundles/${b.bundleId}`, bundleId: b.bundleId, kind: 'Bundle', title: b.name, dueDate: b.dueDate, canChange: b.canChange })),
 ];
 
-function PersonCard({ person, onAssign, onRemove }) {
+/** A held bundle can hold courses the viewer is not told of. */
+function hiddenText(bundles, item) {
+  const hidden = bundles.find((b) => b.id === item.bundleId)?.hiddenCourses;
+  return hidden ? ` · holds ${countOf(hidden, 'course')} you cannot see` : '';
+}
+
+function PersonCard({ person, bundles, onAssign, onRemove }) {
   const training = trainingOf(person);
   const headingId = `person-${person.id}`;
   return (
@@ -41,7 +47,7 @@ function PersonCard({ person, onAssign, onRemove }) {
             <li key={item.path} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
               <div className="min-w-0">
                 <p className="break-words font-semibold">{item.title}</p>
-                <p className="text-sm text-ink-soft">{item.kind} · {dueText(item.dueDate)}</p>
+                <p className="text-sm text-ink-soft">{item.kind} · {dueText(item.dueDate)}{hiddenText(bundles, item)}</p>
               </div>
               {item.canChange ? (
                 <button type="button" onClick={() => onRemove(person, item)} className={smallDangerButton}>
@@ -69,10 +75,13 @@ export default function PeopleTab({ people, options, onOpen, onChanged, onStale 
 
   const wanted = search.trim().toLowerCase();
   const shown = wanted ? people.filter((p) => `${p.name} ${p.email}`.toLowerCase().includes(wanted)) : people;
-  const open = (next) => { onOpen(); setDialog(next); };
+  // Not before the last change has been read back: a dialog must not start from what it replaced.
+  const open = async (next) => { if (await onOpen()) setDialog(next); };
+  // The person as they are now: a reload behind the dialog (after a 409) changes what they hold.
+  const person = dialog && (people.find((p) => p.id === dialog.person.id) ?? dialog.person);
 
   async function remove() {
-    const { person, item } = dialog;
+    const { item } = dialog;
     try {
       await api(`/assignments/users/${person.id}/${item.path}`, { method: 'DELETE' });
     } catch (err) {
@@ -98,6 +107,7 @@ export default function PeopleTab({ people, options, onOpen, onChanged, onStale 
             <PersonCard
               key={p.id}
               person={p}
+              bundles={options.bundles}
               onAssign={(person) => open({ kind: 'assign', person })}
               onRemove={(person, item) => open({ kind: 'remove', person, item })}
             />
@@ -107,11 +117,11 @@ export default function PeopleTab({ people, options, onOpen, onChanged, onStale 
 
       {dialog?.kind === 'assign' && (
         <AssignDialog
-          person={dialog.person}
+          person={person}
           options={options}
           onClose={() => setDialog(null)}
           onStale={onStale}
-          onSaved={(message) => { setDialog(null); onChanged(message, assignId(dialog.person)); }}
+          onSaved={(message) => { setDialog(null); onChanged(message, assignId(person)); }}
         />
       )}
       {dialog?.kind === 'remove' && (
@@ -122,7 +132,8 @@ export default function PeopleTab({ people, options, onOpen, onChanged, onStale 
           onConfirm={remove}
           onClose={() => setDialog(null)}
         >
-          <p className="break-words">{nameOf(dialog.person)} will no longer see this training unless their team or another assignment gives it. Their progress is kept.</p>
+          <p className="break-words">{nameOf(person)} will no longer see this training unless their team or another assignment gives it. Their progress is kept.</p>
+          <HiddenCoursesNote bundle={options.bundles.find((b) => b.id === dialog.item.bundleId)} lost />
         </ConfirmDialog>
       )}
     </>

@@ -52,19 +52,28 @@ export default function Assignments() {
   const sequence = useRef(0);
   const heading = useRef(null);
   const focusAfterReload = useRef(null);
+  const pending = useRef(null); // the latest load
+  const outdated = useRef(true); // true until the latest load has succeeded
+  const tabNow = useRef(tab);
+  tabNow.current = tab;
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     const mine = ++sequence.current;
-    try {
-      const [{ people }, options] = await Promise.all([api('/assignments/people'), api('/assignments/options')]);
-      if (mine !== sequence.current) return;
-      setData({ people, options });
-      setError('');
-    } catch (err) {
-      if (mine !== sequence.current) return;
-      if (err instanceof ApiError && err.status === 403) setDenied(true);
-      else setError(err.message);
-    }
+    outdated.current = true;
+    pending.current = (async () => {
+      try {
+        const [{ people }, options] = await Promise.all([api('/assignments/people'), api('/assignments/options')]);
+        if (mine !== sequence.current) return;
+        outdated.current = false;
+        setData({ people, options });
+        setError('');
+      } catch (err) {
+        if (mine !== sequence.current) return;
+        if (err instanceof ApiError && err.status === 403) setDenied(true);
+        else setError(err.message);
+      }
+    })();
+    return pending.current;
   }, []);
   useEffect(() => { if (allowed) load(); }, [allowed, load]);
 
@@ -84,6 +93,18 @@ export default function Assignments() {
     load();
   }, [focus, load]);
   const clearNotice = useCallback(() => setNotice(''), []);
+  /**
+   * Before a dialog opens: waits until what is on screen is current, trying once more if the last reload failed.
+   * False when it still is not (the alert says so), or the person has moved to the other tab meanwhile.
+   */
+  const beforeOpen = useCallback(async () => {
+    setNotice('');
+    const from = tabNow.current;
+    let waited = null;
+    while (waited !== pending.current) { waited = pending.current; await waited; }
+    if (outdated.current) { setError(''); await load(); }
+    return !outdated.current && tabNow.current === from;
+  }, [load]);
 
   if (!allowed || denied) return <NoAccess />;
 
@@ -93,7 +114,7 @@ export default function Assignments() {
       ? <ErrorState message={error} onRetry={() => { setError(''); load(); }} />
       : <Loading label="Loading assignments…" />;
   } else {
-    const shared = { options: data.options, onOpen: clearNotice, onChanged: changed, onStale: load };
+    const shared = { options: data.options, onOpen: beforeOpen, onChanged: changed, onStale: load };
     body = (
       <>
         <Tabs tab={tab} onTab={(next) => { clearNotice(); setTab(next); }} />
