@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
+import DueDate from '../components/DueDate.jsx';
 import Icon from '../components/Icon.jsx';
 import ProgressBar from '../components/ProgressBar.jsx';
 import RefreshProblem from '../components/RefreshProblem.jsx';
@@ -38,6 +39,7 @@ export default function LearnCourse() {
       </nav>
       <header>
         <h1 ref={heading} tabIndex={-1} className="break-words text-3xl font-bold tracking-tight focus:outline-none">{course.title}</h1>
+        {course.dueDate && <div className="mt-2"><DueDate dueDate={course.dueDate} overdue={course.overdue} /></div>}
         <p className="mt-1 break-words text-ink-soft">Team: <span className="font-semibold text-ink">{course.teamName}</span></p>
         {course.description && <p className="mt-2 max-w-2xl break-words text-ink-soft">{course.description}</p>}
         <div className="mt-3 max-w-2xl"><ProgressBar progress={course.progress} /></div>

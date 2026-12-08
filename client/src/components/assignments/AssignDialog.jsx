@@ -3,15 +3,12 @@ import { api } from '../../api.js';
 import Dialog from '../Dialog.jsx';
 import FormError from '../FormError.jsx';
 import { inputClass, labelClass, primaryButton, secondaryButton } from '../ui.js';
-import { DueDateField, dueText, HiddenCoursesNote, isStale, nameOf } from './shared.jsx';
+import { bundleLabel, courseLabel, DueDateField, dueText, HiddenCoursesNote, isStale, nameOf } from './shared.jsx';
 
 const KINDS = [
   { kind: 'course', label: 'Course', path: 'courses', key: 'courseId' },
   { kind: 'bundle', label: 'Bundle', path: 'bundles', key: 'bundleId' },
 ];
-
-const courseLabel = (c) => `${c.title} (${c.teamName})${c.published ? '' : ', nothing published yet'}`;
-const bundleLabel = (b) => `${b.name} (${b.teamName ?? 'Company-wide'})`;
 
 /** Gives one person one course or bundle (FR-ASN-01). Giving what they already have changes its due date. */
 export default function AssignDialog({ person, options, onClose, onSaved, onStale }) {

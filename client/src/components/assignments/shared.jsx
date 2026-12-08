@@ -1,12 +1,14 @@
-/** Words and pieces shared by the Assignments screen (FR-ASN-01, FR-ASN-02). */
+/** Words and pieces shared by the Assignments screen and the invite dialog (FR-ASN-01, FR-ASN-02, FR-ADM-02). */
+import { dayText } from '../DueDate.jsx';
 import { inputClass, labelClass } from '../ui.js';
 
 export const nameOf = (person) => person.name || person.email;
 
-// A due date is a day, not a moment: read and shown in UTC so it never shifts by one.
-export const dueText = (dueDate) => (dueDate
-  ? `Due ${new Date(dueDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`
-  : 'No due date');
+export const dueText = (dueDate) => (dueDate ? `Due ${dayText(dueDate)}` : 'No due date');
+
+// How a course or bundle from GET /assignments/options is named where one is chosen.
+export const courseLabel = (c) => `${c.title} (${c.teamName})${c.published ? '' : ', nothing published yet'}`;
+export const bundleLabel = (b) => `${b.name} (${b.teamName ?? 'Company-wide'})`;
 
 export const countOf = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 

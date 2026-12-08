@@ -8,7 +8,7 @@ export default function Home() {
   return (
     <>
       <h1 className="mb-6 text-3xl font-bold tracking-tight">Welcome, {firstName(user)}</h1>
-      <EmptyState title="Nothing assigned yet" text="Find your team's training under Courses."
+      <EmptyState title="Your training" text="Courses from your teams and training assigned to you are under Courses."
         action={<Link to="/courses" className="font-semibold text-primary underline">Go to Courses</Link>} />
     </>
   );
