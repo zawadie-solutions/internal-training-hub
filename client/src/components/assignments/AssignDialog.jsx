@@ -25,6 +25,8 @@ export default function AssignDialog({ person, options, onClose, onSaved, onStal
   const locked = held ? !held.canChange : false;
   // What they already have is shown with its date, so saving does not clear it unasked.
   const dueDate = typedDate ?? held?.dueDate ?? '';
+  // A date typed for one course or bundle is not carried over to another.
+  const choose = (id) => { setTargetId(id); setDueDate(null); setError(''); };
 
   async function onSubmit(event) {
     event.preventDefault();
@@ -54,7 +56,7 @@ export default function AssignDialog({ person, options, onClose, onSaved, onStal
                   name="assign-kind"
                   value={k.kind}
                   checked={kind === k.kind}
-                  onChange={() => { setKind(k.kind); setTargetId(''); setError(''); }}
+                  onChange={() => { setKind(k.kind); choose(''); }}
                   className="size-4"
                 />
                 {k.label}
@@ -67,7 +69,7 @@ export default function AssignDialog({ person, options, onClose, onSaved, onStal
           {targets.length === 0 ? (
             <p id="assign-target" className="text-ink-soft">There are no {chosen.path} you can assign yet.</p>
           ) : (
-            <select id="assign-target" value={target ? targetId : ''} onChange={(e) => { setTargetId(e.target.value); setError(''); }} required className={inputClass}>
+            <select id="assign-target" value={target ? targetId : ''} onChange={(e) => choose(e.target.value)} required className={inputClass}>
               <option value="">Choose a {chosen.kind}</option>
               {targets.map((t) => <option key={t.id} value={t.id}>{kind === 'course' ? courseLabel(t) : bundleLabel(t)}</option>)}
             </select>
@@ -75,7 +77,7 @@ export default function AssignDialog({ person, options, onClose, onSaved, onStal
         </div>
         {kind === 'bundle' && <HiddenCoursesNote bundle={target} />}
         {held && (
-          <p id="assign-held" role="status" className={locked ? 'rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800' : 'text-sm text-ink-soft'}>
+          <p id="assign-held" role="status" className={`break-words ${locked ? 'rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800' : 'text-sm text-ink-soft'}`}>
             {nameOf(person)} already has this ({dueText(held.dueDate)}).{' '}
             {locked ? 'An administrator assigned it, so only an administrator can change it.' : 'Saving sets its due date to the one below.'}
           </p>

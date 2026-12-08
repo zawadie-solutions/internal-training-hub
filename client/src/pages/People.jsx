@@ -69,6 +69,12 @@ function useTeams() {
   return { teams, error };
 }
 
+/** Announced but not focused, unlike FormError: it appears by itself, and a failed submit must still take focus. */
+function TeamsLoadError({ message }) {
+  if (!message) return null;
+  return <p role="alert" className="break-words rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{message}</p>;
+}
+
 /** The courses and bundles that can be given. `reload` asks again; a list already shown is kept if that fails. */
 function useTrainingOptions() {
   const [options, setOptions] = useState(null);
@@ -135,8 +141,10 @@ function TrainingPicker({ options, failed, chosen, onChange, dueDate, onDueDate 
             )}
           </fieldset>
         ))}
-        <DueDateField id="invite-due" value={dueDate} onChange={onDueDate} describedBy="invite-due-hint" />
-        <p id="invite-due-hint" className="!mt-1 text-xs text-ink-soft">Applies to every course and bundle chosen above.</p>
+        <div>
+          <DueDateField id="invite-due" value={dueDate} onChange={onDueDate} describedBy="invite-due-hint" />
+          <p id="invite-due-hint" className="mt-1 text-xs text-ink-soft">Applies to every course and bundle chosen above.</p>
+        </div>
       </div>
     );
   }
@@ -174,15 +182,20 @@ function InviteDialog({ onClose, onInvited }) {
       });
       onInvited(email);
     } catch (err) {
-      // A chosen course or bundle may have gone since the list was read. Drop it, or every retry is refused too.
+      // A chosen course or bundle may have gone since the list was read. Drop it, or every retry is refused too, and
+      // say so: sending again would give less than was chosen.
+      let unticked = false;
       if (err.status === 400 && withTraining) {
         const fresh = await training.reload();
         if (fresh) {
           const stillThere = (key) => (ids) => ids.filter((id) => fresh[key].some((item) => item.id === id));
+          unticked = ['courses', 'bundles'].some((key) => stillThere(key)(chosen[key]).length < chosen[key].length);
           setChosen((old) => ({ courses: stillThere('courses')(old.courses), bundles: stillThere('bundles')(old.bundles) }));
         }
       }
-      setError(err.message);
+      setError(unticked
+        ? `${err.message} What is no longer available has been unticked. Check what is chosen, then send the invitation again.`
+        : err.message);
       setBusy(false);
     }
   }
@@ -190,7 +203,8 @@ function InviteDialog({ onClose, onInvited }) {
   return (
     <Dialog title="Invite person" onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
-        <FormError>{error || teamsError}</FormError>
+        <FormError>{error}</FormError>
+        <TeamsLoadError message={teamsError} />
         <div>
           <label htmlFor="invite-email" className={labelClass}>Work email</label>
           <input id="invite-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="off" className={inputClass} />
@@ -248,7 +262,8 @@ function EditDialog({ person, isSelf, onClose, onSaved }) {
   return (
     <Dialog title={`Edit ${nameOf(person)}`} onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
-        <FormError>{error || teamsError}</FormError>
+        <FormError>{error}</FormError>
+        <TeamsLoadError message={teamsError} />
         {isSelf ? (
           <p className="text-ink-soft">You cannot change your own role. Your role is {ROLE_WORDS[person.role]}.</p>
         ) : (

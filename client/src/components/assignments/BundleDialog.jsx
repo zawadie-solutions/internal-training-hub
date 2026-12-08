@@ -7,7 +7,8 @@ import { countOf, isStale } from './shared.jsx';
 
 const COMPANY = 'company';
 export const UNKNOWN_COURSE = 'A course you cannot assign';
-const sameCourses = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+// The order counts: it is the order the bundle's courses are kept in.
+const sameCourses = (a, b) => a.length === b.length && a.every((id, index) => id === b[index]);
 
 /**
  * Create (no `bundle`) or edit a bundle (FR-ASN-02). `teams` are those the person may create for; a bundle never moves
