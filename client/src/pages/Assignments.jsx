@@ -4,41 +4,10 @@ import { useAuth } from '../auth.jsx';
 import BundlesTab from '../components/assignments/BundlesTab.jsx';
 import PeopleTab from '../components/assignments/PeopleTab.jsx';
 import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
+import Tabs from '../components/Tabs.jsx';
 import { smallButton } from '../components/ui.js';
 
 const TABS = [{ id: 'people', label: 'People' }, { id: 'bundles', label: 'Bundles' }];
-
-function Tabs({ tab, onTab }) {
-  function onKey(event) {
-    const at = TABS.findIndex((t) => t.id === tab);
-    const target = { ArrowRight: (at + 1) % TABS.length, ArrowLeft: (at - 1 + TABS.length) % TABS.length, Home: 0, End: TABS.length - 1 }[event.key];
-    if (target === undefined) return;
-    event.preventDefault();
-    const next = TABS[target].id;
-    onTab(next);
-    document.getElementById(`tab-${next}`)?.focus();
-  }
-  return (
-    <div role="tablist" aria-label="Assignment sections" className="mb-5 flex gap-1 border-b border-line">
-      {TABS.map((t) => (
-        <button
-          key={t.id}
-          id={`tab-${t.id}`}
-          type="button"
-          role="tab"
-          aria-selected={tab === t.id}
-          aria-controls={`panel-${t.id}`}
-          tabIndex={tab === t.id ? 0 : -1}
-          onClick={() => onTab(t.id)}
-          onKeyDown={onKey}
-          className={`-mb-px rounded-t-sm border-b-2 px-4 py-2 font-semibold ${tab === t.id ? 'border-primary text-primary' : 'border-transparent text-ink-soft hover:text-ink'}`}
-        >
-          {t.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** Giving training to people and keeping bundles (FR-ASN-01, FR-ASN-02), for admins and team leads. */
 export default function Assignments() {
@@ -117,7 +86,7 @@ export default function Assignments() {
     const shared = { options: data.options, onOpen: beforeOpen, onChanged: changed, onStale: load };
     body = (
       <>
-        <Tabs tab={tab} onTab={(next) => { clearNotice(); setTab(next); }} />
+        <Tabs tabs={TABS} label="Assignment sections" tab={tab} onTab={(next) => { clearNotice(); setTab(next); }} />
         <div role="tabpanel" id="panel-people" aria-labelledby="tab-people" hidden={tab !== 'people'}>
           <PeopleTab people={data.people} {...shared} />
         </div>

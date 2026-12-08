@@ -175,7 +175,22 @@ function MembersDialog({ team, onClose, onSaved }) {
   );
 }
 
-function TeamCard({ team, isAdmin, onEdit, onMembers }) {
+/** The whole team's figure for those who manage it, their own for other members (FR-TEAM-01). */
+function TeamProgress({ progress }) {
+  const { kind, completed, percent } = progress;
+  const words = kind === 'team'
+    ? `Team progress: ${percent}% (${completed} of ${progress.enrolments} ${progress.enrolments === 1 ? 'course' : 'courses'} finished across the team)`
+    : `Your progress: ${completed} of ${progress.total} required ${progress.total === 1 ? 'lesson' : 'lessons'} (${percent}%)`;
+  return (
+    <div className="mt-4">
+      <p className="text-sm font-semibold">{words}</p>
+      {/* It only illustrates the figures above. */}
+      <progress aria-hidden="true" value={percent} max="100" className="mt-1 block h-2 w-full" />
+    </div>
+  );
+}
+
+function TeamCard({ team, progress, isAdmin, onEdit, onMembers }) {
   const names = team.leads.map((l) => l.name).filter(Boolean);
   const invited = team.invitedLeads ?? 0;
   const leads = [...names];
@@ -203,9 +218,10 @@ function TeamCard({ team, isAdmin, onEdit, onMembers }) {
       ) : (
         <p className="mt-4 rounded-sm bg-surface-low px-3 py-2">
           <span className="block text-xs text-ink-soft">{names.length + invited > 1 ? 'Team leads' : 'Team lead'}</span>
-          <span className="font-semibold">{leads.length ? leads.join(', ') : 'No lead yet'}</span>
+          <span className="break-words font-semibold">{leads.length ? leads.join(', ') : 'No lead yet'}</span>
         </p>
       )}
+      {progress && <TeamProgress progress={progress} />}
       <p className="mt-4 flex items-start gap-2 text-sm">
         <Icon name={team.locked ? 'lock' : 'lock_open'} className="!text-lg text-ink-soft" />
         <span>
@@ -240,18 +256,28 @@ export default function Teams() {
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState(null); // { kind: 'form' | 'members', team? }
   const heading = useRef(null);
+  const [progress, setProgress] = useState({}); // by team id; the cards do without it
+  const progressAsked = useRef(0);
+
+  const loadProgress = useCallback(async () => {
+    const mine = ++progressAsked.current;
+    const found = await api('/progress/teams').then((data) => data.teams, () => ({}));
+    if (mine === progressAsked.current) setProgress(found);
+  }, []);
 
   const load = useCallback(async () => {
     setError('');
     try {
       setTeams((await api('/teams')).teams);
+      loadProgress(); // not awaited: the cards show without it
     } catch (err) {
       setError(err.message);
     }
-  }, []);
+  }, [loadProgress]);
   useEffect(() => { load(); }, [load]);
 
   function retry() {
+    heading.current.focus(); // the button goes away while loading
     setTeams(null);
     load();
   }
@@ -287,6 +313,7 @@ export default function Teams() {
           <TeamCard
             key={team.id}
             team={team}
+            progress={progress[team.id]}
             isAdmin={isAdmin}
             onEdit={() => setDialog({ kind: 'form', team })}
             onMembers={() => setDialog({ kind: 'members', team })}
