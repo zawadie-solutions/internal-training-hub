@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useAuth } from '../auth.jsx';
 import Overview from '../components/dashboard/Overview.jsx';
 import ResumeCard from '../components/dashboard/ResumeCard.jsx';
@@ -30,14 +31,17 @@ export default function Home() {
   const { user } = useAuth();
   const [mine, reload] = useLearnPage('/progress/me');
   const data = mine.phase === 'ok' ? mine.data : null;
+  const heading = useRef(null);
+  // The button goes away while loading, so focus moves to the heading first.
+  const retry = () => { heading.current.focus(); reload(); };
   return (
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 className="min-w-0 break-words text-3xl font-bold tracking-tight">Welcome back, {firstName(user)}</h1>
+        <h1 ref={heading} tabIndex={-1} className="min-w-0 break-words text-3xl font-bold tracking-tight focus:outline-none">Welcome back, {firstName(user)}</h1>
         {data && <Counts counts={data.counts} />}
       </div>
       {mine.phase === 'loading' && <Loading label="Loading your training…" />}
-      {(mine.phase === 'error' || mine.phase === 'denied') && <ErrorState message={mine.message} onRetry={reload} />}
+      {(mine.phase === 'error' || mine.phase === 'denied') && <ErrorState message={mine.message} onRetry={retry} />}
       {data?.resume && <ResumeCard resume={data.resume} course={data.courses.find((c) => c.id === data.resume.courseId)} />}
       {data && <TrainingList courses={data.courses} />}
       {(user.role === 'admin' || user.role === 'team_lead') && <Overview role={user.role} />}

@@ -5,7 +5,7 @@ const LOADING = { phase: 'loading' };
 
 /**
  * Loads one learner page from `path`. Returns [state, reload, refresh]; state.phase is loading, ok (with data),
- * denied (the server answers 404 for anything this person cannot open) or error (with message).
+ * denied (the server answers 404 for anything this person cannot open) or error (with message and status).
  * An answer is only ever shown for the address that asked for it.
  *
  * `refresh()` fetches the page now shown again without showing the loading state, so nothing on it is remounted.
@@ -55,7 +55,7 @@ export function useLearnPage(path) {
     } catch (err) {
       if (mine !== seq.current) return;
       loading.current = false;
-      setState(err instanceof ApiError && err.status === 404 ? { path, phase: 'denied' } : { path, phase: 'error', message: err.message });
+      setState(err instanceof ApiError && err.status === 404 ? { path, phase: 'denied' } : { path, phase: 'error', message: err.message, status: err.status });
     }
   }, [path, refresh]);
   useEffect(() => { load(); return () => { seq.current += 1; }; }, [load]);

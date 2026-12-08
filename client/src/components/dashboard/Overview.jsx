@@ -1,7 +1,8 @@
+import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useLearnPage } from '../../useLearnPage.js';
 import { dayText } from '../DueDate.jsx';
-import { ErrorState, Loading } from '../States.jsx';
+import { ErrorState, Loading, NoAccess } from '../States.jsx';
 import { card, secondaryButton } from '../ui.js';
 
 // A lead's totals reach further than the team list (N1), so each part says what it counts and the two need not add up.
@@ -46,6 +47,7 @@ function Figures({ totals, teams, overdue, words }) {
         </div>
         <div className={`${card} min-w-0`}>
           <h3 className="text-lg font-bold">Most overdue</h3>
+          <p className="text-ink-soft">{words.totals}</p>
           {overdue.length === 0 ? <p className="mt-3">Nothing is overdue.</p> : (
             <ul className="mt-3 divide-y divide-line">
               {overdue.map((row) => (
@@ -63,12 +65,19 @@ function Figures({ totals, teams, overdue, words }) {
 /** For admins and team leads only (N3). It loads and fails on its own, leaving the person's own training usable. */
 export default function Overview({ role }) {
   const [state, reload] = useLearnPage('/progress/overview');
+  const heading = useRef(null);
   const words = WORDS[role];
+  // The button goes away while loading, so focus moves to the heading first.
+  const retry = () => { heading.current.focus(); reload(); };
+  // 403: the role changed since this page was opened. Trying again could not help.
+  let problem = null;
+  if (state.status === 403) problem = <NoAccess />;
+  else if (state.phase === 'error' || state.phase === 'denied') problem = <ErrorState message={state.message} onRetry={retry} />;
   return (
     <section aria-labelledby="overview-heading">
-      <h2 id="overview-heading" className="mb-3 text-2xl font-bold tracking-tight">{words.heading}</h2>
+      <h2 id="overview-heading" ref={heading} tabIndex={-1} className="mb-3 text-2xl font-bold tracking-tight focus:outline-none">{words.heading}</h2>
       {state.phase === 'loading' && <Loading label="Loading figures…" />}
-      {(state.phase === 'error' || state.phase === 'denied') && <ErrorState message={state.message} onRetry={reload} />}
+      {problem}
       {state.phase === 'ok' && <Figures {...state.data} words={words} />}
     </section>
   );
