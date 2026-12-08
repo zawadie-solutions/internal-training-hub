@@ -29,7 +29,8 @@ const TAKE_TURN = "INSERT INTO app_locks (name) VALUES ('team_leads') ON DUPLICA
  * two leads of one team removed at the same moment would each still see the other, and nobody would be told.
  * - The row is locked before anything is read: a plain SELECT fixes what the transaction sees from then on. So read
  *   whatever the change depends on inside `change`.
- * - Nothing else takes this row, and whoever waits for it holds no other lock, so it cannot deadlock.
+ * - Only this function takes this row: for the turn, and just before it for a moment, as the INSERT IGNORE locks the
+ *   row it finds (so it too can wait for a turn under way). Whoever waits holds no other lock, so it cannot deadlock.
  */
 export async function withHandover(db, teamsAtRisk, actorId, change) {
   // A missing row is put back, and committed, before the transaction. Were it put back inside one that then failed,

@@ -373,6 +373,7 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `ai_usage` | user\_id, task, model, input\_tokens, output\_tokens, latency\_ms, status | V2 |
 | `notifications`, `feedback` | recipient or author, lesson, type, status | V3 |
 | user\_bundles | user\_id, bundle\_id, due\_date, by\_admin, assigned\_by, revoked\_at | V1 |
+| app\_locks | name (rows that are only locked, so that some changes take turns) | V1 |
 | rate\_limits | limit\_key, window\_start, request\_count | V1 |
 
 - Completion belongs to a lesson version. Publishing a new version does not remove an earlier completion in V1; the lesson counts as complete if any version was completed.
