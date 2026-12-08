@@ -181,6 +181,7 @@ function TeamCard({ team, isAdmin, onEdit, onMembers }) {
   const leads = [...names];
   if (invited === 1) leads.push('Lead invited');
   else if (invited > 1) leads.push(`${invited} leads invited`);
+  const needsLead = isAdmin && team.leads.length === 0 && invited === 0; // L11: only an admin can appoint one
   return (
     <li className={`flex flex-col rounded-md border border-line p-5 ${team.locked ? 'bg-surface-low' : 'bg-surface'}`}>
       <div className="flex items-start justify-between gap-3">
@@ -194,10 +195,17 @@ function TeamCard({ team, isAdmin, onEdit, onMembers }) {
         </span>
       </div>
       {team.description && <p className="mt-2 break-words text-ink-soft">{team.description}</p>}
-      <p className="mt-4 rounded-sm bg-surface-low px-3 py-2">
-        <span className="block text-xs text-ink-soft">{names.length + invited > 1 ? 'Team leads' : 'Team lead'}</span>
-        <span className="font-semibold">{leads.length ? leads.join(', ') : 'No lead yet'}</span>
-      </p>
+      {needsLead ? (
+        <p className="mt-4 flex items-start gap-2 rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 font-semibold text-amber-800">
+          <Icon name="warning" className="!text-lg text-amber-600" />
+          <span>No lead: appoint one under Manage members</span>
+        </p>
+      ) : (
+        <p className="mt-4 rounded-sm bg-surface-low px-3 py-2">
+          <span className="block text-xs text-ink-soft">{names.length + invited > 1 ? 'Team leads' : 'Team lead'}</span>
+          <span className="font-semibold">{leads.length ? leads.join(', ') : 'No lead yet'}</span>
+        </p>
+      )}
       <p className="mt-4 flex items-start gap-2 text-sm">
         <Icon name={team.locked ? 'lock' : 'lock_open'} className="!text-lg text-ink-soft" />
         <span>

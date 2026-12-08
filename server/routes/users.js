@@ -4,6 +4,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { assignableCourse, lockCourse, lockPerson, parseDueDate, setHolding, visibleBundle } from '../services/assignments.js';
 import { audit } from '../services/audit.js';
 import { lockBundle } from '../services/bundles.js';
+import { teamsLedBy, withHandover } from '../services/handover.js';
 import { rateLimit } from '../services/rateLimit.js';
 import { issueToken, revokeTokens } from '../services/tokens.js';
 import { isEmailDomainAllowed, normalizeEmail, toId, toIdList } from '../validate.js';
@@ -168,7 +169,7 @@ export function usersRouter({ db, config }) {
       teams = checked.teams;
     }
 
-    await db.transaction(async (tx) => {
+    await db.transaction((tx) => withHandover(tx, teamsLedBy(tx, target.id), req.auth.user.id, async () => {
       if (role !== target.role) await tx.query('UPDATE users SET role = ? WHERE id = ?', [role, target.id]);
       if (teams) await setTeams(tx, target.id, teams);
       else if (role !== 'team_lead') await tx.query('UPDATE team_members SET is_lead = 0 WHERE user_id = ?', [target.id]);
@@ -176,7 +177,7 @@ export function usersRouter({ db, config }) {
         role: { from: target.role, to: role },
         ...(teams ? { teamIds: teams.map((t) => t.teamId) } : {}),
       });
-    });
+    }));
     return reply(res, target.id);
   });
 
@@ -195,12 +196,12 @@ export function usersRouter({ db, config }) {
     const { target } = req;
     if (target.id === req.auth.user.id) return res.status(409).json({ error: 'You cannot deactivate yourself.' });
     if (target.status === 'deactivated') return res.status(409).json({ error: 'This person is already deactivated.' });
-    await db.transaction(async (tx) => {
+    await db.transaction((tx) => withHandover(tx, teamsLedBy(tx, target.id), req.auth.user.id, async () => {
       await tx.query("UPDATE users SET status = 'deactivated' WHERE id = ?", [target.id]);
       await tx.query('DELETE FROM sessions WHERE user_id = ?', [target.id]);
       await revokeTokens(tx, target.id);
       await audit(tx, req.auth.user.id, 'user.deactivate', 'user', target.id);
-    });
+    }));
     return reply(res, target.id);
   });
 

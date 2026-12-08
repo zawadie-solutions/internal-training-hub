@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
+import { withHandover } from '../services/handover.js';
 import { isTeamLocked } from '../services/permissions.js';
 import { cleanName, toId } from '../validate.js';
 
@@ -131,7 +132,7 @@ export function teamsRouter({ db }) {
       }
     }
 
-    await db.transaction(async (tx) => {
+    await db.transaction((tx) => withHandover(tx, () => [req.teamId], req.auth.user.id, async () => {
       // Deactivated people stay on the list so reactivating them restores their place.
       await tx.query(
         `DELETE tm FROM team_members tm JOIN users u ON u.id = tm.user_id
@@ -145,7 +146,7 @@ export function teamsRouter({ db }) {
         members: members.length,
         leads: members.filter((m) => m.isLead).length,
       });
-    });
+    }));
     return reply(req, res, req.teamId);
   });
 

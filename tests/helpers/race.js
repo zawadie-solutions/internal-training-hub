@@ -5,7 +5,7 @@ import mysql from 'mysql2/promise';
 // serves it from a cache that is refreshed only when nobody, on the whole server, read it in the last 100 ms).
 const WAITING = `SELECT COUNT(*) AS n FROM information_schema.processlist
   WHERE DB = DATABASE() AND ID <> CONNECTION_ID() AND TIME_MS > 50
-    AND (INFO LIKE '%FOR UPDATE%' OR INFO LIKE '%LOCK IN SHARE MODE%')`;
+    AND (INFO LIKE '%FOR UPDATE%' OR INFO LIKE '%LOCK IN SHARE MODE%' OR INFO LIKE ?)`;
 
 /**
  * Lets requests race from one known point instead of hoping that random timing makes them overlap.
@@ -14,9 +14,10 @@ const WAITING = `SELECT COUNT(*) AS n FROM information_schema.processlist
  * own (not the app's pool, which the requests need) until every request is waiting for them or has already answered,
  * and are then released at once, so the requests run their transactions side by side. With `inOrder`, each request is
  * sent only once the one before it is waiting, so they queue for the first lock, and get it, in the order given.
- * Resolves to the answers, in the order of `sends`.
+ * `alsoWaiting` is a LIKE pattern for another statement that can only be waiting for those locks, for example an insert
+ * whose foreign key needs a held row. Resolves to the answers, in the order of `sends`.
  */
-export async function race(dbConfig, locks, sends, { inOrder = false, timeoutMs = 20_000 } = {}) {
+export async function race(dbConfig, locks, sends, { inOrder = false, timeoutMs = 20_000, alsoWaiting = '' } = {}) {
   const gate = await mysql.createConnection(dbConfig);
   const answers = [];
   let answered = 0;
@@ -31,7 +32,7 @@ export async function race(dbConfig, locks, sends, { inOrder = false, timeoutMs 
     const deadline = Date.now() + timeoutMs;
     const waitFor = async (count) => {
       for (;;) {
-        const [[{ n }]] = await gate.query(WAITING);
+        const [[{ n }]] = await gate.query(WAITING, [alsoWaiting]);
         if (Number(n) + answered >= count) return;
         if (Date.now() > deadline) {
           const [list] = await gate.query('SELECT ID, COMMAND, STATE, TIME_MS, INFO FROM information_schema.processlist WHERE DB = DATABASE()');

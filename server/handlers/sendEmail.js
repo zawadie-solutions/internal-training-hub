@@ -1,3 +1,4 @@
+import { hasLead } from '../services/handover.js';
 import { contentAccess } from '../services/permissions.js';
 import { INVITE_HOURS, RESET_HOURS } from '../services/tokens.js';
 
@@ -35,6 +36,18 @@ async function sendReviewRequest({ mailer, config }, payload, db) {
   });
 }
 
+/** Job payload: { kind: 'handover', userId, teamId }. A lead may have been appointed since the job was queued. */
+async function sendHandover({ mailer, config }, payload, db) {
+  const [user] = await db.query("SELECT email FROM users WHERE id = ? AND role = 'admin' AND status = 'active'", [payload.userId]);
+  const [team] = await db.query('SELECT id, name FROM teams WHERE id = ?', [payload.teamId]);
+  if (!user || !team || (await hasLead(db, team.id))) return;
+  await mailer.send({
+    to: user.email,
+    subject: 'A team has no lead',
+    text: `Hello,\n\nThe team "${team.name}" has no lead.\n\nIts courses, bundles and assignments are unchanged. Appoint a new lead under Teams, Manage members:\n\n${config.appUrl}/teams`,
+  });
+}
+
 /**
  * Job payload: { kind: 'invite' | 'reset', userId, token }. The worker clears the payload when the job ends.
  * The token goes after "#" so it is never sent to the server in a request.
@@ -42,6 +55,7 @@ async function sendReviewRequest({ mailer, config }, payload, db) {
 export function sendEmailHandler({ mailer, config }) {
   return async (payload, { db }) => {
     if (payload?.kind === 'review') return sendReviewRequest({ mailer, config }, payload, db);
+    if (payload?.kind === 'handover') return sendHandover({ mailer, config }, payload, db);
     const message = Object.hasOwn(MESSAGES, payload?.kind) ? MESSAGES[payload.kind] : null;
     if (!message) throw new Error('send_email needs a known kind');
     const [user] = await db.query('SELECT email, status FROM users WHERE id = ?', [payload.userId]);
