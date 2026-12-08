@@ -21,7 +21,7 @@ describe('migrations (spec sections 10 and 13)', () => {
        FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY TABLE_NAME`,
     );
     expect(rows.map((r) => r.table_name).sort()).toEqual([
-      'app_locks', 'assignments', 'audit_log','auth_tokens', 'bundle_courses', 'bundles', 'courses', 'jobs', 'lesson_progress', 'lesson_versions',
+      'app_locks', 'assignments', 'audit_log', 'auth_tokens', 'bundle_courses', 'bundles', 'courses', 'jobs', 'lesson_progress', 'lesson_versions',
       'lessons', 'material_chunks', 'material_reads', 'materials', 'rate_limits', 'review_notes', 'schema_migrations', 'sessions',
       'team_members', 'teams', 'transcript_segments', 'user_bundles', 'users', 'video_progress', 'videos', 'webhook_events', 'worker_runs',
     ]);

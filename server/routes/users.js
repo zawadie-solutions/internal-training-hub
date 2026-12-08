@@ -157,27 +157,31 @@ export function usersRouter({ db, config }) {
     const { target } = req;
     const body = req.body ?? {};
     if (body.role === undefined && body.teams === undefined) return bad(res, 'Nothing to change.');
-    const role = body.role ?? target.role;
-    if (!ROLES.includes(role)) return bad(res, 'Choose admin, team lead or learner.');
-    if (target.id === req.auth.user.id && role !== target.role) {
-      return res.status(409).json({ error: 'You cannot change your own role.' });
-    }
-    let teams = null;
-    if (body.teams !== undefined) {
-      const checked = await checkTeams(db, role, body.teams);
-      if (checked.error) return bad(res, checked.error);
-      teams = checked.teams;
-    }
+    if (body.role != null && !ROLES.includes(body.role)) return bad(res, 'Choose admin, team lead or learner.');
 
-    await db.transaction((tx) => withHandover(tx, teamsLedBy(tx, target.id), req.auth.user.id, async () => {
-      if (role !== target.role) await tx.query('UPDATE users SET role = ? WHERE id = ?', [role, target.id]);
+    const refused = await withHandover(db, teamsLedBy(target.id), req.auth.user.id, async (tx) => {
+      // Read again now that it is this request's turn: the role may have changed since it arrived.
+      const [current] = await tx.query('SELECT role FROM users WHERE id = ?', [target.id]);
+      if (!current) return { status: 404, error: 'Person not found.' };
+      const role = body.role ?? current.role;
+      if (target.id === req.auth.user.id && role !== current.role) return { status: 409, error: 'You cannot change your own role.' };
+      let teams = null;
+      if (body.teams !== undefined) {
+        const checked = await checkTeams(tx, role, body.teams);
+        if (checked.error) return { status: 400, error: checked.error };
+        teams = checked.teams;
+      }
+
+      if (role !== current.role) await tx.query('UPDATE users SET role = ? WHERE id = ?', [role, target.id]);
       if (teams) await setTeams(tx, target.id, teams);
       else if (role !== 'team_lead') await tx.query('UPDATE team_members SET is_lead = 0 WHERE user_id = ?', [target.id]);
       await audit(tx, req.auth.user.id, 'user.update', 'user', target.id, {
-        role: { from: target.role, to: role },
+        role: { from: current.role, to: role },
         ...(teams ? { teamIds: teams.map((t) => t.teamId) } : {}),
       });
-    }));
+      return null;
+    });
+    if (refused) return res.status(refused.status).json({ error: refused.error });
     return reply(res, target.id);
   });
 
@@ -196,12 +200,12 @@ export function usersRouter({ db, config }) {
     const { target } = req;
     if (target.id === req.auth.user.id) return res.status(409).json({ error: 'You cannot deactivate yourself.' });
     if (target.status === 'deactivated') return res.status(409).json({ error: 'This person is already deactivated.' });
-    await db.transaction((tx) => withHandover(tx, teamsLedBy(tx, target.id), req.auth.user.id, async () => {
+    await withHandover(db, teamsLedBy(target.id), req.auth.user.id, async (tx) => {
       await tx.query("UPDATE users SET status = 'deactivated' WHERE id = ?", [target.id]);
       await tx.query('DELETE FROM sessions WHERE user_id = ?', [target.id]);
       await revokeTokens(tx, target.id);
       await audit(tx, req.auth.user.id, 'user.deactivate', 'user', target.id);
-    }));
+    });
     return reply(res, target.id);
   });
 

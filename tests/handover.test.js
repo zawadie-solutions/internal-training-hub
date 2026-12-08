@@ -1,5 +1,5 @@
 import mysql from 'mysql2/promise';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { sendEmailHandler } from '../server/handlers/sendEmail.js';
 import { addMember, createTeam, createUser, queuedEmails, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
@@ -179,6 +179,9 @@ describe('the team keeps what its lead made (L12, FR-ASN-01, FR-ASN-02)', () => 
   });
 });
 
+// Held in share mode, so that a request gets past putting the row back and waits at the lock itself.
+const holdTurn = ["SELECT name FROM app_locks WHERE name = 'team_leads' LOCK IN SHARE MODE"];
+
 describe('requests at the same moment (L11)', () => {
   // Every one of these requests records itself in the audit log, which waits for the acting admin's row. Holding both
   // rows keeps each transaction open until the other is under way: either waiting at its own audit entry, or waiting
@@ -187,7 +190,7 @@ describe('requests at the same moment (L11)', () => {
     t.dbConfig,
     [['SELECT id FROM users WHERE id IN (?, ?) FOR UPDATE', [adminUser.id, admin2User.id]]],
     sends,
-    { alsoWaiting: 'INSERT INTO audit_log%' },
+    { alsoWaiting: 'INSERT %' },
   );
 
   test.each([
@@ -205,12 +208,13 @@ describe('requests at the same moment (L11)', () => {
     expect(await noLeadAudits()).toHaveLength(1);
   });
 
-  // The Teams screen waits for rows of the members, so here the requests queue behind one another instead.
-  test('the Teams screen and the People screen each taking one lead away: told once', async () => {
+  // The other order is refused: see "a role taken away is seen by the Teams screen" below. These two deadlocked before
+  // they took turns.
+  test('the Teams screen and then the People screen each taking one lead away: told once', async () => {
     const one = await leadUser();
     const two = await leadUser();
     const team = await teamLedBy(one, two);
-    const answers = await together([
+    const answers = await inTurn([
       () => putMembers(team, [[one, true], [two, false]]),
       () => patch(one, { role: 'learner' }, admin2),
     ]);
@@ -229,7 +233,7 @@ describe('requests at the same moment (L11)', () => {
       let answered = false;
       try {
         await gate.beginTransaction();
-        await gate.execute("SELECT name FROM app_locks WHERE name = 'team_leads' FOR UPDATE");
+        await gate.execute(...holdTurn);
         pending = send().then((res) => { answered = true; return res; });
         await new Promise((resolve) => { setTimeout(resolve, 300); });
         expect(answered).toBe(false);
@@ -246,6 +250,126 @@ describe('requests at the same moment (L11)', () => {
       await addMember(t.db, team.id, lead.id, true);
       admin = await signedIn(t.app, adminUser.email);
     }
+  });
+});
+
+/** The requests have all been checked and are waiting for their turn; they then take it in the order given. */
+const inTurn = (sends, locks = []) => race(t.dbConfig, [holdTurn, ...locks], sends, { inOrder: true, alsoWaiting: 'INSERT %' });
+const answered = (answers) => answers.map((a) => [a.status, a.body.error]);
+const membership = (user) => t.db.query(
+  'SELECT u.role, tm.is_lead FROM users u LEFT JOIN team_members tm ON tm.user_id = u.id WHERE u.id = ?', [user.id]);
+
+/** Makes writing this action to the audit log fail, after the row's foreign keys have been checked. */
+async function failingAt(action, targetId, work) {
+  await t.db.pool.query(`CREATE TRIGGER fail_audit AFTER INSERT ON audit_log FOR EACH ROW
+    BEGIN IF NEW.action = '${action}' AND NEW.target_id = ${Number(targetId)} THEN SIGNAL SQLSTATE '45000'; END IF; END`);
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    return await work();
+  } finally {
+    quiet.mockRestore();
+    await t.db.pool.query('DROP TRIGGER fail_audit');
+  }
+}
+
+describe('a change made while a request waits for its turn (L11)', () => {
+  test('a role taken away is seen by the Teams screen, which refuses to make them lead', async () => {
+    const person = await leadUser();
+    const team = await teamLedBy(person);
+    const answers = await inTurn([() => patch(person, { role: 'learner' }), () => putMembers(team, [[person, true]], admin2)]);
+    expect(answered(answers)).toEqual([[200, undefined], [400, 'Only team leads can lead a team.']]);
+    expect(await membership(person)).toEqual([{ role: 'learner', is_lead: 0 }]);
+  });
+
+  test('a deactivation is seen by the Teams screen, which answers 400 and not 500', async () => {
+    const person = await leadUser();
+    const team = await teamLedBy(person);
+    const answers = await inTurn([() => deactivate(person), () => putMembers(team, [[person, true]], admin2)]);
+    expect(answered(answers)).toEqual([[200, undefined], [400, 'One of the people does not exist or is deactivated.']]);
+  });
+
+  test('a role taken away is seen by the People screen, which refuses to make them lead', async () => {
+    const person = await leadUser();
+    const team = await teamLedBy(person);
+    const answers = await inTurn([
+      () => patch(person, { role: 'learner' }),
+      () => patch(person, { teams: [{ teamId: team.id, isLead: true }] }, admin2),
+    ]);
+    expect(answered(answers)).toEqual([[200, undefined], [400, 'Only team leads can lead a team.']]);
+    expect(await membership(person)).toEqual([{ role: 'learner', is_lead: 0 }]);
+  });
+
+  test('a role is set as asked even if it was different when the request arrived', async () => {
+    const person = await leadUser();
+    const answers = await inTurn([() => patch(person, { role: 'learner' }), () => patch(person, { role: 'team_lead' }, admin2)]);
+    expect(answers.map((a) => a.status)).toEqual([200, 200]);
+    expect((await membership(person))[0].role).toBe('team_lead');
+  });
+
+  test('a person who is gone by then is not found', async () => {
+    const person = await leadUser();
+    const answers = await inTurn([() => patch(person, { teams: [] })], [['DELETE FROM users WHERE id = ?', [person.id]]]);
+    expect(answered(answers)).toEqual([[404, 'Person not found.']]);
+  });
+});
+
+describe('the lock row (L11)', () => {
+  const removeRow = () => t.db.query('DELETE FROM app_locks');
+  const rows = () => t.db.query('SELECT name FROM app_locks');
+
+  test('if it is missing it is put back, and two leads removed at once are still told once', async () => {
+    const one = await leadUser();
+    const two = await leadUser();
+    const team = await teamLedBy(one, two);
+    await removeRow();
+    const answers = await race(
+      t.dbConfig,
+      [['SELECT id FROM users WHERE id IN (?, ?) FOR UPDATE', [adminUser.id, admin2User.id]]],
+      [() => deactivate(one), () => deactivate(two, admin2)],
+      { alsoWaiting: 'INSERT %' },
+    );
+    expect(answers.map((a) => a.status)).toEqual([200, 200]);
+    expect(await told()).toEqual(bothAdmins(team));
+    expect(await rows()).toEqual([{ name: 'team_leads' }]);
+  });
+
+  test('missing, with the first change failing while others wait: the others still succeed', async () => {
+    const leads = [await leadUser(), await leadUser(), await leadUser(), await leadUser()];
+    await teamLedBy(...leads);
+    await removeRow();
+    const answers = await failingAt('user.deactivate', leads[0].id, () => race(
+      t.dbConfig,
+      [['SELECT id FROM users WHERE id = ? FOR UPDATE', [adminUser.id]]],
+      leads.map((lead) => () => deactivate(lead)),
+      { inOrder: true, alsoWaiting: 'INSERT %' },
+    ));
+    expect(answers.map((a) => a.status)).toEqual([500, 200, 200, 200]);
+    expect(await rows()).toEqual([{ name: 'team_leads' }]);
+  });
+});
+
+describe('a change that fails leaves nothing behind (L11)', () => {
+  test.each([
+    ['inside the change', 'user.deactivate', (lead) => lead.id],
+    ['after the emails are queued', 'team.no_lead', (_lead, team) => team.id],
+  ])('failing %s: no email, no audit entry and the lead stays', async (_name, action, targetOf) => {
+    const lead = await leadUser();
+    const team = await teamLedBy(lead);
+    const res = await failingAt(action, targetOf(lead, team), () => deactivate(lead));
+    expect(res.status).toBe(500);
+    expect(await queuedEmails(t.db)).toEqual([]);
+    expect(await t.db.query('SELECT action FROM audit_log')).toEqual([]);
+    expect(await t.db.query('SELECT status FROM users WHERE id = ?', [lead.id])).toEqual([{ status: 'active' }]);
+  });
+});
+
+describe('who the Teams screen counts as a lead (L11)', () => {
+  test('only a team lead by role, the same rule that decides whether admins are told', async () => {
+    const team = await createTeam(t.db);
+    await addMember(t.db, team.id, (await createUser(t.db, { role: 'learner' })).id, true);
+    await addMember(t.db, team.id, (await createUser(t.db, { role: 'learner', status: 'invited' })).id, true);
+    const res = await admin.get('/api/teams');
+    expect(res.body.teams.find((x) => x.id === team.id)).toMatchObject({ leads: [], invitedLeads: 0, memberCount: 1 });
   });
 });
 
