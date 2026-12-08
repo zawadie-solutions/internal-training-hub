@@ -6,27 +6,53 @@ const PUBLISHED_LESSONS = `lessons pl JOIN lesson_versions pv
   ON pv.id = pl.published_version_id AND pv.lesson_id = pl.id AND pv.status = 'published'`;
 
 /**
- * The learner access rule (decision S5), in one place. A course is open when it is active, has a published lesson,
- * and the person is an admin or a member of its team. Admin assignments will widen this later in M4.
- * Parameters for OPEN_COURSE: [isAdmin (1 or 0), userId].
+ * The learner access rule, in one place. A course is open when it is active, has a published lesson, and the person
+ * is an admin or a member of its team (decision S5), or holds it: by a direct assignment or through a bundle that
+ * has it now (FR-ASN-01, FR-ASN-02). A removed holding (revoked_at) gives nothing. Holding a course opens its
+ * published content only; managing it is decided in permissions.js.
+ * Parameters for OPEN_COURSE: who(user).
  */
 const OPEN_COURSE = `c.status = 'active'
   AND EXISTS (SELECT 1 FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = c.id)
-  AND (? = 1 OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = c.team_id AND tm.user_id = ?))`;
-const who = (user) => [user.role === 'admin' ? 1 : 0, user.id];
+  AND (? = 1
+    OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = c.team_id AND tm.user_id = ?)
+    OR EXISTS (SELECT 1 FROM assignments a WHERE a.course_id = c.id AND a.user_id = ? AND a.revoked_at IS NULL)
+    OR EXISTS (SELECT 1 FROM user_bundles ub JOIN bundle_courses bc ON bc.bundle_id = ub.bundle_id
+               WHERE bc.course_id = c.id AND ub.user_id = ? AND ub.revoked_at IS NULL))`;
+const who = (user) => [user.role === 'admin' ? 1 : 0, user.id, user.id, user.id];
+
+/** Course id to the earliest due date this person has for it, from any route (spec section 10). */
+async function dueDates(db, userId) {
+  const rows = await db.query(
+    `SELECT course_id, DATE_FORMAT(MIN(due_date), '%Y-%m-%d') AS due FROM (
+       SELECT course_id, due_date FROM assignments WHERE user_id = ? AND revoked_at IS NULL
+       UNION ALL
+       SELECT bc.course_id, ub.due_date FROM user_bundles ub JOIN bundle_courses bc ON bc.bundle_id = ub.bundle_id
+       WHERE ub.user_id = ? AND ub.revoked_at IS NULL
+     ) held GROUP BY course_id`, [userId, userId]);
+  return new Map(rows.map((row) => [row.course_id, row.due]));
+}
+
+/** A course as a learner is sent it. Overdue from the day after the due date (UTC) while a required lesson is not complete (L6). */
+const withDue = (course, progress, due) => {
+  const dueDate = due.get(course.id) ?? null;
+  const today = new Date().toISOString().slice(0, 10);
+  return { ...course, progress, dueDate, overdue: dueDate !== null && dueDate < today && progress.completed < progress.total };
+};
 
 const COURSE_COLUMNS = `c.id, c.team_id, t.name AS team_name, c.title, c.description,
   (SELECT COUNT(*) FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = c.id) AS lesson_count`;
 const courseJson = (row) => ({ id: row.id, teamId: row.team_id, teamName: row.team_name, title: row.title, description: row.description, lessonCount: Number(row.lesson_count) });
 
-/** The open courses, each with this person's progress. */
+/** The open courses, each with this person's progress and due date. */
 export async function openCourses(db, user, threshold) {
   const rows = await db.query(`SELECT ${COURSE_COLUMNS} FROM courses c JOIN teams t ON t.id = c.team_id WHERE ${OPEN_COURSE} ORDER BY t.name, c.title, c.id`, who(user));
+  const due = await dueDates(db, user.id);
   const courses = [];
   // One course at a time: the connection pool is small.
   for (const row of rows) {
     const { progress } = await recordCompletions(db, user.id, row.id, threshold);
-    courses.push({ ...courseJson(row), progress });
+    courses.push(withDue(courseJson(row), progress, due));
   }
   return courses;
 }
@@ -76,7 +102,7 @@ export async function learnCourse(db, user, rawId, threshold) {
   if (!course) return null;
   const { lessons: states, progress } = await recordCompletions(db, user.id, course.id, threshold);
   return {
-    course: { ...course, progress },
+    course: withDue(course, progress, await dueDates(db, user.id)),
     lessons: withStatus(await publishedLessons(db, course.id), states),
     sops: await courseSops(db, course.id, await readFiles(db, user.id)),
   };
@@ -112,7 +138,7 @@ export async function learnLesson(db, user, rawId, threshold) {
   const readSet = await readFiles(db, user.id);
   const own = await versionMaterials(db, row.version_id, readSet);
   return {
-    course: { ...course, progress },
+    course: withDue(course, progress, await dueDates(db, user.id)),
     lessons: withStatus(await publishedLessons(db, course.id), states),
     lesson: {
       id: row.lesson_id,

@@ -96,7 +96,7 @@ describe('who can open a course (S5)', () => {
     const list = await learner.get(url.courses);
     expect(list.status).toBe(200);
     // A lesson with neither video nor SOP counts as complete (G6).
-    expect(list.body.courses).toEqual([expect.objectContaining({ id: courseId, title: 'Pre-Setup basics', teamId: w.teamA.id, lessonCount: 1, progress: { completed: 1, total: 1, percent: 100 } })]);
+    expect(list.body.courses).toEqual([expect.objectContaining({ id: courseId, title: 'Pre-Setup basics', teamId: w.teamA.id, lessonCount: 1, progress: { completed: 1, total: 1, percent: 100 }, dueDate: null, overdue: false })]);
     const course = await learner.get(url.course());
     expect(course.body.lessons).toEqual([{ id: published.lessonId, title: 'Published lesson', isRequired: true, status: 'completed' }]);
     expect(course.text).not.toContain('Secret draft');
