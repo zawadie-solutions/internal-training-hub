@@ -286,21 +286,25 @@ describe('requests at the same moment (FR-ASN-01, L5)', () => {
     // rounds instead would leave deleted keys that InnoDB has not purged yet, which the app never has (it keeps rows).
     const everyone = [];
     let people;
-    for (let round = 0; round < 4; round += 1) {
-      if (round % 2 === 0) {                                     // odd rounds change the rows just made
-        people = await Promise.all([1, 2, 3, 4].map(() => createUser(t.db, { role: 'learner' })));
-        await addMember(t.db, w.teamA.id, people[2].id);
-        await addMember(t.db, w.teamB.id, people[3].id);
-        everyone.push(...people.map((p) => p.id));
+    try {
+      for (let round = 0; round < 4; round += 1) {
+        if (round % 2 === 0) {                                     // odd rounds change the rows just made
+          people = await Promise.all([1, 2, 3, 4].map(() => createUser(t.db, { role: 'learner' })));
+          everyone.push(...people.map((p) => p.id));
+          await addMember(t.db, w.teamA.id, people[2].id);
+          await addMember(t.db, w.teamB.id, people[3].id);
+        }
+        const answers = await race(t.dbConfig, [['SELECT id FROM courses WHERE id = ? FOR UPDATE', [courseA]]], [
+          () => admin.put(url(people[0].id, courseA), {}), () => admin2.put(url(people[1].id, courseA), {}),
+          () => leadA.put(url(people[2].id, courseA), {}), () => leadB.put(url(people[3].id, courseA), {}),
+        ]);
+        expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
       }
-      const answers = await race(t.dbConfig, [['SELECT id FROM courses WHERE id = ? FOR UPDATE', [courseA]]], [
-        () => admin.put(url(people[0].id, courseA), {}), () => admin2.put(url(people[1].id, courseA), {}),
-        () => leadA.put(url(people[2].id, courseA), {}), () => leadB.put(url(people[3].id, courseA), {}),
-      ]);
-      expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 200]);
+      expect(await q('SELECT COUNT(*) AS n FROM assignments')).toEqual([{ n: 8 }]);
+    } finally {
+      // Team members outlive this test, so they go even when it fails.
+      if (everyone.length) await q(`DELETE FROM team_members WHERE user_id IN (${everyone.map(() => '?').join(',')})`, everyone);
     }
-    expect(await q('SELECT COUNT(*) AS n FROM assignments')).toEqual([{ n: 8 }]);
-    await q(`DELETE FROM team_members WHERE user_id IN (${everyone.map(() => '?').join(',')})`, everyone);
   });
 
   test('a holding saved by someone else after the transaction began is seen, not read as missing (L3)', async () => {

@@ -304,6 +304,10 @@ describe('requests at the same moment (FR-ASN-02, L4, L5)', () => {
       const give = () => admin2.put(holdingUrl(w.learner.id, id), { dueDate: '2027-01-15' });
       const answers = await race(t.dbConfig, [lockBundles(id)], applyFirst ? [apply, give] : [give, apply], { inOrder: true });
       expect(statuses(answers)).toEqual([200, 200]);
+      // Applying first reaches both members. Giving first leaves an administrator's holding, which a lead skips (L3).
+      expect(answers[applyFirst ? 0 : 1].body).toEqual(applyFirst
+        ? { assigned: 2, alreadyHad: 0, skipped: 0 }
+        : { assigned: 1, alreadyHad: 0, skipped: 1 });
       const given = (await holdings()).filter((h) => h.bundle_id === id);
       expect(given).toHaveLength(2);
       expect(given.find((h) => h.user_id === w.learner.id)).toMatchObject({ due: '2027-01-15', by_admin: 1 });

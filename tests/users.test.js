@@ -5,6 +5,7 @@ import { consumeToken } from '../server/services/tokens.js';
 import { addMember, createTeam, createUser, queuedEmails, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson } from './helpers/content.js';
+import { race } from './helpers/race.js';
 
 let t, admin, adminClient;
 beforeAll(async () => {
@@ -227,7 +228,6 @@ describe('FR-ADM-01: non-admins learn nothing', () => {
 
 describe('FR-ADM-02: training chosen while inviting', () => {
   const q = (sql, params) => t.db.query(sql, params);
-  const pause = () => new Promise((resolve) => { setTimeout(resolve, 500); });
   let team;
   beforeAll(async () => { team = await createTeam(t.db); });
 
@@ -320,23 +320,6 @@ describe('FR-ADM-02: training chosen while inviting', () => {
     expect(await written()).toEqual(before);
   });
 
-  test('takes up to 100 of each and refuses more', async () => {
-    const courses = [];
-    const bundles = [];
-    for (let i = 0; i < 101; i += 1) {
-      courses.push(await createCourse(t.db, team.id, `Many ${i}`));
-      bundles.push(await bundleOf([], `Many ${i}`));
-    }
-    const before = await written();
-    expect((await adminClient.post('/api/users', { email: 'many@example.com', courseIds: courses })).status).toBe(400);
-    expect((await adminClient.post('/api/users', { email: 'many@example.com', bundleIds: bundles })).status).toBe(400);
-    expect(await written()).toEqual(before);
-    const res = await adminClient.post('/api/users', { email: 'many@example.com', courseIds: courses.slice(1), bundleIds: bundles.slice(1) });
-    expect(res.status).toBe(201);
-    expect(await holdings('assignments', 'course_id', res.body.user.id)).toHaveLength(100);
-    expect(await holdings('user_bundles', 'bundle_id', res.body.user.id)).toHaveLength(100);
-  });
-
   test('an email that already has an account is given nothing', async () => {
     const course = await publishedCourse('Taken');
     const existing = await createUser(t.db, { email: 'has-account@example.com' });
@@ -363,19 +346,14 @@ describe('FR-ADM-02: training chosen while inviting', () => {
       const course = await publishedCourse(`Vanishing ${kind}`);
       const bundle = await bundleOf([await publishedCourse('Stays')]);
       const id = kind === 'bundles' ? bundle : course;
-      let before;
-      let pending;
+      const before = await written();
       let answered = false;
-      await t.db.transaction(async (tx) => {
-        await tx.query(`SELECT id FROM ${kind} WHERE id = ? FOR UPDATE`, [id]);
-        pending = adminClient.post('/api/users', { email: `vanishing-${kind}@example.com`, courseIds: [course], bundleIds: [bundle] })
-          .then((res) => { answered = true; return res; });
-        await pause();
-        expect(answered).toBe(false);
-        await tx.query(`DELETE FROM ${kind} WHERE id = ?`, [id]);
-        before = await written();
-      });
-      expect((await pending).status).toBe(400);
+      const send = () => adminClient.post('/api/users', { email: `vanishing-${kind}@example.com`, courseIds: [course], bundleIds: [bundle] })
+        .then((res) => { answered = true; return res; });
+      // Deleted but not yet committed: the invite's checks still see it, and its locking read waits.
+      const [res] = await race(t.dbConfig, [[`DELETE FROM ${kind} WHERE id = ?`, [id]]], [send],
+        { whileWaiting: () => expect(answered).toBe(false) });
+      expect(res.status).toBe(400);
       expect(await written()).toEqual(before);
     }
   });
@@ -386,14 +364,30 @@ describe('FR-ADM-02: training chosen while inviting', () => {
     const course = await publishedCourse('Busy');
     const bundle = await bundleOf([course]);
     for (const [table, id, body] of [['bundles', bundle, { bundleIds: [bundle] }], ['courses', course, { courseIds: [course] }]]) {
-      let pending;
-      await t.db.transaction(async (tx) => {
-        await tx.query(`SELECT id FROM ${table} WHERE id = ? FOR UPDATE`, [id]);
-        pending = adminClient.post('/api/users', { email: `busy-${table}@example.com`, ...body }).then((res) => res);
-        await pause();
-        await tx.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [admin.id]);
-      });
-      expect((await pending).status).toBe(201);
+      const [res] = await race(t.dbConfig, [[`SELECT id FROM ${table} WHERE id = ? FOR UPDATE`, [id]]],
+        [() => adminClient.post('/api/users', { email: `busy-${table}@example.com`, ...body })],
+        // NOWAIT fails at once if the waiting invite holds the admin's row.
+        { whileWaiting: (gate) => gate.execute('SELECT id FROM users WHERE id = ? FOR UPDATE NOWAIT', [admin.id]) });
+      expect(res.status).toBe(201);
     }
   });
+
+  // Keep this test last in the file. It is the heaviest, and a test that times out keeps running: nothing may be
+  // counting rows after it.
+  test('takes up to 100 of each and refuses more', async () => {
+    const names = Array.from({ length: 101 }, (_, i) => `Many ${i}`);
+    await q(`INSERT INTO courses (team_id, title) VALUES ${names.map(() => '(?, ?)').join(', ')}`, names.flatMap((name) => [team.id, name]));
+    await q(`INSERT INTO bundles (name) VALUES ${names.map(() => '(?)').join(', ')}`, names);
+    const courses = (await q("SELECT id FROM courses WHERE title LIKE 'Many %' ORDER BY id")).map((row) => row.id);
+    const bundles = (await q("SELECT id FROM bundles WHERE name LIKE 'Many %' ORDER BY id")).map((row) => row.id);
+    expect([courses.length, bundles.length]).toEqual([101, 101]);
+    const before = await written();
+    expect((await adminClient.post('/api/users', { email: 'many@example.com', courseIds: courses })).status).toBe(400);
+    expect((await adminClient.post('/api/users', { email: 'many@example.com', bundleIds: bundles })).status).toBe(400);
+    expect(await written()).toEqual(before);
+    const res = await adminClient.post('/api/users', { email: 'many@example.com', courseIds: courses.slice(1), bundleIds: bundles.slice(1) });
+    expect(res.status).toBe(201);
+    expect(await holdings('assignments', 'course_id', res.body.user.id)).toHaveLength(100);
+    expect(await holdings('user_bundles', 'bundle_id', res.body.user.id)).toHaveLength(100);
+  }, 60_000);
 });

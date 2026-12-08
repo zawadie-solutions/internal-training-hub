@@ -333,21 +333,23 @@ describe('due dates (spec section 10, L6)', () => {
   });
 
   test('due yesterday and not complete is overdue; due today is not', async () => {
-    await assign(person.id, courseId, day(-1));
-    expect(await due(client)).toEqual({ dueDate: day(-1), overdue: true });
-    await assign(person.id, courseId, day(0));
-    expect(await due(client)).toEqual({ dueDate: day(0), overdue: false });
+    const [yesterday, today] = [day(-1), day(0)];
+    await assign(person.id, courseId, yesterday);
+    expect(await due(client)).toEqual({ dueDate: yesterday, overdue: true });
+    await assign(person.id, courseId, today);
+    expect(await due(client)).toEqual({ dueDate: today, overdue: false });
   });
 
   test('with every required lesson complete it is not overdue; an optional one left over does not count', async () => {
-    await assign(person.id, courseId, day(-1));
+    const yesterday = day(-1);
+    await assign(person.id, courseId, yesterday);
     expect((await client.post(`/api/progress/materials/${sop}/read`, {})).status).toBe(200);
     expect((await due(client)).overdue).toBe(true);          // the video lesson is still to do
     await q('UPDATE lessons SET is_required = 0 WHERE id = ?', [lesson.lessonId]);
-    expect(await due(client)).toEqual({ dueDate: day(-1), overdue: false });
+    expect(await due(client)).toEqual({ dueDate: yesterday, overdue: false });
     await q('UPDATE lessons SET is_required = 1 WHERE id = ?', [lesson.lessonId]);
     await q('INSERT INTO lesson_progress (user_id, lesson_id, lesson_version_id) VALUES (?, ?, ?)', [person.id, lesson.lessonId, lesson.versionId]);
-    expect(await due(client)).toEqual({ dueDate: day(-1), overdue: false });
+    expect(await due(client)).toEqual({ dueDate: yesterday, overdue: false });
   });
 
   test('the day turns at midnight UTC', async () => {

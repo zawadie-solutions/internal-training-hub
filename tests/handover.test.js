@@ -182,6 +182,11 @@ describe('the team keeps what its lead made (L12, FR-ASN-01, FR-ASN-02)', () => 
 // Held in share mode, so that a request gets past putting the row back and waits at the lock itself.
 const holdTurn = ["SELECT name FROM app_locks WHERE name = 'team_leads' LOCK IN SHARE MODE"];
 
+// The two statements, besides locking reads, that can be waiting here (for race): either insert into the lock row,
+// waiting for the turn, and a request's own audit entry, waiting for the actor's row when the test holds it.
+const AT_TURN = 'INSERT%INTO app_locks %';
+const AT_AUDIT = 'INSERT INTO audit_log %';
+
 describe('requests at the same moment (L11)', () => {
   // Every one of these requests records itself in the audit log, which waits for the acting admin's row. Holding both
   // rows keeps each transaction open until the other is under way: either waiting at its own audit entry, or waiting
@@ -190,7 +195,7 @@ describe('requests at the same moment (L11)', () => {
     t.dbConfig,
     [['SELECT id FROM users WHERE id IN (?, ?) FOR UPDATE', [adminUser.id, admin2User.id]]],
     sends,
-    { alsoWaiting: 'INSERT %' },
+    { alsoWaiting: [AT_TURN, AT_AUDIT] },
   );
 
   test.each([
@@ -254,7 +259,7 @@ describe('requests at the same moment (L11)', () => {
 });
 
 /** The requests have all been checked and are waiting for their turn; they then take it in the order given. */
-const inTurn = (sends, locks = []) => race(t.dbConfig, [holdTurn, ...locks], sends, { inOrder: true, alsoWaiting: 'INSERT %' });
+const inTurn = (sends, locks = []) => race(t.dbConfig, [holdTurn, ...locks], sends, { inOrder: true, alsoWaiting: AT_TURN });
 const answered = (answers) => answers.map((a) => [a.status, a.body.error]);
 const membership = (user) => t.db.query(
   'SELECT u.role, tm.is_lead FROM users u LEFT JOIN team_members tm ON tm.user_id = u.id WHERE u.id = ?', [user.id]);
@@ -326,7 +331,7 @@ describe('the lock row (L11)', () => {
       t.dbConfig,
       [['SELECT id FROM users WHERE id IN (?, ?) FOR UPDATE', [adminUser.id, admin2User.id]]],
       [() => deactivate(one), () => deactivate(two, admin2)],
-      { alsoWaiting: 'INSERT %' },
+      { alsoWaiting: [AT_TURN, AT_AUDIT] },
     );
     expect(answers.map((a) => a.status)).toEqual([200, 200]);
     expect(await told()).toEqual(bothAdmins(team));
@@ -341,7 +346,7 @@ describe('the lock row (L11)', () => {
       t.dbConfig,
       [['SELECT id FROM users WHERE id = ? FOR UPDATE', [adminUser.id]]],
       leads.map((lead) => () => deactivate(lead)),
-      { inOrder: true, alsoWaiting: 'INSERT %' },
+      { inOrder: true, alsoWaiting: [AT_TURN, AT_AUDIT] },
     ));
     expect(answers.map((a) => a.status)).toEqual([500, 200, 200, 200]);
     expect(await rows()).toEqual([{ name: 'team_leads' }]);

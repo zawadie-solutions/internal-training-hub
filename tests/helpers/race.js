@@ -3,9 +3,10 @@ import mysql from 'mysql2/promise';
 // Connections of this database that have been in a locking read for over 50 ms: before the gate opens, the only thing
 // such a read can wait for is the gate. The process list is read live; information_schema.innodb_trx is not (InnoDB
 // serves it from a cache that is refreshed only when nobody, on the whole server, read it in the last 100 ms).
-const WAITING = `SELECT COUNT(*) AS n FROM information_schema.processlist
+// TIME_MS is MariaDB only: MySQL's process list has just TIME, in whole seconds.
+const waitingSql = (patterns) => `SELECT COUNT(*) AS n FROM information_schema.processlist
   WHERE DB = DATABASE() AND ID <> CONNECTION_ID() AND TIME_MS > 50
-    AND (INFO LIKE '%FOR UPDATE%' OR INFO LIKE '%LOCK IN SHARE MODE%' OR INFO LIKE ?)`;
+    AND (INFO LIKE '%FOR UPDATE%' OR INFO LIKE '%LOCK IN SHARE MODE%'${' OR INFO LIKE ?'.repeat(patterns.length)})`;
 
 /**
  * Lets requests race from one known point instead of hoping that random timing makes them overlap.
@@ -14,10 +15,13 @@ const WAITING = `SELECT COUNT(*) AS n FROM information_schema.processlist
  * own (not the app's pool, which the requests need) until every request is waiting for them or has already answered,
  * and are then released at once, so the requests run their transactions side by side. With `inOrder`, each request is
  * sent only once the one before it is waiting, so they queue for the first lock, and get it, in the order given.
- * `alsoWaiting` is a LIKE pattern for another statement that can only be waiting for those locks, for example an insert
- * whose foreign key needs a held row. Resolves to the answers, in the order of `sends`.
+ * `alsoWaiting` is a LIKE pattern, or a list of them, for other statements that can only be waiting for those locks, for
+ * example an insert whose foreign key needs a held row. Keep it narrow: a statement that is merely slow and matches is
+ * counted as waiting. `whileWaiting(gate)` runs once all are waiting, before the locks are released.
+ * Resolves to the answers, in the order of `sends`.
  */
-export async function race(dbConfig, locks, sends, { inOrder = false, timeoutMs = 20_000, alsoWaiting = '' } = {}) {
+export async function race(dbConfig, locks, sends, { inOrder = false, timeoutMs = 20_000, alsoWaiting = [], whileWaiting } = {}) {
+  const patterns = [alsoWaiting].flat();
   const gate = await mysql.createConnection(dbConfig);
   const answers = [];
   let answered = 0;
@@ -26,13 +30,14 @@ export async function race(dbConfig, locks, sends, { inOrder = false, timeoutMs 
     answer.then(() => { answered += 1; }, () => { answered += 1; });
     answers.push(answer);
   };
+  let released = false;
   try {
     await gate.beginTransaction();
     for (const [sql, params = []] of locks) await gate.execute(sql, params);
     const deadline = Date.now() + timeoutMs;
     const waitFor = async (count) => {
       for (;;) {
-        const [[{ n }]] = await gate.query(WAITING, [alsoWaiting]);
+        const [[{ n }]] = await gate.query(waitingSql(patterns), patterns);
         if (Number(n) + answered >= count) return;
         if (Date.now() > deadline) {
           const [list] = await gate.query('SELECT ID, COMMAND, STATE, TIME_MS, INFO FROM information_schema.processlist WHERE DB = DATABASE()');
@@ -47,9 +52,13 @@ export async function race(dbConfig, locks, sends, { inOrder = false, timeoutMs 
       sends.forEach(start);
       await waitFor(sends.length);
     }
+    await whileWaiting?.(gate);
     await gate.commit();
+    released = true;
   } finally {
     await gate.end();   // a failed gate rolls back, so nothing stays locked
+    // After a failure, let the requests finish before the test ends, so they cannot write into the next one.
+    if (!released) await Promise.allSettled(answers);
   }
   return Promise.all(answers);
 }
