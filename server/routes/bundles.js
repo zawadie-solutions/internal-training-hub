@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { lockPerson, parseDueDate, scopeFor, setHolding, visibleBundle } from '../services/assignments.js';
+import { lockCourse, lockPerson, parseDueDate, scopeFor, setHolding, visibleBundle } from '../services/assignments.js';
 import { audit } from '../services/audit.js';
 import { listBundles, lockBundle, lockedForLead, setBundleCourses } from '../services/bundles.js';
 import { cleanName, toId } from '../validate.js';
@@ -71,10 +71,13 @@ export function bundlesRouter({ db }) {
     const fields = [...(name === undefined ? [] : ['name']), ...(courseIds === undefined ? [] : ['courseIds'])];
     if (!fields.length) return bad(res, 'Nothing to change.');
 
-    // Nobody's user row is locked here: adding a course share-locks the course, and someone saving into that course may
-    // be about to share-lock their own row.
     const outcome = await db.transaction(async (tx) => {
       if (!(await lockBundle(tx, bundle.id))) return 'missing';
+      // The actor's row before any course row of the bundle: a delete of another bundle locks its holders first, and
+      // must not be able to cross a change made by one of them. The courses before the actor: someone saving into a
+      // course locks it first, then share-locks their own row.
+      for (const id of [...(courseIds ?? [])].sort((a, b) => a - b)) await lockCourse(tx, id);
+      await lockPerson(tx, scope.userId);
       if (!scope.isAdmin && (await lockedForLead(tx, scope, bundle.id))) return 'locked';
       const next = courseIds === undefined ? undefined : await setBundleCourses(tx, scope, bundle.id, courseIds);
       if (next === null) return 'missing'; // nothing has been written yet

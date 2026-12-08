@@ -382,6 +382,47 @@ describe('requests at the same moment (FR-ASN-02, L4, L5)', () => {
     }
   });
 
+  // A delete locks its holders' rows, then removes rows next to the following bundle's. A change of that bundle by one of
+  // those holders must therefore lock their own row before it touches any course row, not at the audit entry.
+  test('a change waits for its author\'s row before it touches the courses of the bundle', async () => {
+    const id = await teamBundle([courseA]);
+    let pending;
+    await t.db.transaction(async (tx) => {
+      await tx.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [w.leadA.id]);
+      pending = leadA.patch(url(id), { courseIds: [courseB, courseA] }).then((res) => res);
+      await pause();
+      expect(await tx.query('SELECT course_id FROM bundle_courses WHERE bundle_id = ? FOR UPDATE', [id])).toHaveLength(1);
+    });
+    expect((await pending).status).toBe(200);
+    expect(await courseIdsOf(id)).toEqual([courseB, courseA]);
+  });
+
+  test('adding a course that its author is saving into does not deadlock', async () => {
+    // Adding a lesson or a course SOP locks the course row, then share-locks the author through a foreign key.
+    const id = await teamBundle([]);
+    let pending;
+    await t.db.transaction(async (tx) => {
+      await tx.query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [courseA]);
+      pending = leadA.patch(url(id), { courseIds: [courseA] }).then((res) => res);
+      await pause();
+      await tx.query('SELECT id FROM users WHERE id = ? LOCK IN SHARE MODE', [w.leadA.id]);
+    });
+    expect((await pending).status).toBe(200);
+  });
+
+  test('deleting one bundle while a holder of it changes the next one never fails', async () => {
+    for (let round = 0; round < 30; round += 1) {
+      await q('DELETE FROM bundles');
+      const held = await teamBundle(round % 3 === 0 ? [] : [courseA, courseB]);
+      const next = await teamBundle([courseB]);
+      expect((await leadA.put(holdingUrl(w.leadA.id, held), {})).status).toBe(200);
+      const answers = await Promise.all([
+        admin.delete(url(held), { confirm: true }), leadA.patch(url(next), { courseIds: round % 2 ? [courseA, courseB] : [courseA] }),
+      ]);
+      expect(statuses(answers)).toEqual([204, 200]);
+    }
+  });
+
   test('changing the courses of different bundles at once does not deadlock', async () => {
     for (let round = 0; round < 15; round += 1) {
       await q('DELETE FROM bundles');
