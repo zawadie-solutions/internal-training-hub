@@ -6,7 +6,7 @@ import Icon from './Icon.jsx';
 
 const GROUPS = [
   { label: 'Learn', items: [{ to: '/', label: 'Dashboard', icon: 'dashboard', end: true }, { to: '/courses', label: 'Courses', icon: 'school' }, { to: '/teams', label: 'Teams', icon: 'groups' }] },
-  { label: 'Leads and admins', roles: ['admin', 'team_lead'], items: [{ to: '/manage', label: 'Media Hub', icon: 'video_library' }] },
+  { label: 'Leads and admins', roles: ['admin', 'team_lead'], items: [{ to: '/manage', label: 'Media Hub', icon: 'video_library' }, { to: '/assignments', label: 'Assignments', icon: 'assignment_ind' }] },
   { label: 'Administration', roles: ['admin'], items: [{ to: '/settings/people', label: 'People', icon: 'badge' }] },
 ];
 
