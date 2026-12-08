@@ -3,18 +3,11 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import { lockCourse, lockPerson, parseDueDate, scopeFor, setHolding, visibleBundle } from '../services/assignments.js';
 import { audit } from '../services/audit.js';
 import { listBundles, lockBundle, lockedForLead, setBundleCourses } from '../services/bundles.js';
-import { cleanName, toId } from '../validate.js';
+import { cleanName, toId, toIdList } from '../validate.js';
 
 const LOCKED = 'Someone was given this bundle by an administrator, or is no longer on your team. Ask an administrator to change it.';
 const BAD_NAME = 'Enter a bundle name of up to 120 characters.';
 const BAD_COURSES = 'Courses must be a list of up to 100 different courses.';
-
-/** The ids as numbers, or null when this is not a list of at most 100 distinct ids. */
-function readCourseIds(value) {
-  if (!Array.isArray(value) || value.length > 100) return null;
-  const ids = value.map(toId);
-  return ids.every(Boolean) && new Set(ids).size === ids.length ? ids : null;
-}
 
 /** Bundles (FR-ASN-02): admins make any, team leads those of the teams they lead (L2). Listed by /api/assignments/options. */
 export function bundlesRouter({ db }) {
@@ -39,7 +32,7 @@ export function bundlesRouter({ db }) {
     const { scope } = req;
     const name = cleanName(req.body?.name);
     if (!name) return bad(res, BAD_NAME);
-    const courseIds = readCourseIds(req.body?.courseIds);
+    const courseIds = toIdList(req.body?.courseIds);
     if (!courseIds) return bad(res, BAD_COURSES);
     const rawTeam = req.body?.teamId ?? null;
     if (rawTeam === null && !scope.isAdmin) return bad(res, 'Choose a team for the bundle.');
@@ -66,7 +59,7 @@ export function bundlesRouter({ db }) {
     const body = req.body ?? {};
     const name = body.name === undefined ? undefined : cleanName(body.name);
     if (name === null) return bad(res, BAD_NAME);
-    const courseIds = body.courseIds === undefined ? undefined : readCourseIds(body.courseIds);
+    const courseIds = body.courseIds === undefined ? undefined : toIdList(body.courseIds);
     if (courseIds === null) return bad(res, BAD_COURSES);
     const fields = [...(name === undefined ? [] : ['name']), ...(courseIds === undefined ? [] : ['courseIds'])];
     if (!fields.length) return bad(res, 'Nothing to change.');

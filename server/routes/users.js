@@ -1,14 +1,53 @@
 import { Router } from 'express';
 import { enqueue } from '../jobs.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import { assignableCourse, lockCourse, lockPerson, parseDueDate, setHolding, visibleBundle } from '../services/assignments.js';
 import { audit } from '../services/audit.js';
+import { lockBundle } from '../services/bundles.js';
 import { rateLimit } from '../services/rateLimit.js';
 import { issueToken, revokeTokens } from '../services/tokens.js';
-import { isEmailDomainAllowed, normalizeEmail, toId } from '../validate.js';
+import { isEmailDomainAllowed, normalizeEmail, toId, toIdList } from '../validate.js';
 
 const ROLES = ['admin', 'team_lead', 'learner'];
 const placeholders = (items) => items.map(() => '?').join(',');
 const bad = (res, error) => res.status(400).json({ error });
+const NO_COURSE = 'One of the courses does not exist or is archived.';
+const NO_BUNDLE = 'One of the bundles does not exist.';
+
+/** Thrown inside the invite's transaction, so that nothing of the invite is kept. */
+class Refused extends Error {}
+
+/** Checks the training chosen with an invite (FR-ADM-02). Only admins invite, so it is given as an administrator's. */
+async function checkTraining(db, actorId, body) {
+  const courseIds = toIdList(body.courseIds ?? []);
+  const bundleIds = toIdList(body.bundleIds ?? []);
+  if (!courseIds || !bundleIds) return { error: 'Courses and bundles must each be a list of up to 100 different ids.' };
+  const dueDate = parseDueDate(body.dueDate);
+  if (dueDate === undefined) return { error: 'The due date must be a real date, as YYYY-MM-DD.' };
+  const scope = { userId: actorId, isAdmin: true, teamIds: [] };
+  for (const id of courseIds) if (!(await assignableCourse(db, scope, id))) return { error: NO_COURSE };
+  for (const id of bundleIds) if (!(await visibleBundle(db, scope, id))) return { error: NO_BUNDLE };
+  const ascending = (ids) => ids.sort((a, b) => a - b);
+  return { training: { scope, courseIds: ascending(courseIds), bundleIds: ascending(bundleIds), dueDate } };
+}
+
+/**
+ * Locks what is being given, in the order every change to training uses: bundles, courses, then people. Call before the
+ * transaction writes anything: saving the invite share-locks the actor's row. The invited person's row is new.
+ */
+async function lockTraining(tx, { scope, courseIds, bundleIds }) {
+  for (const id of bundleIds) if (!(await lockBundle(tx, id))) throw new Refused(NO_BUNDLE);
+  for (const id of courseIds) if (!(await lockCourse(tx, id)).length) throw new Refused(NO_COURSE);
+  if (bundleIds.length || courseIds.length) await lockPerson(tx, scope.userId);
+}
+
+async function giveTraining(tx, userId, { scope, courseIds, bundleIds, dueDate }) {
+  const chosen = [...courseIds.map((id) => ['course', id]), ...bundleIds.map((id) => ['bundle', id])];
+  for (const [kind, targetId] of chosen) {
+    await setHolding(tx, kind, { scope, userId, targetId, dueDate });
+    await audit(tx, scope.userId, 'assignment.set', 'user', userId, { [`${kind}Id`]: targetId, dueDate });
+  }
+}
 
 /** Checks a list of { teamId, isLead } against the role the person will have. */
 async function checkTeams(db, role, teams) {
@@ -90,12 +129,16 @@ export function usersRouter({ db, config }) {
     if (!ROLES.includes(role)) return bad(res, 'Choose admin, team lead or learner.');
     const checked = await checkTeams(db, role, req.body?.teams ?? []);
     if (checked.error) return bad(res, checked.error);
+    const chosen = await checkTraining(db, req.auth.user.id, req.body ?? {});
+    if (chosen.error) return bad(res, chosen.error);
 
     try {
       const userId = await db.transaction(async (tx) => {
+        await lockTraining(tx, chosen.training);
         const created = await tx.query("INSERT INTO users (email, role, status) VALUES (?, ?, 'invited')", [email, role]);
         const id = created.insertId;
         await setTeams(tx, id, checked.teams);
+        await giveTraining(tx, id, chosen.training);
         const token = await issueToken(tx, secret, id, 'invite');
         await enqueue(tx, 'send_email', { kind: 'invite', userId: id, token });
         await audit(tx, req.auth.user.id, 'user.invite', 'user', id, { email, role });
@@ -103,6 +146,7 @@ export function usersRouter({ db, config }) {
       });
       return await reply(res, userId, 201);
     } catch (err) {
+      if (err instanceof Refused) return bad(res, err.message);
       if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'That email address already has an account.' });
       throw err;
     }
