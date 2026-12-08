@@ -264,12 +264,20 @@ describe('FR-AUTH-03: password reset', () => {
 describe('rate limits (spec section 12)', () => {
   test('sign-in is limited per email, even for the right password', async () => {
     const user = await createUser(t.db, { email: 'target@example.com' });
-    for (let i = 0; i < 10; i += 1) {
-      expect((await request(t.app).post('/api/auth/login').send({ email: user.email, password: `wrong password ${i}` })).status).toBe(401);
+    // The limit counts in fixed 15 minute windows, so attempts that straddle two are counted apart. The clock the app
+    // reads is held one minute into the current window.
+    const windowMs = 15 * 60 * 1000;
+    vi.useFakeTimers({ toFake: ['Date'], now: Math.floor(Date.now() / windowMs) * windowMs + 60_000 });
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        expect((await request(t.app).post('/api/auth/login').send({ email: user.email, password: `wrong password ${i}` })).status).toBe(401);
+      }
+      const blocked = await request(t.app).post('/api/auth/login').send({ email: user.email, password: TEST_PASSWORD });
+      expect(blocked.status).toBe(429);
+      expect(blocked.headers['retry-after']).toBe(String(14 * 60));
+    } finally {
+      vi.useRealTimers();
     }
-    const blocked = await request(t.app).post('/api/auth/login').send({ email: user.email, password: TEST_PASSWORD });
-    expect(blocked.status).toBe(429);
-    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
   }, 30_000);
 });
 
