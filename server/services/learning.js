@@ -1,5 +1,5 @@
 import { toId } from '../validate.js';
-import { recordCompletions } from './progress.js';
+import { recordCompletions, recordMany } from './progress.js';
 
 /** A lesson learners can see: its published pointer leads to its own version, and that version says published. */
 const PUBLISHED_LESSONS = `lessons pl JOIN lesson_versions pv
@@ -48,13 +48,9 @@ const courseJson = (row) => ({ id: row.id, teamId: row.team_id, teamName: row.te
 export async function openCourses(db, user, threshold) {
   const rows = await db.query(`SELECT ${COURSE_COLUMNS} FROM courses c JOIN teams t ON t.id = c.team_id WHERE ${OPEN_COURSE} ORDER BY t.name, c.title, c.id`, who(user));
   const due = await dueDates(db, user.id);
-  const courses = [];
-  // One course at a time: the connection pool is small.
-  for (const row of rows) {
-    const { progress } = await recordCompletions(db, user.id, row.id, threshold);
-    courses.push(withDue(courseJson(row), progress, due));
-  }
-  return courses;
+  // All courses together: the connection pool is small.
+  const states = await recordMany(db, user.id, rows.map((row) => row.id), threshold);
+  return rows.map((row) => withDue(courseJson(row), states.get(row.id).progress, due));
 }
 
 /** The ids of the teams that have a course this person can open, for the Teams screen's locked state (FR-TEAM-01). */
