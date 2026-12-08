@@ -427,12 +427,12 @@ describe('team cards (FR-TEAM-01)', () => {
     await cards();
     try {
       expect(await teamsFor(admin)).toEqual({
-        [w.teamA.id]: { kind: 'team', enrolments: 2, completed: 1, percent: 50 },
-        [w.teamB.id]: { kind: 'team', enrolments: 2, completed: 1, percent: 50 },
+        [w.teamA.id]: { kind: 'team', people: 2, percent: 50 },
+        [w.teamB.id]: { kind: 'team', people: 2, percent: 50 },
       });
-      expect(await teamsFor(leadA)).toEqual({ [w.teamA.id]: { kind: 'team', enrolments: 2, completed: 1, percent: 50 } });
+      expect(await teamsFor(leadA)).toEqual({ [w.teamA.id]: { kind: 'team', people: 2, percent: 50 } });
       expect(await teamsFor(learner)).toEqual({ [w.teamA.id]: { kind: 'own', completed: 1, total: 1, percent: 100 } });
-      expect(await teamsFor(leadB)).toEqual({ [w.teamB.id]: { kind: 'team', enrolments: 2, completed: 1, percent: 50 } });
+      expect(await teamsFor(leadB)).toEqual({ [w.teamB.id]: { kind: 'team', people: 2, percent: 50 } });
     } finally {
       await q('DELETE FROM teams WHERE id = ?', [empty.id]);
     }
@@ -446,6 +446,22 @@ describe('team cards (FR-TEAM-01)', () => {
     } finally {
       await q('UPDATE team_members SET is_lead = 0 WHERE user_id = ?', [w.learner.id]);
     }
+  });
+
+  test('the team figure averages each person\'s progress, not finished courses (spec section 7)', async () => {
+    const long = await course(w.teamA.id, 'Long', ['One', 'Two']);
+    await watch(t.db, w.learner.id, long.lessons[0].assetId, 100);
+    await watch(t.db, invited.id, long.lessons[0].assetId, 100);
+    // Nobody has finished the course, and everybody is half way.
+    expect(await teamsFor(admin)).toEqual({ [w.teamA.id]: { kind: 'team', people: 2, percent: 50 } });
+    expect((await overviewFor(admin)).teams).toMatchObject([{ id: w.teamA.id, completed: 0, percent: 50 }]);
+    expect((await get(leadA, '/api/progress/report')).teams).toMatchObject([{ id: w.teamA.id, percent: 50 }]);
+    // Each person counts once, however many lessons they have: 0 of 3, 0 of 3 and 1 of 1 average to 33.
+    const short = await course(w.teamA.id, 'Short');
+    await assign(t.db, outsider.id, short.id);
+    await q('DELETE FROM video_progress');
+    await watch(t.db, outsider.id, short.lessons[0].assetId, 100);
+    expect(await teamsFor(admin)).toEqual({ [w.teamA.id]: { kind: 'team', people: 3, percent: 33 } });
   });
 
   test('a member\'s own figures add up the required lessons of the team\'s courses', async () => {

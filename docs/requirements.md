@@ -203,7 +203,7 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 | Screen | Route | Who | Contents | Phase |
 | --- | --- | --- | --- | --- |
 | Login, invite, reset | `/login`, `/invite`, `/reset` | All | Account forms | V1 |
-| Dashboard | `/` | All | Assigned work, due dates, resume last lesson; admins and leads also see progress totals, completion per team and the five most overdue | V1 |
+| Dashboard | `/` | All | Assigned work, due dates, resume last lesson (or the next one once it is finished); admins and leads also see progress totals, average progress per team and the five most overdue | V1 |
 | My Courses | `/courses` | All | Assigned courses with progress | V1 |
 | Teams | `/teams` | All | Cards: team, lead, members, progress, "Access Learning Portal" button | V1 |
 | Learning page | `/lessons/:id` | Permitted users | Video player and lesson list; materials tabs; coach panel in V2 | V1, V2 |
@@ -451,7 +451,7 @@ Training material is confidential, so access is denied unless a rule allows it.
 - Before launch, the company must approve sending training material to Mux and OpenAI.
 - No customer data or personal data in videos, SOPs or screenshots. Remind uploaders at each upload.
 - By default OpenAI [does not train on API data](https://developers.openai.com/api/docs/guides/your-data); abuse-monitoring logs may be kept for up to 30 days. `store: false` does not remove those logs.
-- Tell learners that leads can see their progress, quiz results and escalated questions. Coach chat history is visible only to its author.
+- Leads can see learners' progress, quiz results and escalated questions. The app shows learners no notice of this (developer decision, 8 December 2026). Coach chat history is visible only to its author.
 
 ### Quality targets (proposed)
 

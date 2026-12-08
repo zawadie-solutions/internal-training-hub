@@ -11,7 +11,8 @@ export default function SummaryList({ items }) {
           {item.title && <p className="break-words text-ink-soft">{item.teamName}</p>}
           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span>{countOf(item.people, 'person', 'people')}</span>
-            <span>{item.percent}% completed</span>
+            {/* A course counts who has finished it; a team averages how far its people are. */}
+            <span>{item.percent}% {item.title ? 'completed' : 'average progress'}</span>
             <Overdue count={item.overdue} />
           </p>
           {/* It only illustrates the percentage above. */}

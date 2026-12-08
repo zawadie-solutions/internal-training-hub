@@ -160,6 +160,24 @@ test('resume points at the unfinished lesson touched last, and stores earned com
   expect(await q('SELECT lesson_id FROM lesson_progress WHERE user_id = ?', [w.learner.id])).toHaveLength(1);
 });
 
+test('once a lesson is finished, the next one is offered (FR-LRN-01)', async () => {
+  const one = await course(w.teamA.id, 'Steps', ['First', 'Second', 'Third']);
+  await watch(t.db, w.learner.id, one.lessons[0].assetId, 100);
+  expect((await me(learner)).resume).toMatchObject({ lessonTitle: 'Second', number: 2, next: true });
+  // Part of it watched: it is now being resumed, not offered as new.
+  await watch(t.db, w.learner.id, one.lessons[1].assetId, 10);
+  await q('UPDATE video_progress SET updated_at = ? WHERE mux_asset_id = ?', ['2026-01-01 00:00:00', one.lessons[0].assetId]);
+  expect((await me(learner)).resume).toMatchObject({ lessonTitle: 'Second', next: false });
+});
+
+test('after the last lesson, an earlier unfinished one is offered; a finished course offers nothing', async () => {
+  const one = await course(w.teamA.id, 'Backwards', ['First', 'Second']);
+  await watch(t.db, w.learner.id, one.lessons[1].assetId, 100);
+  expect((await me(learner)).resume).toMatchObject({ lessonTitle: 'First', next: true });
+  await watch(t.db, w.learner.id, one.lessons[0].assetId, 100);
+  expect((await me(learner)).resume).toBeNull();
+});
+
 test('reading a course SOP resumes at the first unfinished lesson', async () => {
   const sopCourse = await course(w.teamA.id, 'With SOP', ['First', 'Second']);
   const stored = await addSop(t.db, 'course_id', sopCourse.id);

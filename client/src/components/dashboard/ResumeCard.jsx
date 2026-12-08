@@ -4,7 +4,7 @@ import Icon from '../Icon.jsx';
 import ProgressBar from '../ProgressBar.jsx';
 import { card, primaryButton } from '../ui.js';
 
-/** The unfinished lesson this person used last. `course` is that course's entry in their list. */
+/** Where to carry on: the unfinished lesson used last, or the next one once it is done. `course` is that course's entry. */
 export default function ResumeCard({ resume, course }) {
   return (
     <section aria-labelledby="resume-heading" className={`${card} min-w-0`}>
@@ -15,7 +15,7 @@ export default function ResumeCard({ resume, course }) {
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ink-soft">Last activity {dayText(resume.lastActivity)}</p>
         <Link to={`/lessons/${resume.lessonId}`} className={primaryButton}>
-          <Icon name="play_arrow" />Resume lesson<span className="sr-only">: {resume.lessonTitle}</span>
+          <Icon name="play_arrow" />{resume.next ? 'Start next lesson' : 'Resume lesson'}<span className="sr-only">: {resume.lessonTitle}</span>
         </Link>
       </div>
     </section>

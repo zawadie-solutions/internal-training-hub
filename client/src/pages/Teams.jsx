@@ -179,7 +179,7 @@ function MembersDialog({ team, onClose, onSaved }) {
 function TeamProgress({ progress }) {
   const { kind, completed, percent } = progress;
   const words = kind === 'team'
-    ? `Team progress: ${percent}% (${completed} of ${progress.enrolments} ${progress.enrolments === 1 ? 'course' : 'courses'} finished across the team)`
+    ? `Team progress: ${percent}% (average of ${progress.people} ${progress.people === 1 ? 'person' : 'people'})`
     : `Your progress: ${completed} of ${progress.total} required ${progress.total === 1 ? 'lesson' : 'lessons'} (${percent}%)`;
   return (
     <div className="mt-4">

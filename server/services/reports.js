@@ -30,8 +30,9 @@ const byUrgency = (a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.stat
   || (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.title.localeCompare(b.title);
 
 /**
- * The unfinished lesson this person watched or read last. A course SOP belongs to every lesson of its course, so
- * reading one counts for the first unfinished lesson.
+ * Where to carry on: in the course used last that still has a lesson to do. The lesson used last there if it is
+ * unfinished; otherwise the next unfinished one after it, or the first when none follows. `next` says the lesson offered
+ * has not been touched yet. A course SOP belongs to every lesson, so reading one counts for the first unfinished lesson.
  */
 function resumeFrom(courses, content, states, facts) {
   let best = null;
@@ -41,19 +42,23 @@ function resumeFrom(courses, content, states, facts) {
     // A lesson published since the states were worked out has none, and is passed over this time.
     const unfinished = (l) => done.get(l.id)?.completed === false;
     const first = lessons.find(unfinished);
+    if (!first) continue;
+    const timesFor = (lesson) => [facts.watched.get(lesson.assetId)?.at,
+      ...sops.filter((s) => s.versionId === lesson.versionId || (s.versionId === null && lesson === first)).map((s) => facts.read.get(s.storedName))]
+      .filter(Boolean);
+    let used = null;
     lessons.forEach((lesson, index) => {
-      if (!unfinished(lesson)) return;
-      const times = [facts.watched.get(lesson.assetId)?.at,
-        ...sops.filter((s) => s.versionId === lesson.versionId || (s.versionId === null && lesson === first)).map((s) => facts.read.get(s.storedName))];
-      for (const at of times) {
-        if (at && (!best || at > best.lastActivity)) {
-          best = {
-            lessonId: lesson.id, lessonTitle: lesson.title, number: index + 1, lessonCount: lessons.length,
-            courseId: course.id, courseTitle: course.title, teamName: course.teamName, lastActivity: at,
-          };
-        }
-      }
+      // On a tie the later lesson wins.
+      for (const at of timesFor(lesson)) if (!used || at >= used.at) used = { index, at };
     });
+    if (!used || (best && used.at <= best.lastActivity)) continue;
+    let lesson = lessons[used.index];
+    if (!unfinished(lesson)) lesson = lessons.slice(used.index + 1).find(unfinished) ?? first;
+    best = {
+      lessonId: lesson.id, lessonTitle: lesson.title, number: lessons.indexOf(lesson) + 1, lessonCount: lessons.length,
+      courseId: course.id, courseTitle: course.title, teamName: course.teamName, lastActivity: used.at,
+      next: lesson !== lessons[used.index] && timesFor(lesson).length === 0,
+    };
   }
   return best;
 }
@@ -134,8 +139,17 @@ const matching = (rows, { teamId, courseId, status, q }) => {
     && (!text || r.name.toLowerCase().includes(text) || r.email.toLowerCase().includes(text)));
 };
 
+/** A team's figure (spec section 7): each person's share of its required lessons, averaged over the people. */
+const averageProgress = (rows) => {
+  const shares = groupBy(rows, 'userId').map(([, list]) => list.reduce((sum, r) => sum + r.progress.completed, 0)
+    / list.reduce((sum, r) => sum + r.progress.total, 0));
+  // The small addition keeps an exact figure such as 29% from being floored to 28.
+  return Math.floor((shares.reduce((sum, share) => sum + share, 0) * 100) / shares.length + 1e-9);
+};
+
 const teamSummaries = (rows) => groupBy(rows, 'teamId')
-  .map(([id, list]) => ({ id, name: list[0].teamName, ...summarise(list) })).sort((a, b) => a.name.localeCompare(b.name));
+  .map(([id, list]) => ({ id, name: list[0].teamName, ...summarise(list), percent: averageProgress(list) }))
+  .sort((a, b) => a.name.localeCompare(b.name));
 
 /** The dashboard of an admin or lead (N3). */
 export async function overview(db, user, threshold) {
@@ -203,7 +217,7 @@ export async function teamProgress(db, user, threshold) {
   const managed = new Set(await manageableTeamIds(db, user));
   if (managed.size) {
     const rows = (await enrolments(db, user, threshold)).filter((r) => managed.has(r.teamId));
-    for (const { id, enrolments: count, completed, percent } of teamSummaries(rows)) teams[id] = { kind: 'team', enrolments: count, completed, percent };
+    for (const { id, people, percent } of teamSummaries(rows)) teams[id] = { kind: 'team', people, percent };
   }
   const mine = await trainingPairs(db, { userIds: [user.id], includeLed: true });
   const memberOf = new Set((await db.query('SELECT team_id FROM team_members WHERE user_id = ?', [user.id])).map((r) => r.team_id));

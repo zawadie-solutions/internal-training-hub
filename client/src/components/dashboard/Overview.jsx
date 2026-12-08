@@ -37,7 +37,7 @@ function Figures({ totals, teams, overdue, words }) {
               {teams.map((team) => (
                 <li key={team.id}>
                   <p className="break-words font-bold">{team.name}</p>
-                  <p>{team.percent}% of courses completed, {team.overdue} overdue</p>
+                  <p>{team.percent}% average progress, {team.overdue} overdue</p>
                   {/* It only illustrates the percentage above. */}
                   <progress aria-hidden="true" value={team.percent} max="100" className="mt-1 block h-2 w-full" />
                 </li>

@@ -59,7 +59,7 @@ test('a new hire completes an assigned course, and every screen agrees (M4 exit 
       `"Nia Newhire","${email}","Active","First week","${w.teamA.name}","${completed}","1","${words}","${due}"`, '',
     ]);
     expect((await get(lead, '/api/progress/teams')).teams).toEqual({
-      [w.teamA.id]: { kind: 'team', enrolments: 1, completed, percent: completed * 100 },
+      [w.teamA.id]: { kind: 'team', people: 1, percent: completed * 100 },
     });
   };
 
@@ -86,5 +86,5 @@ test('a new hire completes an assigned course, and every screen agrees (M4 exit 
     expect(report.people.map((p) => p.id).sort()).toEqual([userId, w.leadA.id].sort());
     expect(report.courses).toMatchObject([{ id: courseId, people: 2, enrolments: 2, completed: 1, percent: 50 }]);
   }
-  expect((await get(lead, '/api/progress/teams')).teams[w.teamA.id]).toEqual({ kind: 'team', enrolments: 2, completed: 1, percent: 50 });
+  expect((await get(lead, '/api/progress/teams')).teams[w.teamA.id]).toEqual({ kind: 'team', people: 2, percent: 50 });
 }, 30_000);
