@@ -44,7 +44,7 @@ function Select({ id, label, value, all, choices, unknown, onChange }) {
 }
 
 /** `options` are the teams and courses of everything this person may see, whatever is filtered. */
-export default function Filters({ filters, options, onChange, onSearch, onClear }) {
+export default function Filters({ filters, options, onChange, onSearch, onClear, searchKey }) {
   return (
     <div role="group" aria-label="Filters" className="mb-5">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -54,10 +54,10 @@ export default function Filters({ filters, options, onChange, onSearch, onClear 
         />
         <Select
           id="filter-course" label="Course" value={filters.courseId} all="All courses" unknown="A course with nothing to report"
-          choices={options.courses.map((c) => [String(c.id), c.title])} onChange={(courseId) => onChange({ courseId })}
+          choices={options.courses.map((c) => [String(c.id), `${c.title} (${c.teamName})`])} onChange={(courseId) => onChange({ courseId })}
         />
         <Select id="filter-status" label="Status" value={filters.status} all="All" choices={STATUS_CHOICES} onChange={(status) => onChange({ status })} />
-        <Search value={filters.q} onChange={onSearch} />
+        <Search key={searchKey} value={filters.q} onChange={onSearch} />
       </div>
       {Object.values(filters).some(Boolean) && (
         <button type="button" onClick={onClear} className={`${smallButton} mt-3`}>Clear filters</button>

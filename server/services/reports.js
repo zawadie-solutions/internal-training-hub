@@ -6,14 +6,16 @@ export const STATUSES = ['overdue', 'due_soon', 'in_progress', 'not_started', 'c
 const marks = (items) => items.map(() => '?').join(',');
 const plusDays = (on, days) => new Date(Date.parse(on) + days * 86400000).toISOString().slice(0, 10);
 
-/** One word for where a person stands on a course. "Started" means they did something, not that a lesson is empty. */
+/** "Started" means they did something, not that a lesson is empty. */
+const hasStarted = (lessons) => [...lessons.values()].some((s) => s.recorded || s.videoPercent > 0 || s.sopsRead > 0);
+
+/** One word for where a person stands on a course. */
 export function statusOf({ progress, lessons }, dueDate, on = today()) {
   if (!progress.total) return 'optional';
   if (progress.completed === progress.total) return 'completed';
   if (isOverdue(dueDate, progress, on)) return 'overdue';
   if (dueDate !== null && dueDate <= plusDays(on, 7)) return 'due_soon';
-  const started = [...lessons.values()].some((s) => s.recorded || s.videoPercent > 0 || s.sopsRead > 0);
-  return started ? 'in_progress' : 'not_started';
+  return hasStarted(lessons) ? 'in_progress' : 'not_started';
 }
 
 async function courseInfo(db, courseIds) {
@@ -65,6 +67,7 @@ export async function myTraining(db, user, threshold) {
   const on = today();
   const courses = pairs.map(({ courseId, dueDate }) => ({
     ...info.get(courseId), progress: states.get(courseId).progress, dueDate, status: statusOf(states.get(courseId), dueDate, on),
+    started: hasStarted(states.get(courseId).lessons),
   })).sort(byUrgency);
   const content = await courseContent(db, ids);
   const facts = (await personFacts(db, [user.id])).get(user.id);
@@ -161,7 +164,8 @@ export async function report(db, user, filters, threshold) {
     .sort((a, b) => b.overdue - a.overdue || a.title.localeCompare(b.title));
   const options = {
     teams: groupBy(all, 'teamId').map(([id, list]) => ({ id, name: list[0].teamName })).sort((a, b) => a.name.localeCompare(b.name)),
-    courses: groupBy(all, 'courseId').map(([id, list]) => ({ id, title: list[0].courseTitle })).sort((a, b) => a.title.localeCompare(b.title)),
+    courses: groupBy(all, 'courseId').map(([id, list]) => ({ id, title: list[0].courseTitle, teamName: list[0].teamName }))
+      .sort((a, b) => a.title.localeCompare(b.title) || a.teamName.localeCompare(b.teamName)),
   };
   return { people, courses, teams: teamSummaries(rows), options };
 }

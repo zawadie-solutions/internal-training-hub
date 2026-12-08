@@ -184,3 +184,31 @@ test('a lesson published while the dashboard is being read does not break it', a
   expect(readings).toBe(2);
   expect(body.resume).toMatchObject({ lessonTitle: 'One' });
 });
+
+test('says whether a course has been started, also when it is overdue or due soon (FR-PRG-04)', async () => {
+  const untouched = await course(w.teamB.id, 'Late, untouched');
+  const begun = await course(w.teamB.id, 'Late, begun');
+  const soon = await course(w.teamB.id, 'Soon, untouched');
+  const read = await course(w.teamB.id, 'Soon, SOP read');
+  await assign(t.db, w.learner.id, untouched.id, day(-2));
+  await assign(t.db, w.learner.id, begun.id, day(-2));
+  await assign(t.db, w.learner.id, soon.id, day(2));
+  await assign(t.db, w.learner.id, read.id, day(2));
+  await watch(t.db, w.learner.id, begun.lessons[0].assetId, 10);
+  await markFileRead(t.db, w.learner.id, await addSop(t.db, 'course_id', read.id));
+  const body = await me(learner);
+  expect(Object.fromEntries(body.courses.map((c) => [c.title, [c.status, c.started]]))).toEqual({
+    'Late, begun': ['overdue', true], 'Late, untouched': ['overdue', false], 'Soon, SOP read': ['due_soon', true], 'Soon, untouched': ['due_soon', false],
+  });
+});
+
+test('stores no completion for a course it does not list (FR-PRG-02, N2)', async () => {
+  const other = await course(w.teamB.id, 'Open to an admin, but not theirs');
+  await watch(t.db, w.admin.id, other.lessons[0].assetId, 100);
+  const stored = () => q('SELECT lesson_id FROM lesson_progress WHERE user_id = ?', [w.admin.id]);
+  expect((await me(admin)).courses).toEqual([]);
+  expect(await stored()).toEqual([]);
+  // The learner pages do list it for an admin, and keep it there: so there was something to keep.
+  await admin.get('/api/learn/courses').expect(200);
+  expect(await stored()).toEqual([{ lesson_id: other.lessons[0].lessonId }]);
+});

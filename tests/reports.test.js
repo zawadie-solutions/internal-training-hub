@@ -143,7 +143,7 @@ describe('a lead\'s view (N1)', () => {
       ],
       options: {
         teams: [{ id: w.teamA.id, name: 'Accounts' }, { id: w.teamB.id, name: 'Builders' }],
-        courses: [{ id: alpha.id, title: 'Alpha' }, { id: bravo.id, title: 'Bravo' }],
+        courses: [{ id: alpha.id, title: 'Alpha', teamName: 'Accounts' }, { id: bravo.id, title: 'Bravo', teamName: 'Builders' }],
       },
     });
     const text = JSON.stringify(body);
@@ -435,6 +435,16 @@ describe('team cards (FR-TEAM-01)', () => {
       expect(await teamsFor(leadB)).toEqual({ [w.teamB.id]: { kind: 'team', enrolments: 2, completed: 1, percent: 50 } });
     } finally {
       await q('DELETE FROM teams WHERE id = ?', [empty.id]);
+    }
+  });
+
+  test('a lead flag left on a learner gives them no team figures, only their own (FR-TEAM-01)', async () => {
+    await halfDone();
+    await q('UPDATE team_members SET is_lead = 1 WHERE user_id = ?', [w.learner.id]);
+    try {
+      expect(await teamsFor(learner)).toEqual({ [w.teamA.id]: { kind: 'own', completed: 1, total: 1, percent: 100 } });
+    } finally {
+      await q('UPDATE team_members SET is_lead = 0 WHERE user_id = ?', [w.learner.id]);
     }
   });
 

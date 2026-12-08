@@ -1,11 +1,15 @@
 import { Link } from 'react-router-dom';
-import DueDate from '../DueDate.jsx';
+import DueDate, { dayText } from '../DueDate.jsx';
 import ProgressBar from '../ProgressBar.jsx';
 import StatusPill from '../StatusPill.jsx';
 import { EmptyState } from '../States.jsx';
 import { card, secondaryButton } from '../ui.js';
 
-const linkWords = (status) => ({ not_started: 'Start course', completed: 'Review' })[status] ?? 'Continue';
+// An overdue or due soon course may not have been started, so the status alone cannot say.
+const linkWords = ({ status, started }) => {
+  if (status === 'completed') return 'Review';
+  return started ? 'Continue' : 'Start course';
+};
 
 /** The person's own courses, in the server's order: most urgent first (N2). */
 export default function TrainingList({ courses }) {
@@ -24,11 +28,15 @@ export default function TrainingList({ courses }) {
                   <span className="min-w-0 break-words text-xs font-bold uppercase tracking-wider text-ink-soft">{c.teamName}</span>
                 </p>
                 <h3 className="mt-2 break-words text-lg font-bold">{c.title}</h3>
-                {c.dueDate && <div className="mt-1"><DueDate dueDate={c.dueDate} overdue={c.status === 'overdue'} /></div>}
+                {/* The pill above already says "Overdue" or "No required lessons", so neither is said again. */}
+                {c.status === 'overdue'
+                  ? <p className="mt-1 text-sm font-semibold text-amber-800">Was due {dayText(c.dueDate)}</p>
+                  : c.dueDate && <div className="mt-1"><DueDate dueDate={c.dueDate} /></div>}
               </div>
-              <div className="min-w-0"><ProgressBar progress={c.progress} /></div>
+              {/* An empty cell keeps the link in its column. */}
+              {c.progress.total ? <div className="min-w-0"><ProgressBar progress={c.progress} /></div> : <div className="hidden md:block" />}
               <Link to={`/courses/${c.id}`} className={`${secondaryButton} justify-self-start md:justify-self-end`}>
-                {linkWords(c.status)}<span className="sr-only">: {c.title}</span>
+                {linkWords(c)}<span className="sr-only">: {c.title}</span>
               </Link>
             </li>
           ))}

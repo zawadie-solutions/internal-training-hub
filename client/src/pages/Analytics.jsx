@@ -34,6 +34,8 @@ function useReport(query, allowed, content) {
       focusWasInContent.current = Boolean(content.current?.contains(document.activeElement));
       setState(next);
     };
+    // What went wrong last time says nothing about this request.
+    setState((old) => (old.error ? { ...old, error: '' } : old));
     try {
       const data = await api(`/progress/report${query}`);
       answer({ data, query, error: '', denied: false });
@@ -47,8 +49,7 @@ function useReport(query, allowed, content) {
     return () => { sequence.current += 1; };
   }, [allowed, load]);
 
-  const clearError = useCallback(() => setState((old) => ({ ...old, error: '' })), []);
-  return { ...state, load, clearError, focusWasInContent };
+  return { ...state, load, focusWasInContent };
 }
 
 /** Progress by person, course and team (FR-PRG-04): admins see everyone, team leads their own scope (N1, N3, N8). */
@@ -78,9 +79,11 @@ export default function Analytics() {
     setParams(toQuery({ ...readFilters(now), view: now.get('view') ?? '' }, changes), { replace: true });
   }, [setParams]);
   const search = useCallback((q) => change({ q }), [change]);
+  // Counts the uses of "Clear filters", so that the search box starts again, dropping what it was still waiting to send.
+  const [clears, setClears] = useState(0);
   // The buttons below go away once used, so focus moves to the heading first.
-  const clear = () => { heading.current.focus(); change({ teamId: '', courseId: '', status: '', q: '' }); };
-  const retry = () => { heading.current.focus(); report.clearError(); report.load(); };
+  const clear = () => { heading.current.focus(); setClears((n) => n + 1); change({ teamId: '', courseId: '', status: '', q: '' }); };
+  const retry = () => { heading.current.focus(); report.load(); };
 
   if (!allowed) return <NoAccess />;
 
@@ -96,7 +99,7 @@ export default function Analytics() {
       : <EmptyState title="No training to report yet" text="Figures appear once people have published courses to take." />;
     body = (
       <>
-        <Filters filters={filters} options={data.options} onChange={change} onSearch={search} onClear={clear} />
+        <Filters filters={filters} options={data.options} onChange={change} onSearch={search} onClear={clear} searchKey={clears} />
         {error && (
           <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 p-4 text-amber-800">
             <p className="min-w-0 break-words">The report could not be updated, so what is shown may not match the filters. {error}</p>
@@ -105,6 +108,7 @@ export default function Analytics() {
         )}
         <Tabs tabs={TABS} label="Report views" tab={view} onTab={(next) => change({ view: next === 'people' ? '' : next })} />
         {(filters.teamId || filters.courseId || filters.status) && <p className="mb-2 text-ink-soft">Figures count only the courses that match the filters.</p>}
+        {!isAdmin && view === 'teams' && <p className="mb-2 text-ink-soft">For teams you do not lead, the figures count only the members of the teams you lead.</p>}
         <p role="status" className="mb-3 font-semibold">{waiting ? 'Updating…' : countOf(count, ...tab.words)}</p>
         <div aria-busy={waiting}>
           {TABS.map((t) => (
