@@ -103,9 +103,9 @@ function PdfPage({ doc, page, total, zoom, onShown }) {
 
 /**
  * The pages of a PDF, drawn by pdf.js, in the page flow (no inner vertical scroll). `onEnd` is called when the last
- * page has been drawn and the end of the document is on screen. Links inside the PDF are not clickable (R6).
+ * page has been drawn and the end of the document is on screen. `onUnreadable` (optional) is called when the file cannot be opened. Links inside the PDF are not clickable (R6).
  */
-export default function PdfPages({ data, onEnd }) {
+export default function PdfPages({ data, onEnd, onUnreadable }) {
   const [state, setState] = useState({ phase: 'loading' });
   const [zoom, setZoom] = useState(0);
   const [lastShown, setLastShown] = useState(false);
@@ -146,6 +146,7 @@ export default function PdfPages({ data, onEnd }) {
   const total = state.phase === 'ok' ? state.pages.length : 0;
   const onShown = useCallback((number) => { if (number === total) setLastShown(true); }, [total]);
   useEffect(() => { if ((lastShown && atEnd) || state.phase === 'empty') onEnd(); }, [lastShown, atEnd, state.phase, onEnd]);
+  useEffect(() => { if (state.phase === 'error') onUnreadable?.(); }, [state.phase, onUnreadable]);
 
   // At the limits a zoom button stays focusable (aria-disabled) and does nothing, so focus is never lost.
   const atMin = zoom === 0;

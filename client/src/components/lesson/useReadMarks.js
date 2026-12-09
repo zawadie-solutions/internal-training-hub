@@ -45,5 +45,5 @@ export function useReadMarks(onRead) {
   }
 
   const keep = (map, id) => (node) => { if (node) map.current.set(id, node); else map.current.delete(id); };
-  return { marked, saving, said, error, mark, buttonRef: (id) => keep(buttons, id), markRef: (id) => keep(marks, id) };
+  return { marked, saving, said, say: setSaid, error, mark, buttonRef: (id) => keep(buttons, id), markRef: (id) => keep(marks, id) };
 }

@@ -7,11 +7,12 @@ import RefreshProblem from '../components/RefreshProblem.jsx';
 import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
 import StatusWord from '../components/StatusWord.jsx';
 import KindWord from '../components/lesson/KindWord.jsx';
+import NextStep from '../components/lesson/NextStep.jsx';
 import LearnerTranscript from '../components/lesson/LearnerTranscript.jsx';
 import { ScreenshotList } from '../components/lesson/MaterialLists.jsx';
 import PlayerArea from '../components/lesson/PlayerArea.jsx';
 import SopLesson from '../components/reader/SopLesson.jsx';
-import { card, primaryButton } from '../components/ui.js';
+import { card } from '../components/ui.js';
 import { useLearnPage } from '../useLearnPage.js';
 import { useWatchReporting } from '../useWatchReporting.js';
 
@@ -53,6 +54,8 @@ export default function LearnLesson() {
   const [state, reload, refresh] = useLearnPage(`/learn/lessons/${encodeURIComponent(lessonId)}`);
   // The lesson a video report has just completed, so that it shows before (or without) the refresh.
   const [completedByVideo, setCompletedByVideo] = useState(null);
+  // The lesson in which a mark was saved, so that a failed refresh can say the mark is not lost.
+  const [markedLesson, setMarkedLesson] = useState(null);
 
   // Choosing another lesson from the list moves focus to its heading; the first page load and a refresh do not.
   const heading = useRef(null);
@@ -69,7 +72,9 @@ export default function LearnLesson() {
   if (state.phase === 'error') return <ErrorState message={state.message} onRetry={reload} />;
   const { course, lessons, lesson, sops, screenshots } = state.data;
   const completed = lesson.completed || completedByVideo === lesson.id;
-  const next = lessons[lessons.findIndex((l) => l.id === lesson.id) + 1];
+  // A lesson missing from the list has no "next": the person is offered the course instead.
+  const at = lessons.findIndex((l) => l.id === lesson.id);
+  const next = at < 0 ? undefined : lessons[at + 1];
 
   // A report that changes a lesson's status brings the list and course progress up to date (FR-PRG-03).
   // It may be the last report of the lesson just left: refresh() then updates the page now shown.
@@ -80,6 +85,7 @@ export default function LearnLesson() {
   };
   const onRead = async (material) => {
     await api(`/progress/materials/${material.id}/read`, { method: 'POST' });
+    setMarkedLesson(lesson.id);
     refresh();
   };
 
@@ -98,18 +104,10 @@ export default function LearnLesson() {
         {completed && <><Icon name="check_circle" />Lesson completed</>}
       </p>
       {completed && (
-        <p>
-          {next ? (
-            <Link to={`/lessons/${next.id}`} className={`${primaryButton} max-w-full break-words`}>
-              <span className="min-w-0 break-words">Next lesson: {next.title}</span><Icon name="arrow_forward" />
-            </Link>
-          ) : (
-            <Link to={`/courses/${course.id}`} className={primaryButton}>Back to the course</Link>
-          )}
-        </p>
+        <p><NextStep next={next} courseId={course.id} /></p>
       )}
       {state.refreshError && (
-        <RefreshProblem message={state.refreshError} onRetry={async () => { if (await refresh()) heading.current?.focus(); }} />
+        <RefreshProblem message={state.refreshError} saved={markedLesson === lesson.id ? 'Your mark was saved.' : undefined} onRetry={async () => { if (await refresh()) heading.current?.focus(); }} />
       )}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="min-w-0 space-y-6">
@@ -117,7 +115,7 @@ export default function LearnLesson() {
           {lesson.kind !== 'sop' && lesson.video && <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} />}
           {lesson.kind !== 'sop' && lesson.video && <LearnerTranscript key={`transcript-${lesson.id}`} path={`/learn/lessons/${lesson.id}/transcript`} />}
           {lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
-          {lesson.kind === 'sop' && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} />}
+          {lesson.kind === 'sop' && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} completed={completed} next={next} courseId={course.id} />}
           <ScreenshotList shots={screenshots} href={fileHref} />
         </div>
         <nav aria-labelledby="lesson-list" className={`${card} min-w-0 self-start`}>
