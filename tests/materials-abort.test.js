@@ -15,7 +15,7 @@ let t, leadA, lead, server, versionA;
 beforeAll(async () => {
   t = await createTestApp();
   const w = await seedWorld(t.db);
-  ({ versionId: versionA } = await createLesson(t.db, await createCourse(t.db, w.teamA.id)));
+  ({ versionId: versionA } = await createLesson(t.db, await createCourse(t.db, w.teamA.id), 'Verify the file', 'sop'));
   lead = w.leadA;
   leadA = await signedIn(t.app, w.leadA.email);
   await new Promise((r) => { server = t.app.listen(0, r); });

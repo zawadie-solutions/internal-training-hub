@@ -30,8 +30,9 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
     const lesson = (await leadA.post(`/api/courses/${course.id}/lessons`, { title: 'Verify the loan file' })).body.lesson;
     const versionId = lesson.versions[0].id;
 
-    // 2. An SOP and a screenshot go in; the worker reads the SOP.
-    const sop = await leadA.agent.post(`/api/materials/for-version/${versionId}`).set('X-CSRF-Token', leadA.csrf)
+    // 2. An SOP goes into an SOP lesson, a screenshot into the video lesson; the worker reads the SOP.
+    const sopLesson = (await leadA.post(`/api/courses/${course.id}/lessons`, { title: 'Verify the loan file (SOP)', kind: 'sop' })).body.lesson;
+    const sop = await leadA.agent.post(`/api/materials/for-version/${sopLesson.versions[0].id}`).set('X-CSRF-Token', leadA.csrf)
       .field('type', 'sop').attach('file', Buffer.from('# Verify\nOpen the loan file.\n'), { filename: 'verify.md', contentType: 'text/markdown' });
     expect(sop.status).toBe(201);
     const { PNG } = await import('./helpers/files.js');
@@ -83,7 +84,7 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
     // 6. Editing a published lesson creates a new draft that shares the media; publishing it archives the first.
     const draft = (await leadA.post(`/api/lessons/${lesson.id}/versions`, {})).body.version;
     expect(draft).toMatchObject({ versionNo: 2, status: 'draft' });
-    expect(draft.materials).toHaveLength(2);
+    expect(draft.materials).toHaveLength(1);
     expect((await leadA.patch(`/api/lessons/${lesson.id}/versions/${draft.id}`, { title: 'Verify the loan file (updated)' })).status).toBe(200);
     await leadA.post(`/api/lessons/${lesson.id}/versions/${draft.id}/submit`, {});
     expect((await leadA.post(`/api/lessons/${lesson.id}/versions/${draft.id}/publish`, {})).status).toBe(200);

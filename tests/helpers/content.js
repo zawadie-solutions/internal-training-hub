@@ -19,10 +19,10 @@ export async function createCourse(db, teamId, title = 'Onboarding') {
   return result.insertId;
 }
 
-/** A lesson with a draft version 1, the same shape POST /api/courses/:id/lessons makes. */
-export async function createLesson(db, courseId, title = 'Verify the file') {
+/** A video or SOP lesson with a draft version 1, the same shape POST /api/courses/:id/lessons makes. */
+export async function createLesson(db, courseId, title = 'Verify the file', kind = 'video') {
   const [{ next }] = await db.query('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM lessons WHERE course_id = ?', [courseId]);
-  const lesson = await db.query('INSERT INTO lessons (course_id, position) VALUES (?, ?)', [courseId, next]);
+  const lesson = await db.query('INSERT INTO lessons (course_id, kind, position) VALUES (?, ?, ?)', [courseId, kind, next]);
   const version = await db.query("INSERT INTO lesson_versions (lesson_id, version_no, title) VALUES (?, 1, ?)", [lesson.insertId, title]);
   return { lessonId: lesson.insertId, versionId: version.insertId };
 }

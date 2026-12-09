@@ -70,6 +70,13 @@ export function materialsRouter({ db, config }) {
       try {
         materialId = await db.transaction(async (tx) => {
           await owner.lock(tx);
+          if (type === 'sop' && owner.column === 'lesson_version_id') {
+            // Read after the version lock, so a change of kind that held it is seen.
+            const [lesson] = await tx.query('SELECT l.kind FROM lessons l JOIN lesson_versions v ON v.lesson_id = l.id WHERE v.id = ?', [owner.id]);
+            if (lesson.kind !== 'sop') throw new DocumentError(409, 'SOP documents go in an SOP lesson.');
+            const [{ docs }] = await tx.query("SELECT COUNT(*) AS docs FROM materials WHERE lesson_version_id = ? AND type = 'sop'", [owner.id]);
+            if (Number(docs) > 0) throw new DocumentError(409, 'This lesson already has a document. Delete it first.');
+          }
           const [{ next }] = await tx.query(`SELECT COALESCE(MAX(position), 0) + 1 AS next FROM materials WHERE ${owner.column} = ? AND type = ?`, [owner.id, type]);
           const result = await tx.query(
             `INSERT INTO materials (${owner.column}, type, stored_name, original_name, mime, size, caption, position, status, pii_confirmed_at, uploaded_by)

@@ -123,15 +123,14 @@ describe('publishing with a course SOP (FR-PUB-02, S4)', () => {
   const problems = async (versionId, lessonId) =>
     (await leadA.get(`/api/lessons/${lessonId}/versions/${versionId}`)).body.version.problems.map((p) => p.code);
 
-  test('a lesson without a video is publishable once the course has an SOP whose text was read', async () => {
+  test('a course SOP no longer makes a video lesson publishable (R1: an SOP is its own lesson)', async () => {
     const { lessonId, versionId } = await createLesson(t.db, courseId);
     expect(await problems(versionId, lessonId)).toEqual(['no_content']);
     const { id } = (await send(leadA)).body.material;
-    expect(await problems(versionId, lessonId)).toEqual(['no_content']);      // still being read
     await t.db.query("UPDATE materials SET status = 'ready' WHERE id = ?", [id]);
-    expect(await problems(versionId, lessonId)).toEqual([]);
+    expect(await problems(versionId, lessonId)).toEqual(['no_content']);
     expect((await leadA.post(`/api/lessons/${lessonId}/versions/${versionId}/submit`, {})).status).toBe(200);
-    expect((await leadA.post(`/api/lessons/${lessonId}/versions/${versionId}/publish`, {})).status).toBe(200);
+    expect((await leadA.post(`/api/lessons/${lessonId}/versions/${versionId}/publish`, {})).status).toBe(422);
   });
 
   test('another course\'s SOP does not count, and the version detail lists only this course\'s SOPs', async () => {

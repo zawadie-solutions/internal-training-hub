@@ -96,13 +96,15 @@ export function coursesRouter({ db }) {
   router.post('/:id/lessons', loadAccess('course'), async (req, res) => {
     const title = cleanName(req.body?.title);
     if (!title || title.length > 200) return bad(res, 'Enter a lesson title of up to 200 characters.');
+    const kind = req.body?.kind ?? 'video';
+    if (!['video', 'sop'].includes(kind)) return bad(res, 'Choose a video lesson or an SOP lesson.');
     const lessonId = await db.transaction(async (tx) => {
       // Lock the course row first: with no lessons yet there is no row to lock in `lessons`, so concurrent adds would collide.
       await tx.query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [req.access.courseId]);
       const [{ next }] = await tx.query('SELECT COALESCE(MAX(position), 0) + 1 AS next FROM lessons WHERE course_id = ?', [req.access.courseId]);
-      const lesson = await tx.query('INSERT INTO lessons (course_id, position) VALUES (?, ?)', [req.access.courseId, next]);
+      const lesson = await tx.query('INSERT INTO lessons (course_id, kind, position) VALUES (?, ?, ?)', [req.access.courseId, kind, next]);
       await tx.query("INSERT INTO lesson_versions (lesson_id, version_no, title, created_by) VALUES (?, 1, ?, ?)", [lesson.insertId, title, req.auth.user.id]);
-      await audit(tx, req.auth.user.id, 'lesson.create', 'lesson', lesson.insertId, { courseId: req.access.courseId });
+      await audit(tx, req.auth.user.id, 'lesson.create', 'lesson', lesson.insertId, { courseId: req.access.courseId, kind });
       return lesson.insertId;
     });
     const [lesson] = (await lessonsOfCourse(db, req.access.courseId)).filter((l) => l.id === lessonId);

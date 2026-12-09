@@ -16,11 +16,11 @@ export const MB = 1024 * 1024;
 export const LIMITS = { sop: 20 * MB, screenshot: 5 * MB };
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 export const ALLOWED = {
-  sop: { pdf: 'application/pdf', docx: DOCX, txt: 'text/plain', md: 'text/markdown' },
+  sop: { pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown' },
   screenshot: { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' },
 };
-const DETECTED = { pdf: 'application/pdf', docx: DOCX, png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
-const WORDS = { sop: 'PDF, DOCX, TXT or MD', screenshot: 'PNG, JPEG or WebP' };
+const DETECTED = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' };
+const WORDS = { sop: 'PDF, TXT or MD', screenshot: 'PNG, JPEG or WebP' };
 
 /** A display name that is safe to store and to put in a header: no paths, no control characters. */
 export function safeOriginalName(name) {
@@ -43,6 +43,7 @@ async function looksLikeText(filePath) {
 export async function inspectFile(filePath, originalName, type) {
   const allowed = ALLOWED[type];
   const ext = safeOriginalName(originalName).toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]?.replace('jpeg', 'jpg');
+  if (type === 'sop' && ext === 'docx') throw new DocumentError(400, 'Use a PDF, TXT or MD file. Save a Word document as PDF first.');
   if (!allowed || !ext || !Object.hasOwn(allowed, ext)) throw new DocumentError(400, `Use a ${WORDS[type] ?? 'supported'} file.`);
   const detected = await fileTypeFromFile(filePath);
   if (DETECTED[ext]) {

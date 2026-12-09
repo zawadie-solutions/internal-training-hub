@@ -150,9 +150,11 @@ describe('FR-PUB-02: publishing rules', () => {
     expect(res.body.version).toMatchObject({ status: 'published', publishedBy: null });
   });
 
-  test('an SOP alone is enough content, with no video', async () => {
+  test('a document alone does not make a video lesson publishable, but it does make an SOP lesson publishable (R1)', async () => {
     await addSop(versionId);
     await leadA.post(url(versionId, '/submit'), {});
+    expect((await leadA.post(url(versionId, '/publish'), {})).status).toBe(422);
+    await q("UPDATE lessons SET kind = 'sop' WHERE id = ?", [lessonId]);
     expect((await leadA.post(url(versionId, '/publish'), {})).status).toBe(200);
   });
 

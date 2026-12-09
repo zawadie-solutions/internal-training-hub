@@ -19,17 +19,18 @@ const conflict = (message) => new PublishError(409, message);
 
 /** What stops this version from being published (FR-PUB-02), in the order a lead would fix them. */
 export async function publishProblems(db, versionId) {
-  const [version] = await db.query('SELECT title FROM lesson_versions WHERE id = ?', [versionId]);
-  const [video] = await db.query('SELECT status, transcript_status, transcript_checked_at FROM videos WHERE lesson_version_id = ?', [versionId]);
-  // The version's own SOPs count, and so do the course's SOPs once their text has been read.
-  const [{ sops }] = await db.query(
-    `SELECT COUNT(*) AS sops FROM materials m
-     WHERE m.type = 'sop' AND (m.lesson_version_id = ?
-       OR (m.status = 'ready' AND m.course_id = (SELECT l.course_id FROM lessons l JOIN lesson_versions v ON v.lesson_id = l.id WHERE v.id = ?)))`,
-    [versionId, versionId]);
+  const [version] = await db.query('SELECT v.title, l.kind FROM lesson_versions v JOIN lessons l ON l.id = v.lesson_id WHERE v.id = ?', [versionId]);
   const problems = [];
   if (!version.title.trim()) problems.push({ code: 'title', message: 'Give the lesson a title.' });
-  if (!video && Number(sops) === 0) problems.push({ code: 'no_content', message: 'Add a video, or an SOP on the course page.' });
+  if (version.kind === 'sop') {
+    const [doc] = await db.query("SELECT status FROM materials WHERE lesson_version_id = ? AND type = 'sop' LIMIT 1", [versionId]);
+    if (!doc) problems.push({ code: 'no_document', message: 'Upload the SOP document.' });
+    else if (doc.status === 'processing') problems.push({ code: 'document_not_ready', message: 'Wait until the document has been checked.' });
+    else if (doc.status === 'failed') problems.push({ code: 'document_failed', message: 'The document could not be read. Delete it and upload it again.' });
+    return problems;
+  }
+  const [video] = await db.query('SELECT status, transcript_status, transcript_checked_at FROM videos WHERE lesson_version_id = ?', [versionId]);
+  if (!video) problems.push({ code: 'no_content', message: 'Add a video.' });
   if (video) {
     if (video.status !== 'ready') problems.push({ code: 'video_not_ready', message: video.status === 'errored' ? 'The video could not be processed. Upload it again.' : 'Wait until the video has finished processing.' });
     else if (video.transcript_status !== 'ready') problems.push({ code: 'transcript_not_ready', message: 'The transcript is not ready yet. If it failed, try again.' });
@@ -40,8 +41,8 @@ export async function publishProblems(db, versionId) {
 
 export async function versionDetail(db, versionId) {
   const [v] = await db.query(
-    `SELECT v.id, v.lesson_id, v.version_no, v.title, v.summary, v.status, v.published_at, u.name AS published_by
-     FROM lesson_versions v LEFT JOIN users u ON u.id = v.published_by WHERE v.id = ?`, [versionId]);
+    `SELECT v.id, v.lesson_id, l.kind, v.version_no, v.title, v.summary, v.status, v.published_at, u.name AS published_by
+     FROM lesson_versions v JOIN lessons l ON l.id = v.lesson_id LEFT JOIN users u ON u.id = v.published_by WHERE v.id = ?`, [versionId]);
   const [video] = await db.query('SELECT * FROM videos WHERE lesson_version_id = ?', [versionId]);
   const materials = await db.query('SELECT * FROM materials WHERE lesson_version_id = ? ORDER BY type, position, id', [versionId]);
   const courseMaterials = await db.query(
@@ -50,7 +51,7 @@ export async function versionDetail(db, versionId) {
     'SELECT n.comment, n.created_at, u.name FROM review_notes n LEFT JOIN users u ON u.id = n.created_by WHERE n.lesson_version_id = ?', [versionId]);
   return {
     reviewNote: note ? { comment: note.comment, by: note.name ?? null, at: note.created_at } : null,
-    id: v.id, lessonId: v.lesson_id, versionNo: v.version_no, title: v.title, summary: v.summary, status: v.status,
+    id: v.id, lessonId: v.lesson_id, kind: v.kind, versionNo: v.version_no, title: v.title, summary: v.summary, status: v.status,
     publishedAt: v.published_at ?? null, publishedBy: v.published_by ?? null,
     video: video ? videoJson(video) : null,
     materials: materials.map(materialJson),

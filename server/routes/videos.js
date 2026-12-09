@@ -20,7 +20,10 @@ const alreadyHasVideo = async (db, res, versionId) => {
       : 'This version already has a video. Delete it first.',
   });
 };
+const SOP_LESSON = 'This is an SOP lesson. Videos go in a video lesson.';
 const SEGMENT_TEXT_MAX = 2000;
+
+class KindError extends Error {}
 
 async function transcriptOf(db, videoId) {
   const [video] = await db.query('SELECT transcript_status, transcript_checked_at FROM videos WHERE id = ?', [videoId]);
@@ -46,6 +49,7 @@ export function videosRouter({ db, config, video }) {
     const access = await contentAccess(db, req.auth.user, 'version', req.body?.versionId);
     if (!access) return res.status(404).json({ error: 'Not found.' });
     if (access.versionStatus !== 'draft') return res.status(409).json({ error: 'Only a draft can be changed. Start a new draft first.' });
+    if (access.lessonKind === 'sop') return res.status(409).json({ error: SOP_LESSON });
     if ((await db.query('SELECT 1 FROM videos WHERE lesson_version_id = ?', [access.versionId])).length) return alreadyHasVideo(db, res, access.versionId);
     await assertRoomForVideo(db, config); // VideoLimitError answers 409 with its message
 
@@ -55,10 +59,14 @@ export function videosRouter({ db, config, video }) {
     try {
       videoId = await db.transaction(async (tx) => {
         await lockDraftVersion(tx, access.versionId);
+        // Read after the version lock, so a change of kind that held it is seen.
+        const [lesson] = await tx.query('SELECT l.kind FROM lessons l JOIN lesson_versions v ON v.lesson_id = l.id WHERE v.id = ?', [access.versionId]);
+        if (lesson.kind === 'sop') throw new KindError();
         const created = await tx.query('INSERT INTO videos (lesson_version_id, created_by) VALUES (?, ?)', [access.versionId, req.auth.user.id]);
         return created.insertId;
       });
     } catch (err) {
+      if (err instanceof KindError) return res.status(409).json({ error: SOP_LESSON });
       if (err.code === 'ER_DUP_ENTRY') return alreadyHasVideo(db, res, access.versionId);
       throw err;
     }

@@ -18,7 +18,7 @@ beforeAll(async () => {
   t = await createTestApp();
   w = await seedWorld(t.db);
   dir = await mkdtemp(path.join(os.tmpdir(), 'ith-extract-'));
-  ({ versionId } = await createLesson(t.db, await createCourse(t.db, w.teamA.id)));
+  ({ versionId } = await createLesson(t.db, await createCourse(t.db, w.teamA.id), 'Verify the file', 'sop'));
   [leadA, leadB, learner] = await Promise.all([w.leadA, w.leadB, w.learner].map((u) => signedIn(t.app, u.email)));
 });
 afterAll(async () => { await t?.drop(); });

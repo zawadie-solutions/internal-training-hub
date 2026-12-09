@@ -6,9 +6,9 @@ export const isTeamLocked = (user, isMemberOfTeam) => !(user.role === 'admin' ||
 
 const RESOURCE_SQL = {
   course: 'SELECT c.team_id, c.id AS course_id FROM courses c WHERE c.id = ?',
-  lesson: `SELECT c.team_id, c.id AS course_id, l.id AS lesson_id
+  lesson: `SELECT c.team_id, c.id AS course_id, l.id AS lesson_id, l.kind AS lesson_kind
            FROM lessons l JOIN courses c ON c.id = l.course_id WHERE l.id = ?`,
-  version: `SELECT c.team_id, c.id AS course_id, l.id AS lesson_id, v.id AS version_id, v.status AS version_status
+  version: `SELECT c.team_id, c.id AS course_id, l.id AS lesson_id, l.kind AS lesson_kind, v.id AS version_id, v.status AS version_status
             FROM lesson_versions v JOIN lessons l ON l.id = v.lesson_id JOIN courses c ON c.id = l.course_id WHERE v.id = ?`,
   video: `SELECT c.team_id, c.id AS course_id, l.id AS lesson_id, v.id AS version_id, v.status AS version_status, vd.id AS video_id
           FROM videos vd JOIN lesson_versions v ON v.id = vd.lesson_version_id
@@ -54,6 +54,7 @@ export async function contentAccess(db, user, kind, id) {
   if (!canManage) return null;
   const access = { teamId: row.team_id, courseId: row.course_id, canManage: true };
   if (row.lesson_id) access.lessonId = row.lesson_id;
+  if (row.lesson_kind) access.lessonKind = row.lesson_kind;
   if (row.version_id) { access.versionId = row.version_id; access.versionStatus = row.version_status; }
   if (row.video_id) access.videoId = row.video_id;
   if (row.material_id) access.materialId = row.material_id;
