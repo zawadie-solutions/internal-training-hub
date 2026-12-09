@@ -9,7 +9,7 @@ export const addVideo = (db, versionId, assetId) => db.query(
   "INSERT INTO videos (lesson_version_id, mux_asset_id, mux_playback_id, status, duration_seconds) VALUES (?, ?, ?, 'ready', 60)",
   [versionId, assetId, `pb_${assetId}`]);
 
-/** owner is 'course_id' or 'lesson_version_id'. Returns the stored file name. No file is written. */
+/** Adds a ready SOP row; owner is the column to set ('lesson_version_id' for a real one). Returns the stored file name. No file is written. */
 export async function addSop(db, owner, id) {
   files += 1;
   const stored = `${files.toString(16).padStart(32, '0')}.txt`;

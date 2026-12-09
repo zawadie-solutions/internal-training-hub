@@ -231,8 +231,19 @@ describe('SOPs marked as read (FR-PRG-02, G2)', () => {
     const later = await publishedLesson('Later');
     await sop('lesson_version_id', later.versionId);
     expect(await completions(later)).toBe(0);
-    expect((await states()).lessons.get(lesson.lessonId).completed).toBe(true);
+    expect((await states()).lessons.get(lesson.lessonId)).toMatchObject({ completed: true, sopsRead: 0, sopsTotal: 1 });
     expect((await states()).lessons.get(later.lessonId).completed).toBe(false);
+  });
+
+  test('every document of the published version must be read, and the lesson is kept only then', async () => {
+    const first = await sop('lesson_version_id', lesson.versionId);
+    const second = await sop('lesson_version_id', lesson.versionId);
+    await read(first);
+    expect((await states()).lessons.get(lesson.lessonId)).toMatchObject({ completed: false, sopsRead: 1, sopsTotal: 2 });
+    expect(await completions()).toBe(0);
+    await read(second);
+    expect((await states()).lessons.get(lesson.lessonId)).toMatchObject({ completed: true, sopsRead: 2, sopsTotal: 2 });
+    expect(await completions()).toBe(1);
   });
 
   test('a lesson with nothing in it counts as complete but is not kept as completed (G6)', async () => {

@@ -155,10 +155,29 @@ describe('who can open a course (S5)', () => {
   });
 
   test('a published pointer to a version that is not published opens nothing', async () => {
+    const { materialId: file, versionId, lessonId } = await sopLesson();
+    expect((await learner.get(url.file(file))).status).toBe(200);
+    await q("UPDATE lesson_versions SET status = 'draft' WHERE id = ?", [versionId]);
+    // A second published lesson keeps the course open, so only the file rule can refuse it.
+    expect((await learner.get(url.course())).status).toBe(200);
+    expect((await learner.get(url.file(file))).status).toBe(404);
+    expect((await learner.get(url.lesson(lessonId))).status).toBe(404);
     await q("UPDATE lesson_versions SET status = 'draft' WHERE id = ?", [published.versionId]);
+    await q("UPDATE lesson_versions SET status = 'published' WHERE id = ?", [versionId]);
+    await q('UPDATE lessons SET published_version_id = NULL WHERE course_id = ?', [courseId]);
     expect((await learner.get(url.courses)).body.courses).toEqual([]);
     expect((await learner.get(url.course())).status).toBe(404);
     expect((await learner.get(url.lesson())).status).toBe(404);
+  });
+
+  test('a version marked published that its lesson no longer points to is refused', async () => {
+    const { materialId: file, versionId, lessonId } = await sopLesson();
+    expect((await learner.get(url.file(file))).status).toBe(200);
+    const next = await q("INSERT INTO lesson_versions (lesson_id, version_no, title, status) VALUES (?, 2, 'Newer', 'published')", [lessonId]);
+    await q('UPDATE lessons SET published_version_id = ? WHERE id = ?', [next.insertId, lessonId]);
+    expect((await q('SELECT status FROM lesson_versions WHERE id = ?', [versionId]))[0].status).toBe('published');
+    expect((await learner.get(url.course())).status).toBe(200);
+    expect((await learner.get(url.file(file))).status).toBe(404);
   });
 
   test('leaving the team removes access on the next request', async () => {

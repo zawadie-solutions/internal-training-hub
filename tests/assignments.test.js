@@ -334,7 +334,7 @@ describe('requests at the same moment (FR-ASN-01, L5)', () => {
   });
 
   test('assigning a course to someone who is saving something into it does not deadlock', async () => {
-    // Adding a lesson or a course SOP locks the course row, then share-locks the author through a foreign key.
+    // Adding a lesson locks the course row, then share-locks the author through a foreign key.
     let pending;
     await t.db.transaction(async (tx) => {
       await tx.query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [courseA]);

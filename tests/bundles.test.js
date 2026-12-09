@@ -414,7 +414,7 @@ describe('requests at the same moment (FR-ASN-02, L4, L5)', () => {
   });
 
   test('adding a course that its author is saving into does not deadlock', async () => {
-    // Adding a lesson or a course SOP locks the course row, then share-locks the author through a foreign key.
+    // Adding a lesson locks the course row, then share-locks the author through a foreign key.
     const id = await teamBundle([]);
     let pending;
     await t.db.transaction(async (tx) => {
