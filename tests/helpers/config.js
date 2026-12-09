@@ -12,5 +12,6 @@ export const testConfig = (overrides = {}) => ({
   mux: null,
   maxStoredVideos: 10,
   watchThresholdPercent: 90,
+  ai: null,
   ...overrides,
 });

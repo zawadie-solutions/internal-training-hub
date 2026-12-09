@@ -72,6 +72,16 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     throw new ConfigError('WATCH_THRESHOLD_PERCENT must be a whole number from 1 to 100.');
   }
 
+  // AI drafting (plan 2026-12-09, Q1, Q10): off unless AI_ENABLED is true, so nothing is sent to OpenAI by default.
+  const aiEnabled = value('AI_ENABLED').toLowerCase();
+  if (!['', 'true', 'false'].includes(aiEnabled)) throw new ConfigError('AI_ENABLED must be true or false.');
+  let ai = null;
+  if (aiEnabled === 'true') {
+    if (!value('OPENAI_API_KEY')) throw new ConfigError('AI_ENABLED is true, so OPENAI_API_KEY is required too.');
+    const model = value('OPENAI_MODEL') || 'gpt-6-luna';
+    ai = { apiKey: value('OPENAI_API_KEY'), model, authoringModel: value('OPENAI_MODEL_AUTHORING') || model };
+  }
+
   return {
     production,
     port: Number(value('PORT') || 3000),
@@ -104,5 +114,6 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     mux,
     maxStoredVideos: Number(maxVideosText),
     watchThresholdPercent: Number(thresholdText),
+    ai,
   };
 }

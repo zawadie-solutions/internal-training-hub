@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import { loadAccess } from '../middleware/content.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { approveQuiz, cleanQuestions, QuizError, quizDetail, saveQuestions } from '../services/quizzes.js';
+import { approveQuiz, cleanQuestions, QuizError, quizDetail, saveQuestions, startDraft } from '../services/quizzes.js';
 import { DraftRequiredError } from '../services/versionLock.js';
 
 /**
  * A lesson version's quiz, for the people who manage the lesson (plan 2026-12-09, Q2 to Q4). Same rule as materials:
  * learners 403, anything the person may not manage 404. Changes only on a draft, under its version lock.
  */
-export function quizzesRouter({ db }) {
+export function quizzesRouter({ db, ai }) {
   const router = Router();
   router.use(requireAuth, requireRole('admin', 'team_lead'));
 
@@ -32,6 +32,16 @@ export function quizzesRouter({ db }) {
   router.post('/:id/quiz/approve', loadAccess('version'), async (req, res, next) => {
     try {
       await approveQuiz(db, req.access, req.auth.user.id);
+      return await respond(res, req.access.versionId);
+    } catch (err) { return refuse(err, res, next); }
+  });
+
+  // AI draft (Q9, Q10): queued, answered 202; the screen polls GET until draftStatus is ready or failed.
+  router.post('/:id/quiz/draft', loadAccess('version'), async (req, res, next) => {
+    if (!ai?.available) return res.status(503).json({ error: 'AI drafting is turned off on this server. Write the questions by hand.' });
+    try {
+      await startDraft(db, req.access, req.auth.user.id);
+      res.status(202);
       return await respond(res, req.access.versionId);
     } catch (err) { return refuse(err, res, next); }
   });

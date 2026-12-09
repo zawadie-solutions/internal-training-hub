@@ -114,6 +114,25 @@ describe('reading and writing a quiz', () => {
     expect(await stored()).toHaveLength(3);
   });
 
+  test('the limits themselves are accepted: 20 questions, and the longest question, option, explanation and source', async () => {
+    const twenty = Array.from({ length: 20 }, (_v, i) => one(i));
+    expect((await leadA.put(quizUrl(), { questions: twenty })).status).toBe(200);
+    expect(await stored()).toHaveLength(20);
+    const longest = one(1, { question: 'q'.repeat(500), options: ['a'.repeat(200), 'b', 'c', 'd'], explanation: 'e'.repeat(800), sourceRef: 's'.repeat(100) });
+    const res = await leadA.put(quizUrl(), { questions: [longest] });
+    expect(res.status).toBe(200);
+    expect(res.body.quiz.questions[0]).toMatchObject({ question: 'q'.repeat(500), explanation: 'e'.repeat(800), sourceRef: 's'.repeat(100) });
+    expect(res.body.quiz.questions[0].options[0]).toBe('a'.repeat(200));
+  });
+
+  test.each([
+    ['a source that is not text', [one(1, { sourceRef: 5 })]],
+    ['the same question twice in different letter case', [one(1), one(1, { question: 'HOW DO YOU CHECK FILE 1?' })]],
+  ])('refuses %s (400)', async (_name, questions) => {
+    expect((await leadA.put(quizUrl(), { questions })).status).toBe(400);
+    expect(await stored()).toEqual([]);
+  });
+
   test('a refused question is named by its number', async () => {
     const res = await leadA.put(quizUrl(), { questions: [one(1), one(2, { options: ['a', 'b', 'c'] })] });
     expect(res.body.error).toMatch(/^Question 2: /);
@@ -145,6 +164,21 @@ describe('approving (Q3, Q4)', () => {
     expect(JSON.parse(audits[0].details)).toEqual({ lessonId, questions: 3 });
   });
 
+  test('approval checks the stored questions again, not only what the screen sent (invalid rows are refused, 422)', async () => {
+    await leadA.put(quizUrl(), { questions: three() });
+    // Rows written by something other than the checked PUT (for example an AI draft): two options the same, then three options.
+    await q("UPDATE quiz_questions SET options = ? WHERE lesson_version_id = ? AND position = 2", [JSON.stringify(['Same', 'same', 'Other', 'More']), versionId]);
+    let res = await leadA.post(quizUrl(versionId, '/approve'), {});
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe('Question 2: The four options must all be different.');
+    expect((await quizRow()).status).toBe('draft');
+    await q("UPDATE quiz_questions SET options = ? WHERE lesson_version_id = ? AND position = 2", [JSON.stringify(['One', 'Two', 'Three']), versionId]);
+    res = await leadA.post(quizUrl(versionId, '/approve'), {});
+    expect(res.status).toBe(422);
+    expect((await quizRow()).status).toBe('draft');
+    expect(await q("SELECT 1 FROM audit_log WHERE action = 'quiz.approve'")).toHaveLength(0);
+  });
+
   test('approving again changes nothing and is not audited twice', async () => {
     await leadA.put(quizUrl(), { questions: three() });
     await leadA.post(quizUrl(versionId, '/approve'), {});
@@ -161,17 +195,20 @@ describe('approving (Q3, Q4)', () => {
     expect(res.body.quiz).toMatchObject({ status: 'draft', approvedBy: null, approvedAt: null });
     expect(await quizRow()).toMatchObject({ status: 'draft', approved_by: null, approved_at: null });
     expect(await codes()).toContain('no_quiz');
-    expect(await q("SELECT 1 FROM audit_log WHERE action = 'quiz.update'")).toHaveLength(2);
+    const updates = await q("SELECT details FROM audit_log WHERE action = 'quiz.update' ORDER BY id");
+    expect(updates.map((r) => JSON.parse(r.details))).toEqual([{ lessonId, questions: 3 }, { lessonId, questions: 4, unapproved: true }]);
   });
 
   test('saving and approving are refused while an AI draft is being written', async () => {
     await leadA.put(quizUrl(), { questions: three() });
     await q("UPDATE quizzes SET draft_status = 'pending' WHERE lesson_version_id = ?", [versionId]);
+    await q("INSERT INTO jobs (type, payload) VALUES ('draft_questions', ?)", [JSON.stringify({ versionId })]);
     for (const res of [await leadA.put(quizUrl(), { questions: three() }), await leadA.post(quizUrl(versionId, '/approve'), {})]) {
       expect(res.status).toBe(409);
       expect(res.body.error).toBe('Wait until the AI draft is ready.');
     }
     expect((await quizRow()).status).toBe('draft');
+    await q('DELETE FROM jobs');
   });
 });
 

@@ -1,8 +1,12 @@
+import { enqueue } from '../jobs.js';
 import { audit } from './audit.js';
+import { draftSourceProblem } from './quizSources.js';
 import { lockDraftVersion } from './versionLock.js';
 
 /** Lesson quizzes (plan 2026-12-09, Q2 to Q5). A lead may keep 3 to 20 approved questions. */
 export const QUIZ_LIMITS = { minQuestions: 3, maxQuestions: 20, question: 500, option: 200, explanation: 800, sourceRef: 100 };
+/** AI drafts one person may start in a UTC day (Q10). The only place this number lives. */
+export const AI_DRAFTS_PER_DAY = 20;
 
 export class QuizError extends Error {
   constructor(status, publicMessage) {
@@ -53,6 +57,8 @@ export function cleanQuestions(list) {
   return { questions };
 }
 
+const STALLED = 'The AI draft stopped before it finished. Try again or write the questions by hand.';
+
 const questionJson = (row) => ({
   id: row.id, position: row.position, question: row.question, options: parseList(row.options), correctIndex: row.correct_index,
   explanation: row.explanation, sourceRef: row.source_ref ?? null, aiDrafted: Boolean(row.ai_drafted),
@@ -64,11 +70,13 @@ export async function quizDetail(db, versionId) {
     `SELECT q.status, q.draft_status, q.draft_error, q.approved_at, u.name AS approved_by, v.status AS version_status
      FROM lesson_versions v LEFT JOIN quizzes q ON q.lesson_version_id = v.id LEFT JOIN users u ON u.id = q.approved_by WHERE v.id = ?`, [versionId]);
   const rows = await db.query('SELECT * FROM quiz_questions WHERE lesson_version_id = ? ORDER BY position', [versionId]);
+  // A draft whose job is gone (the worker gave up on it) reads as failed, so a screen that polls stops waiting.
+  const stalled = quiz.draft_status === 'pending' && !(await draftRunning(db, versionId));
   return {
     versionId: Number(versionId),
     status: quiz.status ?? 'none',
-    draftStatus: quiz.draft_status ?? 'none',
-    draftError: quiz.draft_error ?? null,
+    draftStatus: stalled ? 'failed' : quiz.draft_status ?? 'none',
+    draftError: stalled ? STALLED : quiz.draft_error ?? null,
     approvedBy: quiz.status === 'approved' ? quiz.approved_by ?? null : null,
     approvedAt: quiz.status === 'approved' ? quiz.approved_at ?? null : null,
     editable: quiz.version_status === 'draft',
@@ -76,11 +84,21 @@ export async function quizDetail(db, versionId) {
   };
 }
 
-/** Locks the draft version (409 unless it is one) and the quiz row; refuses while an AI draft is being written. */
+/**
+ * True while a draft_questions job for the version is waiting or running. A quiz left "pending" by a job that died
+ * (the worker gave up on it) does not count, so it never blocks the lead for good.
+ */
+async function draftRunning(db, versionId) {
+  const rows = await db.query(
+    "SELECT 1 FROM jobs WHERE type = 'draft_questions' AND status IN ('queued', 'running') AND JSON_EXTRACT(payload, '$.versionId') = ? LIMIT 1", [Number(versionId)]);
+  return rows.length > 0;
+}
+
+/** Locks the draft version (409 unless it is one), then the quiz row; refuses while an AI draft is being written. */
 async function lockQuiz(tx, versionId) {
   await lockDraftVersion(tx, versionId);
   const [quiz] = await tx.query('SELECT status, draft_status FROM quizzes WHERE lesson_version_id = ? FOR UPDATE', [versionId]);
-  if (quiz?.draft_status === 'pending') throw new QuizError(409, 'Wait until the AI draft is ready.');
+  if (quiz?.draft_status === 'pending' && await draftRunning(tx, versionId)) throw new QuizError(409, 'Wait until the AI draft is ready.');
   return quiz;
 }
 
@@ -93,7 +111,10 @@ export async function saveQuestions(db, access, userId, questions) {
     const quiz = await lockQuiz(tx, access.versionId);
     const before = new Map((await tx.query('SELECT id, ai_drafted FROM quiz_questions WHERE lesson_version_id = ?', [access.versionId])).map((r) => [r.id, r.ai_drafted]));
     if (quiz) {
-      await tx.query("UPDATE quizzes SET status = 'draft', approved_by = NULL, approved_at = NULL WHERE lesson_version_id = ?", [access.versionId]);
+      // A draft left pending by a job that died is over once the lead writes the questions.
+      await tx.query(
+        "UPDATE quizzes SET status = 'draft', approved_by = NULL, approved_at = NULL, draft_status = IF(draft_status = 'pending', 'none', draft_status) WHERE lesson_version_id = ?",
+        [access.versionId]);
     } else {
       await tx.query('INSERT INTO quizzes (lesson_version_id) VALUES (?)', [access.versionId]);
     }
@@ -104,7 +125,8 @@ export async function saveQuestions(db, access, userId, questions) {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [access.versionId, i + 1, x.question, JSON.stringify(x.options), x.correctIndex, x.explanation, x.sourceRef, before.get(x.id) ? 1 : 0]);
     }
-    await audit(tx, userId, 'quiz.update', 'version', access.versionId, { lessonId: access.lessonId, questions: questions.length });
+    await audit(tx, userId, 'quiz.update', 'version', access.versionId,
+      { lessonId: access.lessonId, questions: questions.length, ...(quiz?.status === 'approved' ? { unapproved: true } : {}) });
   });
 }
 
@@ -120,6 +142,61 @@ export async function approveQuiz(db, access, userId) {
     }
     await tx.query("UPDATE quizzes SET status = 'approved', approved_by = ?, approved_at = UTC_TIMESTAMP(3) WHERE lesson_version_id = ?", [userId, access.versionId]);
     await audit(tx, userId, 'quiz.approve', 'version', access.versionId, { lessonId: access.lessonId, questions: questions.length });
+  });
+}
+
+/**
+ * Queues an AI draft of the quiz (Q9, Q10): only on a draft version, not while one is being written, only when the
+ * material has text, and at most AI_DRAFTS_PER_DAY per person per UTC day (counted from the audit log). The quiz keeps
+ * its questions and approval until the draft arrives. Lock order as for saving: the version row, then the quiz row.
+ */
+export async function startDraft(db, access, userId) {
+  await db.transaction(async (tx) => {
+    const quiz = await lockQuiz(tx, access.versionId);
+    const problem = await draftSourceProblem(tx, access.versionId);
+    if (problem) throw new QuizError(422, problem);
+    const [{ started }] = await tx.query(
+      "SELECT COUNT(*) AS started FROM audit_log WHERE actor_id = ? AND action = 'quiz.draft' AND created_at >= UTC_DATE()", [userId]);
+    if (Number(started) >= AI_DRAFTS_PER_DAY) {
+      throw new QuizError(409, `You can start up to ${AI_DRAFTS_PER_DAY} AI drafts a day. Try again tomorrow or write the questions by hand.`);
+    }
+    if (quiz) {
+      await tx.query("UPDATE quizzes SET draft_status = 'pending', draft_error = NULL WHERE lesson_version_id = ?", [access.versionId]);
+    } else {
+      await tx.query("INSERT INTO quizzes (lesson_version_id, draft_status) VALUES (?, 'pending')", [access.versionId]);
+    }
+    await enqueue(tx, 'draft_questions', { versionId: Number(access.versionId) });
+    await audit(tx, userId, 'quiz.draft', 'version', access.versionId, { lessonId: access.lessonId });
+  });
+}
+
+/** Ends a pending draft with a message for the lead. Changes nothing if the draft is no longer pending. */
+export async function failDraft(db, versionId, message) {
+  await db.query("UPDATE quizzes SET draft_status = 'failed', draft_error = ? WHERE lesson_version_id = ? AND draft_status = 'pending'",
+    [message.slice(0, 500), versionId]);
+}
+
+/**
+ * Stores an AI draft in place of the quiz's questions, unapproved and marked ai_drafted (Q9). `questions` comes from
+ * cleanQuestions. Returns false (nothing stored) when the version is no longer a draft or the draft is no longer pending.
+ */
+export async function storeDraft(db, versionId, questions) {
+  return db.transaction(async (tx) => {
+    const [version] = await tx.query('SELECT status FROM lesson_versions WHERE id = ? FOR UPDATE', [versionId]);
+    if (!version || version.status !== 'draft') return false;
+    const [quiz] = await tx.query('SELECT draft_status FROM quizzes WHERE lesson_version_id = ? FOR UPDATE', [versionId]);
+    if (quiz?.draft_status !== 'pending') return false;
+    await tx.query(
+      "UPDATE quizzes SET status = 'draft', approved_by = NULL, approved_at = NULL, draft_status = 'ready', draft_error = NULL WHERE lesson_version_id = ?",
+      [versionId]);
+    await tx.query('DELETE FROM quiz_questions WHERE lesson_version_id = ?', [versionId]);
+    for (const [i, x] of questions.entries()) {
+      await tx.query(
+        `INSERT INTO quiz_questions (lesson_version_id, position, question, options, correct_index, explanation, source_ref, ai_drafted)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+        [versionId, i + 1, x.question, JSON.stringify(x.options), x.correctIndex, x.explanation, x.sourceRef]);
+    }
+    return true;
   });
 }
 

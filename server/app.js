@@ -34,7 +34,7 @@ export function errorHandler(err, _req, res, next) {
   });
 }
 
-export function createApp({ db, config, storage, clientDir, video }) {
+export function createApp({ db, config, storage, clientDir, video, ai }) {
   const app = express();
   app.set('trust proxy', 1);
 
@@ -89,7 +89,7 @@ export function createApp({ db, config, storage, clientDir, video }) {
   app.use('/api/lessons', lessonsRouter({ db }));
   app.use('/api/videos', videosRouter({ db, config, video }));
   app.use('/api/materials', materialsRouter({ db, config }));
-  app.use('/api/versions', quizzesRouter({ db }));
+  app.use('/api/versions', quizzesRouter({ db, ai }));
   app.use('/api/learn', learnRouter({ db, config, video }));
   app.use('/api/progress', progressRouter({ db, config }));
   app.use('/api/assignments', assignmentsRouter({ db }));

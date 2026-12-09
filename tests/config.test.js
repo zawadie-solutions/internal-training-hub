@@ -30,7 +30,18 @@ describe('configuration (spec section 13)', () => {
       mux: null,
       maxStoredVideos: 10,
       watchThresholdPercent: 90,
+      ai: null,
     });
+  });
+
+  test('AI is off by default; AI_ENABLED=true needs OPENAI_API_KEY; the authoring model falls back to OPENAI_MODEL (Q1, Q10)', () => {
+    expect(load().ai).toBeNull();
+    expect(load({ AI_ENABLED: 'false', OPENAI_API_KEY: 'sk-x' }).ai).toBeNull();
+    expect(() => load({ AI_ENABLED: 'true' })).toThrow(/OPENAI_API_KEY/);
+    expect(() => load({ AI_ENABLED: 'yes' })).toThrow(/AI_ENABLED must be true or false/);
+    expect(load({ AI_ENABLED: 'true', OPENAI_API_KEY: 'sk-x' }).ai).toEqual({ apiKey: 'sk-x', model: 'gpt-6-luna', authoringModel: 'gpt-6-luna' });
+    expect(load({ AI_ENABLED: 'true', OPENAI_API_KEY: 'sk-x', OPENAI_MODEL: 'm1', OPENAI_MODEL_AUTHORING: 'm2' }).ai)
+      .toEqual({ apiKey: 'sk-x', model: 'm1', authoringModel: 'm2' });
   });
 
   test('WATCH_THRESHOLD_PERCENT is a whole number from 1 to 100, 90 by default (FR-PRG-02)', () => {
