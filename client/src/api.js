@@ -30,6 +30,26 @@ export function upload(path, formData, { method = 'POST' } = {}) {
   return request(path, method, {}, formData);
 }
 
+/**
+ * A file's bytes, as an ArrayBuffer (the SOP reader). `url` is the full address. Fails like api(): an ApiError with a
+ * message that is safe to show, and a 401 ends the session.
+ */
+export async function fetchBytes(url, { headers = {}, signal } = {}) {
+  let res;
+  try {
+    res = await fetch(url, { headers, credentials: 'same-origin', signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    if (res.status === 401) onUnauthorized();
+    throw new ApiError(res.status, data?.error ?? 'Something went wrong. Try again shortly.', data);
+  }
+  return res.arrayBuffer();
+}
+
 async function request(path, method, headers, body, keepalive) {
   if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken;
 

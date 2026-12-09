@@ -82,12 +82,12 @@ async function statuses(who, { course = courseId, lessonId = lesson.lessonId, fi
     lesson: await get(`/api/learn/lessons/${lessonId}`),
     transcript: await get(`/api/learn/lessons/${lessonId}/transcript`),
     playback: await get(`/api/learn/lessons/${lessonId}/playback`),
-    download: await get(`/api/learn/materials/${file}/download`),
+    view: (await who.get(`/api/learn/materials/${file}/view`).set('X-ITH-Reader', '1')).status,   // the SOP reader (FR-DOC-01)
     watched: (await who.post(`/api/progress/lessons/${lessonId}/watched`, { ranges: [[0, 12]], position: 12 })).status,
     read: (await who.post(`/api/progress/materials/${file}/read`, {})).status,
   };
 }
-const all = (status) => ({ course: status, lesson: status, transcript: status, playback: status, download: status, watched: status, read: status });
+const all = (status) => ({ course: status, lesson: status, transcript: status, playback: status, view: status, watched: status, read: status });
 const listed = async (who) => (await who.get('/api/learn/courses')).body.courses.map((c) => c.id);
 
 const progressRows = async (userId) => ({

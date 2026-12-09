@@ -28,10 +28,15 @@ export function learnRouter({ db, config, video }) {
     return sendPlayback(res, { db, video }, lesson.version_id);      // always the published version
   });
 
-  router.get('/materials/:id/download', async (req, res) => {
+  // SOPs are read on screen only (FR-DOC-01): the reader address serves them, the download address screenshots only.
+  const learnerFile = (type, { reader = false } = {}) => async (req, res) => {
+    // The reader asks with a header, so that opening the address in a browser tab gives nothing.
+    if (reader && req.get('X-ITH-Reader') !== '1') return missing(res);
     const row = await openMaterial(db, req.auth.user, req.params.id);
-    return row ? sendMaterial(res, config.uploadDir, row) : missing(res);
-  });
+    return row && row.type === type ? sendMaterial(res, config.uploadDir, row, { reader }) : missing(res);
+  };
+  router.get('/materials/:id/view', learnerFile('sop', { reader: true }));
+  router.get('/materials/:id/download', learnerFile('screenshot'));
 
   return router;
 }

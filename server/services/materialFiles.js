@@ -8,8 +8,11 @@ export const materialJson = (row) => ({
   mime: row.mime, size: row.size, caption: row.caption, position: row.position, status: row.status, extractError: row.extract_error ?? null,
 });
 
-/** The one way a stored file leaves the server. Call only after the permission check. */
-export async function sendMaterial(res, uploadDir, row) {
+/**
+ * The one way a stored file leaves the server. Call only after the permission check.
+ * `reader`: for the on-screen SOP reader, shown inline with no file name, so the browser offers nothing to save.
+ */
+export async function sendMaterial(res, uploadDir, row, { reader = false } = {}) {
   let filePath;
   let size;
   try {
@@ -25,7 +28,7 @@ export async function sendMaterial(res, uploadDir, row) {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'Cache-Control': 'private, no-store',
-    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
+    'Content-Disposition': reader ? 'inline' : `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.original_name)}`,
   });
   // pipeline destroys the file stream when the client goes away, so no descriptor is left open.
   return pipeline(createReadStream(filePath), res, (err) => {

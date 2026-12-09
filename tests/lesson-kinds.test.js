@@ -242,7 +242,7 @@ describe('R1, R3: the course-wide SOP is gone (FR-DOC-01, FR-PRG-02)', () => {
     // Only the lesson's own document is asked: reading it completes the lesson, the orphan is not needed.
     expect((await courseStates(t.db, w.learner.id, courseA, 90)).lessons.get(reading.lessonId)).toMatchObject({ completed: true, sopsRead: 1, sopsTotal: 1 });
     expect((await learner.get(`/api/learn/lessons/${reading.lessonId}`)).body.sops).toHaveLength(1);
-    expect((await learner.get(`/api/learn/materials/${orphanId}/download`)).status).toBe(404);
+    expect((await learner.get(`/api/learn/materials/${orphanId}/view`).set('X-ITH-Reader', '1')).status).toBe(404);
     await q('DELETE FROM materials WHERE id = ?', [orphanId]);
   });
 
