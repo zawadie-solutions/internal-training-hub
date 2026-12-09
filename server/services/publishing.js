@@ -45,8 +45,6 @@ export async function versionDetail(db, versionId) {
      FROM lesson_versions v JOIN lessons l ON l.id = v.lesson_id LEFT JOIN users u ON u.id = v.published_by WHERE v.id = ?`, [versionId]);
   const [video] = await db.query('SELECT * FROM videos WHERE lesson_version_id = ?', [versionId]);
   const materials = await db.query('SELECT * FROM materials WHERE lesson_version_id = ? ORDER BY type, position, id', [versionId]);
-  const courseMaterials = await db.query(
-    'SELECT m.* FROM materials m JOIN lessons l ON l.course_id = m.course_id WHERE l.id = ? ORDER BY m.position, m.id', [v.lesson_id]);
   const [note] = await db.query(
     'SELECT n.comment, n.created_at, u.name FROM review_notes n LEFT JOIN users u ON u.id = n.created_by WHERE n.lesson_version_id = ?', [versionId]);
   return {
@@ -55,7 +53,6 @@ export async function versionDetail(db, versionId) {
     publishedAt: v.published_at ?? null, publishedBy: v.published_by ?? null,
     video: video ? videoJson(video) : null,
     materials: materials.map(materialJson),
-    courseMaterials: courseMaterials.map(materialJson),
     problems: await publishProblems(db, versionId),
   };
 }

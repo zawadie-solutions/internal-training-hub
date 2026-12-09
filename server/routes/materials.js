@@ -40,20 +40,14 @@ export function materialsRouter({ db, config }) {
     column: 'lesson_version_id', id: req.access.versionId, types: TYPES, audit: { versionId: req.access.versionId },
     lock: (tx) => lockDraftVersion(tx, req.access.versionId),
   });
-  const courseOwner = (req) => ({
-    column: 'course_id', id: req.access.courseId, types: ['sop'], audit: { courseId: req.access.courseId },
-    lock: (tx) => tx.query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [req.access.courseId]),
-  });
 
   const storeUpload = (ownerOf) => async (req, res) => {
     const owner = ownerOf(req);
     const tmpPath = req.file?.path;
     const discard = () => (tmpPath ? unlink(tmpPath).catch(() => {}) : undefined);
     try {
-      // A course takes SOPs only, so the field may be left out there.
-      const type = req.body?.type ?? (owner.types.length === 1 ? owner.types[0] : undefined);
+      const type = req.body?.type;
       if (!TYPES.includes(type)) return bad(res, 'Choose SOP or screenshot.');
-      if (!owner.types.includes(type)) return bad(res, 'Only SOP documents can be added to a course.');
       if (!req.file) return bad(res, 'Choose a file.');
       if (req.file.size > LIMITS[type]) return res.status(413).json({ error: `That file is too big. ${type === 'sop' ? 'SOPs' : 'Screenshots'} can be up to ${LIMITS[type] / MB} MB.` });
       const caption = String(req.body?.caption ?? '').replace(/\s+/g, ' ').trim();
@@ -105,7 +99,6 @@ export function materialsRouter({ db, config }) {
   router.post('/for-version/:versionId', loadAccess('version', 'versionId'), (req, res, next) => (
     req.access.versionStatus === 'draft' ? next() : needsDraft(res)
   ), uploadLimit, receiveFile, storeUpload(versionOwner));
-  router.post('/for-course/:courseId', loadAccess('course', 'courseId'), uploadLimit, receiveFile, storeUpload(courseOwner));
 
   router.put('/order/:versionId', loadAccess('version', 'versionId'), async (req, res) => {
     if (req.access.versionStatus !== 'draft') return needsDraft(res);

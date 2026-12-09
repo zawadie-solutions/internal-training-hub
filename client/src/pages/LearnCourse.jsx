@@ -29,7 +29,7 @@ export default function LearnCourse() {
   if (state.phase === 'denied') return <NoAccess />;
   if (state.phase === 'error') return <ErrorState message={state.message} onRetry={reload} />;
   // A course that opens always has a published lesson (otherwise the server answers 404).
-  const { course, lessons, sops } = state.data;
+  const { course, lessons, sops = [] } = state.data;
   return (
     <div className="space-y-6">
       <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm text-ink-soft">

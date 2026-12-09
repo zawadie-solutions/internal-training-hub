@@ -24,6 +24,18 @@ async function course(teamId, title, lessons = ['One']) {
   }
   return { id, lessons: made };
 }
+/** A published course of SOP lessons, each holding one document. */
+async function sopCourse(teamId, title, lessons = ['One']) {
+  const id = await createCourse(t.db, teamId, title);
+  const made = [];
+  for (const name of lessons) {
+    const lesson = await createLesson(t.db, id, name, 'sop');
+    const stored = await addSop(t.db, 'lesson_version_id', lesson.versionId);
+    await publish(t.db, lesson);
+    made.push({ ...lesson, stored });
+  }
+  return { id, lessons: made };
+}
 const me = async (client) => (await client.get('/api/progress/me').expect(200)).body;
 
 /** Gives a person a new bundle of these courses. Returns the bundle id. */
@@ -178,11 +190,12 @@ test('after the last lesson, an earlier unfinished one is offered; a finished co
   expect((await me(learner)).resume).toBeNull();
 });
 
-test('reading a course SOP resumes at the first unfinished lesson', async () => {
-  const sopCourse = await course(w.teamA.id, 'With SOP', ['First', 'Second']);
-  const stored = await addSop(t.db, 'course_id', sopCourse.id);
-  await markFileRead(t.db, w.learner.id, stored);
-  expect((await me(learner)).resume).toMatchObject({ lessonTitle: 'First' });
+test("reading an SOP lesson's document completes it, and the next lesson is offered", async () => {
+  const reading = await sopCourse(w.teamA.id, 'With SOPs', ['First', 'Second']);
+  await markFileRead(t.db, w.learner.id, reading.lessons[0].stored);
+  const body = await me(learner);
+  expect(body.resume).toMatchObject({ lessonTitle: 'Second', next: true });
+  expect(body.courses[0].progress).toEqual({ completed: 1, total: 2, percent: 50 });
 });
 
 test('a lesson published while the dashboard is being read does not break it', async () => {
@@ -207,13 +220,13 @@ test('says whether a course has been started, also when it is overdue or due soo
   const untouched = await course(w.teamB.id, 'Late, untouched');
   const begun = await course(w.teamB.id, 'Late, begun');
   const soon = await course(w.teamB.id, 'Soon, untouched');
-  const read = await course(w.teamB.id, 'Soon, SOP read');
+  const read = await sopCourse(w.teamB.id, 'Soon, SOP read', ['One', 'Two']);
   await assign(t.db, w.learner.id, untouched.id, day(-2));
   await assign(t.db, w.learner.id, begun.id, day(-2));
   await assign(t.db, w.learner.id, soon.id, day(2));
   await assign(t.db, w.learner.id, read.id, day(2));
   await watch(t.db, w.learner.id, begun.lessons[0].assetId, 10);
-  await markFileRead(t.db, w.learner.id, await addSop(t.db, 'course_id', read.id));
+  await markFileRead(t.db, w.learner.id, read.lessons[0].stored);
   const body = await me(learner);
   expect(Object.fromEntries(body.courses.map((c) => [c.title, [c.status, c.started]]))).toEqual({
     'Late, begun': ['overdue', true], 'Late, untouched': ['overdue', false], 'Soon, SOP read': ['due_soon', true], 'Soon, untouched': ['due_soon', false],

@@ -104,8 +104,8 @@ async function openCourse(db, user, courseId) {
 }
 
 const publishedLessons = async (db, courseId) => (await db.query(
-  `SELECT pl.id, pl.is_required, pv.title FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = ? ORDER BY pl.position, pl.id`, [courseId]))
-  .map((row) => ({ id: row.id, title: row.title, isRequired: Boolean(row.is_required) }));
+  `SELECT pl.id, pl.kind, pl.is_required, pv.title FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = ? ORDER BY pl.position, pl.id`, [courseId]))
+  .map((row) => ({ id: row.id, kind: row.kind, title: row.title, isRequired: Boolean(row.is_required) }));
 
 /**
  * All a learner is told about a file, and for an SOP whether they have read it. Never the lead's details
@@ -120,11 +120,7 @@ const learnerMaterial = (row, readSet) => ({
 const readFiles = async (db, userId) => new Set(
   (await db.query('SELECT stored_name FROM material_reads WHERE user_id = ?', [userId])).map((row) => row.stored_name));
 
-// A material has exactly one owner. A row that claims both is not trusted by either list, or by the download rule.
-const courseSops = async (db, courseId, readSet) => (await db.query(
-  "SELECT * FROM materials WHERE course_id = ? AND lesson_version_id IS NULL AND type = 'sop' ORDER BY position, id", [courseId]))
-  .map((row) => learnerMaterial(row, readSet));
-
+// A material has exactly one owner. A row that also claims a course is not trusted by the list or the download rule.
 const versionMaterials = async (db, versionId, readSet) => (await db.query(
   'SELECT * FROM materials WHERE lesson_version_id = ? AND course_id IS NULL ORDER BY position, id', [versionId]))
   .map((row) => learnerMaterial(row, readSet));
@@ -136,7 +132,7 @@ const statusOf = (s) => {
 // A lesson published between the two queries has no state yet, and shows as not started.
 const withStatus = (lessons, states) => lessons.map((l) => ({ ...l, status: statusOf(states.get(l.id)) }));
 
-/** A course with its published lessons and course SOPs, or null if this person cannot open it. */
+/** A course with its published lessons, or null if this person cannot open it. */
 export async function learnCourse(db, user, rawId, threshold) {
   const id = toId(rawId);
   const course = id ? await openCourse(db, user, id) : null;
@@ -145,7 +141,6 @@ export async function learnCourse(db, user, rawId, threshold) {
   return {
     course: withDue(course, progress, await dueDates(db, user.id)),
     lessons: withStatus(await publishedLessons(db, course.id), states),
-    sops: await courseSops(db, course.id, await readFiles(db, user.id)),
   };
 }
 
@@ -154,7 +149,7 @@ export async function openLesson(db, user, rawId) {
   const id = toId(rawId);
   if (!id) return null;
   const [row] = await db.query(
-    `SELECT l.id AS lesson_id, l.course_id, v.id AS version_id, v.title, v.summary
+    `SELECT l.id AS lesson_id, l.course_id, l.kind, v.id AS version_id, v.title, v.summary
      FROM lessons l JOIN lesson_versions v ON v.id = l.published_version_id AND v.lesson_id = l.id
      JOIN courses c ON c.id = l.course_id
      WHERE l.id = ? AND v.status = 'published' AND ${OPEN_COURSE}`, [id, ...who(user)]);
@@ -183,6 +178,7 @@ export async function learnLesson(db, user, rawId, threshold) {
     lessons: withStatus(await publishedLessons(db, course.id), states),
     lesson: {
       id: row.lesson_id,
+      kind: row.kind,
       title: row.title,
       summary: row.summary,
       completed: Boolean(state?.completed),
@@ -193,7 +189,7 @@ export async function learnLesson(db, user, rawId, threshold) {
         threshold,
       } : null,
     },
-    sops: [...await courseSops(db, course.id, readSet), ...own.filter((m) => m.type === 'sop')],
+    sops: own.filter((m) => m.type === 'sop'),
     screenshots: own.filter((m) => m.type === 'screenshot'),
   };
 }
@@ -209,21 +205,18 @@ export async function learnTranscript(db, user, rawId) {
 }
 
 /**
- * The material row if this person may download it: a course SOP of an open course, or a file of a published version.
+ * The material row if this person may download it: a file of the published version of a lesson in an open course.
  * open_course_id is the course it was opened through.
  */
 export async function openMaterial(db, user, rawId) {
   const id = toId(rawId);
   if (!id) return null;
   const [row] = await db.query(
-    `SELECT m.*, c.id AS open_course_id FROM materials m
-     LEFT JOIN lesson_versions v ON v.id = m.lesson_version_id
-     LEFT JOIN lessons l ON l.id = v.lesson_id
-     JOIN courses c ON c.id = COALESCE(m.course_id, l.course_id)
-     WHERE m.id = ?
-       AND ((m.lesson_version_id IS NULL AND m.type = 'sop')
-         OR (m.course_id IS NULL AND v.status = 'published' AND l.published_version_id = v.id))
-       AND ${OPEN_COURSE}`,
+    `SELECT m.*, l.course_id AS open_course_id FROM materials m
+     JOIN lesson_versions v ON v.id = m.lesson_version_id
+     JOIN lessons l ON l.id = v.lesson_id AND l.published_version_id = v.id
+     JOIN courses c ON c.id = l.course_id
+     WHERE m.id = ? AND m.course_id IS NULL AND v.status = 'published' AND ${OPEN_COURSE}`,
     [id, ...who(user)]);
   return row ?? null;
 }

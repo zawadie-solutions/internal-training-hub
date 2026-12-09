@@ -19,14 +19,12 @@ export async function courseContent(db, courseIds) {
   for (const row of lessons) {
     content.get(row.course_id).lessons.push({ id: row.id, versionId: row.version_id, title: row.title, isRequired: Boolean(row.is_required), assetId: row.mux_asset_id });
   }
-  // A material has one owner. A row that claims both a course and a version is counted by neither.
+  // Every SOP belongs to a lesson version. A row that also claims a course is counted by neither.
   const sops = await db.query(
-    `SELECT COALESCE(m.course_id, l.course_id) AS course_id, m.lesson_version_id, m.stored_name
-     FROM materials m
-     LEFT JOIN lesson_versions v ON v.id = m.lesson_version_id
-     LEFT JOIN lessons l ON l.id = v.lesson_id
-     WHERE m.type = 'sop' AND ((m.lesson_version_id IS NULL AND m.course_id IN (${marks(ids)}))
-       OR (m.course_id IS NULL AND l.course_id IN (${marks(ids)}) AND l.published_version_id = v.id))`, [...ids, ...ids]);
+    `SELECT l.course_id, m.lesson_version_id, m.stored_name FROM materials m
+     JOIN lesson_versions v ON v.id = m.lesson_version_id
+     JOIN lessons l ON l.id = v.lesson_id AND l.published_version_id = v.id
+     WHERE m.type = 'sop' AND m.course_id IS NULL AND l.course_id IN (${marks(ids)})`, ids);
   for (const row of sops) content.get(row.course_id).sops.push({ versionId: row.lesson_version_id, storedName: row.stored_name });
   return content;
 }
@@ -51,14 +49,14 @@ export async function personFacts(db, userIds) {
 /**
  * THE completion and course-progress rule (FR-PRG-02, FR-PRG-03). Every screen and report gets its figures from here.
  * A lesson is complete if any version of it was completed, or its published version meets the conditions now.
- * The SOPs counted are the ones a learner can open: course SOPs and the published version's own (one owner each).
+ * The SOPs counted are the published version's own documents.
  */
 function judgeCourse({ lessons, sops }, person, threshold) {
   const states = new Map();
   let completed = 0;
   let total = 0;
   for (const lesson of lessons) {
-    const own = sops.filter((s) => s.versionId === null || s.versionId === lesson.versionId);
+    const own = sops.filter((s) => s.versionId === lesson.versionId);
     const sopsRead = own.filter((s) => person.read.has(s.storedName)).length;
     const hasVideo = lesson.assetId !== null;
     const videoPercent = hasVideo ? person.watched.get(lesson.assetId)?.percent ?? 0 : null;

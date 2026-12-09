@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { migrate } from '../server/migrate.js';
+import { courseStates } from '../server/services/progress.js';
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
-import { createCourse, seedWorld } from './helpers/content.js';
+import { createCourse, createLesson, seedWorld } from './helpers/content.js';
 import { makeDocx, makePdf, PNG } from './helpers/files.js';
 import { race } from './helpers/race.js';
+import { addSop, markFileRead, publish } from './helpers/training.js';
 
 let t, w, admin, lead, leadB, learner, courseA;
 beforeAll(async () => {
@@ -200,5 +203,71 @@ describe('an SOP upload and a change of kind at the same time', () => {
     const [{ kind }] = await q('SELECT kind FROM lessons WHERE id = ?', [lessonId]);
     const docs = await q("SELECT 1 FROM materials WHERE lesson_version_id = ? AND type = 'sop'", [versionId]);
     expect(kind === 'video' && docs.length > 0).toBe(false);
+  });
+});
+
+describe('R1, R3: the course-wide SOP is gone (FR-DOC-01, FR-PRG-02)', () => {
+  test('there is no upload to a course: 404 for a lead of the team, an admin and another lead', async () => {
+    for (const client of [lead, admin, leadB]) {
+      const res = await client.agent.post(`/api/materials/for-course/${courseA}`).set('X-CSRF-Token', client.csrf)
+        .attach('file', Buffer.from('Step one'), { filename: 'guide.txt' });
+      expect(res.status).toBe(404);
+    }
+    expect(await q('SELECT 1 FROM materials')).toHaveLength(0);
+  });
+
+  test('neither the management nor the learner course read carries SOPs', async () => {
+    const made = await createLesson(t.db, courseA, 'Read me', 'sop');
+    await addSop(t.db, 'lesson_version_id', made.versionId);
+    await publish(t.db, made);
+    const managed = (await lead.get(`/api/courses/${courseA}`)).body;
+    expect(managed).not.toHaveProperty('materials');
+    expect(managed).not.toHaveProperty('sops');
+    const learned = (await learner.get(`/api/learn/courses/${courseA}`)).body;
+    expect(learned).not.toHaveProperty('materials');
+    expect(learned).not.toHaveProperty('sops');
+    expect(learned.lessons.map((l) => l.kind)).toEqual(['sop']);
+    const version = (await lead.get(`/api/lessons/${made.lessonId}/versions/${made.versionId}`)).body.version;
+    expect(version).not.toHaveProperty('courseMaterials');
+    expect(version.materials).toHaveLength(1);
+  });
+
+  test('a material row with a course and no version is not counted for completion, listed or downloadable', async () => {
+    const reading = await createLesson(t.db, courseA, 'Read me', 'sop');
+    const own = await addSop(t.db, 'lesson_version_id', reading.versionId);
+    await publish(t.db, reading);
+    const orphan = await addSop(t.db, 'course_id', courseA);
+    const [{ id: orphanId }] = await q('SELECT id FROM materials WHERE stored_name = ?', [orphan]);
+    await markFileRead(t.db, w.learner.id, own);
+    // Only the lesson's own document is asked: reading it completes the lesson, the orphan is not needed.
+    expect((await courseStates(t.db, w.learner.id, courseA, 90)).lessons.get(reading.lessonId)).toMatchObject({ completed: true, sopsRead: 1, sopsTotal: 1 });
+    expect((await learner.get(`/api/learn/lessons/${reading.lessonId}`)).body.sops).toHaveLength(1);
+    expect((await learner.get(`/api/learn/materials/${orphanId}/download`)).status).toBe(404);
+    await q('DELETE FROM materials WHERE id = ?', [orphanId]);
+  });
+
+  test('a lesson read returns its kind and only its own documents', async () => {
+    const one = await createLesson(t.db, courseA, 'One', 'sop');
+    const two = await createLesson(t.db, courseA, 'Two', 'sop');
+    await addSop(t.db, 'lesson_version_id', one.versionId);
+    await addSop(t.db, 'lesson_version_id', two.versionId);
+    await publish(t.db, one);
+    await publish(t.db, two);
+    const page = (await learner.get(`/api/learn/lessons/${one.lessonId}`)).body;
+    expect(page.lesson.kind).toBe('sop');
+    expect(page.sops).toHaveLength(1);
+    const [{ id: ownId }] = await q('SELECT id FROM materials WHERE lesson_version_id = ?', [one.versionId]);
+    expect(page.sops[0].id).toBe(ownId);
+    expect(page.lessons.map((l) => l.kind)).toEqual(['sop', 'sop']);
+  });
+
+  test('migration 004 can still be run again, and deleting a course still removes its rows', async () => {
+    await q("DELETE FROM schema_migrations WHERE name = '004_course_materials.sql'");
+    await expect(migrate(t.db)).resolves.toEqual(['004_course_materials.sql']);
+    const course = await createCourse(t.db, w.teamA.id, 'Short lived');
+    const made = await createLesson(t.db, course, 'Doc', 'sop');
+    await addSop(t.db, 'lesson_version_id', made.versionId);
+    await q('DELETE FROM courses WHERE id = ?', [course]);
+    expect(await q('SELECT 1 FROM materials')).toHaveLength(0);
   });
 });

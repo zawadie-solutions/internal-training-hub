@@ -15,7 +15,7 @@ function previewNote(status) {
 export default function LessonPreview({ lesson, version }) {
   const byPosition = (a, b) => a.position - b.position || a.id - b.id;
   // The course's SOPs first, then any that belong to this lesson alone.
-  const sops = [...version.courseMaterials, ...version.materials.filter((m) => m.type === 'sop').sort(byPosition)];
+  const sops = [...(version.courseMaterials ?? []),...version.materials.filter((m) => m.type === 'sop').sort(byPosition)];
   const shots = version.materials.filter((m) => m.type === 'screenshot').sort(byPosition);
 
   return (

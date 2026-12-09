@@ -182,18 +182,20 @@ describe('watched video (FR-PRG-01)', () => {
 });
 
 describe('SOPs marked as read (FR-PRG-02, G2)', () => {
-  test('one course SOP read once completes every SOP-only lesson of the course', async () => {
+  test("reading an SOP lesson's document completes that lesson and no other", async () => {
     const second = await publishedLesson('Second');
-    const id = await sop('course_id', courseId);
+    const id = await sop('lesson_version_id', lesson.versionId);
+    await sop('lesson_version_id', second.versionId);
     expect((await read(id)).body).toEqual({ read: true });
     expect((await read(id)).status).toBe(200);                       // twice is harmless
     expect(await completions(lesson)).toBe(1);
-    expect(await completions(second)).toBe(1);
+    expect(await completions(second)).toBe(0);
+    expect((await states()).lessons.get(second.lessonId).completed).toBe(false);
   });
 
   test('a lesson with a video and SOPs needs both', async () => {
     await video(lesson.versionId);
-    const id = await sop('course_id', courseId);
+    const id = await sop('lesson_version_id', lesson.versionId);
     await watch([[0, 40]], 40);
     await age(60);
     expect((await watch([[40, 95]], 95)).body.completed).toBe(false);
@@ -201,34 +203,33 @@ describe('SOPs marked as read (FR-PRG-02, G2)', () => {
     expect(await completions()).toBe(1);
   });
 
-  test("the published version's own SOP is needed too; a draft's SOP is not", async () => {
-    const shared = await sop('course_id', courseId);
+  test("the published version's own SOP is needed; a draft's SOP is not, and cannot be read", async () => {
     const own = await sop('lesson_version_id', lesson.versionId);
     const draft = await q("INSERT INTO lesson_versions (lesson_id, version_no, title, status) VALUES (?, 2, 'Next', 'draft')", [lesson.lessonId]);
     const unpublished = await sop('lesson_version_id', draft.insertId);
     expect((await read(unpublished)).status).toBe(404);
-    await read(shared);
     expect(await completions()).toBe(0);
     await read(own);
     expect(await completions()).toBe(1);
   });
 
   test('a row that claims two owners cannot be opened, so it does not block completion', async () => {
-    const id = await sop('course_id', courseId);
-    const odd = await sop('course_id', courseId);
-    await q('UPDATE materials SET lesson_version_id = ? WHERE id = ?', [lesson.versionId, odd]);
+    const id = await sop('lesson_version_id', lesson.versionId);
+    const odd = await sop('lesson_version_id', lesson.versionId);
+    await q('UPDATE materials SET course_id = ? WHERE id = ?', [courseId, odd]);
     expect((await read(odd)).status).toBe(404);
     await read(id);
     expect(await completions()).toBe(1);
   });
 
   test('a replaced SOP must be read again, but a completed lesson stays completed', async () => {
-    const old = await sop('course_id', courseId);
+    const old = await sop('lesson_version_id', lesson.versionId);
     await read(old);
     await q('DELETE FROM materials WHERE id = ?', [old]);
-    await sop('course_id', courseId);
+    await sop('lesson_version_id', lesson.versionId);
     expect(await completions()).toBe(1);
     const later = await publishedLesson('Later');
+    await sop('lesson_version_id', later.versionId);
     expect(await completions(later)).toBe(0);
     expect((await states()).lessons.get(lesson.lessonId).completed).toBe(true);
     expect((await states()).lessons.get(later.lessonId).completed).toBe(false);
@@ -245,7 +246,7 @@ describe('SOPs marked as read (FR-PRG-02, G2)', () => {
   });
 
   test('only SOPs the person can open: screenshot, other team and unknown are 404', async () => {
-    const id = await sop('course_id', courseId);
+    const id = await sop('lesson_version_id', lesson.versionId);
     expect((await read(id, leadB)).status).toBe(404);
     const shot = await q("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'screenshot', ?, 'a.png', 'image/png', 1, 1, 'ready')", [lesson.versionId, `${'a'.repeat(32)}.png`]);
     expect((await read(shot.insertId)).status).toBe(404);
@@ -282,12 +283,13 @@ describe('the same figures on every screen (FR-PRG-03, FR-LRN-01)', () => {
   });
 
   test('SOPs say whether they were read; another person\'s progress is never shown', async () => {
-    const id = await sop('course_id', courseId);
+    const id = await sop('lesson_version_id', lesson.versionId);
     expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).sops[0].read).toBe(false);
     await q('INSERT INTO material_reads (user_id, stored_name) SELECT ?, stored_name FROM materials WHERE id = ?', [w.leadA.id, id]);
     expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).sops[0].read).toBe(false);
     await read(id);
-    expect((await get(`/api/learn/courses/${courseId}`)).sops[0].read).toBe(true);
+    expect((await get(`/api/learn/lessons/${lesson.lessonId}`)).sops[0].read).toBe(true);
+    expect((await get(`/api/learn/courses/${courseId}`)).sops).toBeUndefined();
   });
 
   test("one person's watching never shows for a team mate, or changes with theirs (FR-PRG-01, FR-PRG-03)", async () => {
@@ -332,24 +334,26 @@ describe('completions met on reading a learner page are kept (FR-PRG-02, G2)', (
     q('INSERT INTO material_reads (user_id, stored_name) SELECT ?, stored_name FROM materials WHERE id = ?', [user.id, materialId]);
   const kept = (user) => q('SELECT lesson_id, lesson_version_id FROM lesson_progress WHERE user_id = ?', [user.id]);
 
-  test.each(Object.keys(pages))('a lesson published after its SOP was read is kept by %s, and survives a new SOP', async (name) => {
-    const old = await sop('course_id', courseId);
+  test.each(Object.keys(pages))('a lesson published after its file was read is kept by %s, and survives a new SOP', async (name) => {
+    const old = await sop('lesson_version_id', lesson.versionId);
     await read(old);
+    // The same stored file in another lesson's version, as a copied draft has it.
     const later = await publishedLesson('Later');
+    await q("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) SELECT ?, type, stored_name, original_name, mime, size, position, status FROM materials WHERE id = ?", [later.versionId, old]);
     expect(await completions(later)).toBe(0);
     expect((await learner.get(pages[name]())).status).toBe(200);
     expect(await completions(later)).toBe(1);
 
     await q('DELETE FROM materials WHERE id = ?', [old]);
-    await sop('course_id', courseId);
+    await sop('lesson_version_id', lesson.versionId);
     const course = (await learner.get(`/api/learn/courses/${courseId}`)).body;
     expect(course.lessons.map((l) => l.status)).toEqual(['completed', 'completed']);
     expect(course.course.progress).toEqual({ completed: 2, total: 2, percent: 100 });
-    expect(course.sops[0].read).toBe(false);
+    expect((await learner.get(`/api/learn/lessons/${lesson.lessonId}`)).body.sops[0].read).toBe(false);
   });
 
   test('nothing is kept for a person who cannot open the course', async () => {
-    const id = await sop('course_id', courseId);
+    const id = await sop('lesson_version_id', lesson.versionId);
     await readBy(w.leadB, id);                                       // they meet the conditions, but not the access rule
     expect((await leadB.get('/api/learn/courses')).body.courses).toEqual([]);
     expect((await leadB.get(`/api/learn/courses/${courseId}`)).status).toBe(404);
@@ -360,7 +364,7 @@ describe('completions met on reading a learner page are kept (FR-PRG-02, G2)', (
   test('only the signed-in person is recorded, and never a lesson with nothing to do (G6)', async () => {
     await learner.get(`/api/learn/courses/${courseId}`);              // the lesson is empty: shown complete, not kept
     expect(await q('SELECT * FROM lesson_progress')).toHaveLength(0);
-    const id = await sop('course_id', courseId);
+    const id = await sop('lesson_version_id', lesson.versionId);
     await readBy(w.leadA, id);
     await readBy(w.learner, id);
     await learner.get(`/api/learn/courses/${courseId}`);

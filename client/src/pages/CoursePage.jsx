@@ -272,7 +272,7 @@ function Course({ courseId }) {
       <section aria-label="Course SOPs" className={`${card} mb-8`}>
         {materialsError && <p role="alert" className="mb-3 rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">Could not refresh the SOPs: {materialsError}</p>}
         <SopSection
-          sops={data.materials}
+          sops={data.materials ?? []}
           uploadPath={`/materials/for-course/${course.id}`}
           canDelete
           onChanged={refreshMaterials}

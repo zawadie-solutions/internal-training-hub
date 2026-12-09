@@ -52,10 +52,10 @@ beforeEach(async () => {
   lesson = await createLesson(t.db, courseId, 'Watch this');
   await publish(lesson);
   await video(lesson.versionId, `pb_${round}`);
-  // No video of its own: reading the course SOP completes it, and that completion is kept.
-  reading = await createLesson(t.db, courseId, 'Read this');
+  // An SOP lesson: reading its document completes it, and that completion is kept.
+  reading = await createLesson(t.db, courseId, 'Read this', 'sop');
   await publish(reading);
-  sop = await material('course_id', courseId);
+  sop = await material('lesson_version_id', reading.versionId);
   ({ person, client } = await teamless());
   t.video.calls.length = 0;
 });
@@ -135,8 +135,8 @@ describe('a direct assignment (FR-ASN-01)', () => {
     await assign(person.id);
     const again = (await client.get(`/api/learn/lessons/${lesson.lessonId}`)).body;
     expect(again.lesson.video).toMatchObject({ percent: 20, resumeAt: 12 });
-    expect(again.sops[0].read).toBe(true);
     expect(again).toEqual(shown);
+    expect((await client.get(`/api/learn/lessons/${reading.lessonId}`)).body.sops[0].read).toBe(true);
   });
 
   test('opens that course to that person only', async () => {
@@ -144,7 +144,7 @@ describe('a direct assignment (FR-ASN-01)', () => {
     const other = await createLesson(t.db, second, 'Other lesson');
     await publish(other);
     await video(other.versionId, `pb_other_${round}`);
-    const file = await material('course_id', second);
+    const file = await material('lesson_version_id', other.versionId);
     const someone = await teamless();
     await assign(person.id);
 
@@ -234,7 +234,7 @@ describe('an assignment gives no more than the published content', () => {
       const empty = await createCourse(t.db, w.teamA.id, 'Nothing yet');
       const first = await createLesson(t.db, empty, 'First lesson');
       await video(first.versionId, `pb_first_${round}`);
-      const file = await material('course_id', empty);
+      const file = await material('lesson_version_id', first.versionId);
       await give(person.id, empty);
       const target = { course: empty, lessonId: first.lessonId, file };
       expect(await listed(client)).toEqual([]);

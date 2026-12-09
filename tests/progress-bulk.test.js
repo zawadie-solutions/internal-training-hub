@@ -18,13 +18,11 @@ beforeAll(async () => {
   const read = await createLesson(t.db, courseA, 'Read');
   const ownSop = await addSop(t.db, 'lesson_version_id', read.versionId);
   await publish(t.db, read);
-  const courseSop = await addSop(t.db, 'course_id', courseA);
   people = [];
   for (let i = 0; i < 4; i += 1) people.push(await createUser(t.db));
   await watch(t.db, people[1].id, 'as_one', 95);
-  await markFileRead(t.db, people[2].id, courseSop);
+  await markFileRead(t.db, people[2].id, ownSop);
   await watch(t.db, people[3].id, 'as_one', 100);
-  await markFileRead(t.db, people[3].id, courseSop);
   await markFileRead(t.db, people[3].id, ownSop);
 });
 afterAll(async () => { await t?.drop(); });
@@ -69,7 +67,6 @@ test('courses asked for together keep their own lessons, SOPs and completions (F
   const open = await createLesson(t.db, courseC, 'Open');
   await addSop(t.db, 'lesson_version_id', open.versionId);
   await publish(t.db, open);
-  await addSop(t.db, 'course_id', courseC);
   const [, , , finished] = people;
   const person = await createUser(t.db);
   await t.db.query('INSERT INTO lesson_progress (user_id, lesson_id, lesson_version_id) VALUES (?, ?, ?)', [person.id, kept.lessonId, kept.versionId]);
@@ -80,5 +77,5 @@ test('courses asked for together keep their own lessons, SOPs and completions (F
   expect(bulk.get(`${person.id}:${courseC}`).progress).toEqual({ completed: 1, total: 2, percent: 50 });
   expect(bulk.get(`${finished.id}:${courseC}`).progress).toEqual({ completed: 0, total: 2, percent: 0 });
   expect(bulk.get(`${finished.id}:${courseA}`).progress).toEqual({ completed: 2, total: 2, percent: 100 });
-  expect(bulk.get(`${finished.id}:${courseC}`).lessons.get(open.lessonId)).toMatchObject({ sopsRead: 0, sopsTotal: 2 });
+  expect(bulk.get(`${finished.id}:${courseC}`).lessons.get(open.lessonId)).toMatchObject({ sopsRead: 0, sopsTotal: 1 });
 });

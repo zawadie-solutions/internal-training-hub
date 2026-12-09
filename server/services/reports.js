@@ -32,7 +32,7 @@ const byUrgency = (a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.stat
 /**
  * Where to carry on: in the course used last that still has a lesson to do. The lesson used last there if it is
  * unfinished; otherwise the next unfinished one after it, or the first when none follows. `next` says the lesson offered
- * has not been touched yet. A course SOP belongs to every lesson, so reading one counts for the first unfinished lesson.
+ * has not been touched yet.
  */
 function resumeFrom(courses, content, states, facts) {
   let best = null;
@@ -44,7 +44,7 @@ function resumeFrom(courses, content, states, facts) {
     const first = lessons.find(unfinished);
     if (!first) continue;
     const timesFor = (lesson) => [facts.watched.get(lesson.assetId)?.at,
-      ...sops.filter((s) => s.versionId === lesson.versionId || (s.versionId === null && lesson === first)).map((s) => facts.read.get(s.storedName))]
+      ...sops.filter((s) => s.versionId === lesson.versionId).map((s) => facts.read.get(s.storedName))]
       .filter(Boolean);
     let used = null;
     lessons.forEach((lesson, index) => {
