@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, upload } from '../../api.js';
 import { useUnsavedWarning } from '../../useUnsavedWarning.js';
 import Icon from '../Icon.jsx';
-import SopSection from '../SopSection.jsx';
 import { card, inputClass, labelClass, primaryButton, smallButton, smallDangerButton } from '../ui.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
 
@@ -223,16 +222,9 @@ function ScreenshotSection({ version, isDraft, onChanged, onGuard }) {
   );
 }
 
-/**
- * Step 3: screenshots, plus any SOPs that belong to this lesson alone (new SOPs go on the course page).
- * Only a draft can change; other versions are read-only.
- */
+/** Step 3: screenshots, for both kinds of lesson. Only a draft can change; other versions are read-only. */
 export default function MaterialsPanel({ version, onChanged, onGuard }) {
   const isDraft = version.status === 'draft';
-  const lessonSops = version.materials.filter((m) => m.type === 'sop');
-  // The panel is keyed by version. Once shown, the SOP list stays after its last file is deleted, so the
-  // announcement is heard and focus has its heading to go to.
-  const [hadSops] = useState(lessonSops.length > 0);
   return (
     <section aria-labelledby="materials-heading" className={`${card} space-y-8`}>
       <div className="flex flex-wrap items-center gap-3">
@@ -240,13 +232,6 @@ export default function MaterialsPanel({ version, onChanged, onGuard }) {
         <h2 id="materials-heading" className="text-lg font-bold">Screenshots</h2>
         {!isDraft && <span className="text-ink-soft">Read-only: only a draft can change.</span>}
       </div>
-      <p className="rounded-sm border border-line bg-surface-low px-3 py-2 text-ink-soft">
-        SOPs are uploaded once on the course page and appear in every lesson of the course.
-      </p>
-      {(hadSops || lessonSops.length > 0) && (
-        <SopSection sops={lessonSops} uploadPath={null} canDelete={isDraft} onChanged={onChanged}
-          deleteNote="is removed from this draft. Other versions that use the same file keep it." />
-      )}
       <ScreenshotSection version={version} isDraft={isDraft} onChanged={onChanged} onGuard={onGuard} />
     </section>
   );

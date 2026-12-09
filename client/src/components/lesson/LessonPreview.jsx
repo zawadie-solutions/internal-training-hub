@@ -1,5 +1,6 @@
 import { card } from '../ui.js';
-import { ScreenshotList, SopList } from './MaterialLists.jsx';
+import SopReader from '../reader/SopReader.jsx';
+import { ScreenshotList } from './MaterialLists.jsx';
 import PlayerArea from './PlayerArea.jsx';
 
 const fileHref = (id) => `/api/materials/${id}/download`;
@@ -14,8 +15,7 @@ function previewNote(status) {
 /** The Preview tab: the lesson as learners will see it (no coach panel in V1). */
 export default function LessonPreview({ lesson, version }) {
   const byPosition = (a, b) => a.position - b.position || a.id - b.id;
-  // The course's SOPs first, then any that belong to this lesson alone.
-  const sops = [...(version.courseMaterials ?? []), ...version.materials.filter((m) => m.type === 'sop').sort(byPosition)];
+  const sops = version.materials.filter((m) => m.type === 'sop').sort(byPosition);
   const shots = version.materials.filter((m) => m.type === 'screenshot').sort(byPosition);
 
   return (
@@ -32,7 +32,14 @@ export default function LessonPreview({ lesson, version }) {
         {version.summary && <p className="mt-2 whitespace-pre-line break-words text-ink-soft">{version.summary}</p>}
       </article>
 
-      <SopList sops={sops} href={fileHref} />
+      {lesson.kind === 'sop' && (sops.length === 0 ? (
+        <p className={`${card} text-ink-soft`}>This lesson has no document yet. The Edit tab is where one is uploaded.</p>
+      ) : sops.map((sop) => (
+        // The lead's download route ignores the reader header, so the same reader shows the document. No "Mark as read" here.
+        <section key={sop.id} aria-label={`SOP: ${sop.originalName}`}>
+          <SopReader src={fileHref(sop.id)} mime={sop.mime} name={sop.originalName} />
+        </section>
+      )))}
       <ScreenshotList shots={shots} href={fileHref} />
     </div>
   );

@@ -222,14 +222,14 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
       )}
       {dialog === 'delete' && version.status === 'archived' && (
         <ConfirmDialog title="Delete this version?" confirmLabel="Delete version" busyLabel="Deleting…" onConfirm={removeDraft} onClose={() => setDialog(null)}>
-          <p>This permanently deletes version {version.versionNo}. Its video is deleted from Mux and its files from the server unless another version of this lesson still uses them.</p>
+          <p>This permanently deletes version {version.versionNo}. {lesson.kind === 'sop' ? 'Its files are deleted from the server' : 'Its video is deleted from Mux and its files from the server'} unless another version of this lesson still uses them.</p>
           <p>The published version and the other versions are not affected. This cannot be undone.</p>
         </ConfirmDialog>
       )}
       {dialog === 'delete' && version.status !== 'archived' && (
         <ConfirmDialog title="Delete this draft?" confirmLabel="Delete draft" busyLabel="Deleting…" onConfirm={removeDraft} onClose={() => setDialog(null)}>
-          <p>This deletes Version {version.versionNo} with its details, SOPs, screenshots and transcript corrections. It cannot be undone.</p>
-          <p className="text-ink-soft">A video that no other version uses is deleted from Mux as well. Other versions keep what they share with this one.</p>
+          <p>This deletes Version {version.versionNo} with its details, {lesson.kind === 'sop' ? 'SOP document' : 'video, transcript corrections'} and screenshots. It cannot be undone.</p>
+          <p className="text-ink-soft">{lesson.kind === 'sop' ? 'Files' : 'A video that no other version uses is deleted from Mux as well. Files'} that other versions share with this one are kept.</p>
         </ConfirmDialog>
       )}
     </section>

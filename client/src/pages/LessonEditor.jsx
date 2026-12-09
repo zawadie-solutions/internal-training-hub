@@ -4,7 +4,10 @@ import { api, ApiError } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import Icon from '../components/Icon.jsx';
 import ConfirmDialog from '../components/lesson/ConfirmDialog.jsx';
+import KindWord from '../components/lesson/KindWord.jsx';
+import KindControl from '../components/lesson/KindControl.jsx';
 import LessonPreview from '../components/lesson/LessonPreview.jsx';
+import SopPanel from '../components/lesson/SopPanel.jsx';
 import MaterialsPanel from '../components/lesson/MaterialsPanel.jsx';
 import PublishBar from '../components/lesson/PublishBar.jsx';
 import TranscriptPanel from '../components/lesson/TranscriptPanel.jsx';
@@ -329,6 +332,7 @@ export default function LessonEditor() {
           <h1 ref={titleRef} tabIndex={-1} className="break-words text-3xl font-bold tracking-tight">{version.title || 'Untitled lesson'}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-ink-soft">
             <span>Version {version.versionNo}</span>
+            <KindWord kind={lesson.kind} />
             <StatusWord status={version.status} />
             {lesson.publishedVersionId && lesson.publishedVersionId !== version.id && <span className="text-xs">Learners see a different version.</span>}
           </p>
@@ -361,8 +365,15 @@ export default function LessonEditor() {
           {/* The edit panel stays mounted (hidden) on the Preview tab, so a running video upload is not cut off. */}
           <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" tabIndex={0} hidden={tab !== 'edit'} className="space-y-6">
             <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
-            <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
-            <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            <KindControl lesson={lesson} version={version} onChanged={refresh} onDenied={() => setDenied(true)} />
+            {lesson.kind === 'sop' ? (
+              <SopPanel key={`sop-${version.id}`} version={version} onChanged={reloadVersionOnly} />
+            ) : (
+              <>
+                <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+                <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+              </>
+            )}
             <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
           </div>
           <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" tabIndex={0} hidden={tab !== 'preview'}>
