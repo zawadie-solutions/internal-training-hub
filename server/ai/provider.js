@@ -29,6 +29,10 @@ function asAiError(err) {
     return new AiError('The AI service took too long to answer. Try again later or write the questions by hand.', { transient: true, outcome: 'timeout' });
   }
   if (err instanceof APIConnectionError) return new AiError(BUSY, { transient: true, outcome: 'connection' });
+  // A 429 with this code means the project's spend limit is reached: waiting does not help (spec section 9).
+  if (err?.status === 429 && err.code === 'insufficient_quota') {
+    return new AiError('The AI budget for this month is used up. Ask an admin, or write the questions by hand.', { outcome: 'quota' });
+  }
   if (err?.status === 429) return new AiError(BUSY, { transient: true, outcome: 'rate_limited' });
   if (err?.status >= 500) return new AiError(BUSY, { transient: true, outcome: 'server_error' });
   if (err?.status) return new AiError('The AI service refused the request. Ask an admin to check the AI settings.', { outcome: `api_${err.status}` });

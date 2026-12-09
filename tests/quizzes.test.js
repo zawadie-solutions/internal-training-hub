@@ -25,6 +25,7 @@ afterAll(async () => { await t?.drop(); });
 beforeEach(async () => {
   await t.db.query('DELETE FROM lessons');
   await t.db.query('DELETE FROM audit_log');
+  await t.db.query('DELETE FROM jobs');
   ({ lessonId, versionId } = await createLesson(t.db, courseA, 'Verify the file', 'sop'));
 });
 
@@ -208,7 +209,6 @@ describe('approving (Q3, Q4)', () => {
       expect(res.body.error).toBe('Wait until the AI draft is ready.');
     }
     expect((await quizRow()).status).toBe('draft');
-    await q('DELETE FROM jobs');
   });
 });
 

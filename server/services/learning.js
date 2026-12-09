@@ -1,6 +1,7 @@
 import { toId } from '../validate.js';
 import { LEADS } from './handover.js';
-import { recordCompletions, recordMany } from './progress.js';
+import { QUIZ_PASS_PERCENT, recordCompletions, recordMany } from './progress.js';
+import { approvedQuestions, scoreAttempt } from './quizzes.js';
 
 /** A lesson learners can see: its published pointer leads to its own version, and that version says published. */
 const PUBLISHED_LESSONS = `lessons pl JOIN lesson_versions pv
@@ -127,7 +128,7 @@ const versionMaterials = async (db, versionId, readSet) => (await db.query(
 
 const statusOf = (s) => {
   if (s?.completed) return 'completed';
-  return s?.videoPercent > 0 || s?.sopsRead > 0 ? 'in_progress' : 'not_started';
+  return s?.videoPercent > 0 || s?.sopsRead > 0 || s?.quizAttempts > 0 ? 'in_progress' : 'not_started';
 };
 // A lesson published between the two queries has no state yet, and shows as not started.
 const withStatus = (lessons, states) => lessons.map((l) => ({ ...l, status: statusOf(states.get(l.id)) }));
@@ -182,6 +183,7 @@ export async function learnLesson(db, user, rawId, threshold) {
       title: row.title,
       summary: row.summary,
       completed: Boolean(state?.completed),
+      hasQuiz: Boolean(state?.hasQuiz),
       video: video ? {
         ready: video.status === 'ready' && Boolean(video.mux_playback_id),
         percent: state?.videoPercent ?? 0,
@@ -192,6 +194,66 @@ export async function learnLesson(db, user, rawId, threshold) {
     sops: own.filter((m) => m.type === 'sop'),
     screenshots: own.filter((m) => m.type === 'screenshot'),
   };
+}
+
+/** Why the quiz is still closed, in words (Q7), or null when it is open. */
+function quizLock(state, threshold) {
+  if (state.unlocked) return null;
+  const watch = state.videoPercent !== null && state.videoPercent < threshold;
+  const read = state.sopsRead < state.sopsTotal;
+  const sop = state.sopsTotal > 1 ? 'the SOPs' : 'the SOP';
+  if (watch && read) return `Watch at least ${threshold}% of the video and read ${sop} to open the quiz.`;
+  if (watch) return `Watch at least ${threshold}% of the video to open the quiz.`;
+  return `Read ${sop} to open the quiz.`;
+}
+
+const quizStanding = (state) => ({
+  passPercent: QUIZ_PASS_PERCENT, bestScore: state.quizBest, attempts: state.quizAttempts,
+  passed: state.quizPassed === true, completed: state.completed,
+});
+
+/**
+ * The approved quiz of a lesson's published version (Q6 to Q8), without answers or explanations, or null when this
+ * person cannot open the lesson or that version has no approved quiz. Like the lesson page, keeps earned completions.
+ */
+export async function learnQuiz(db, user, rawId, threshold) {
+  const row = await openLesson(db, user, rawId);
+  const questions = row ? await approvedQuestions(db, row.version_id) : null;
+  if (!questions) return null;
+  const state = (await recordCompletions(db, user.id, row.course_id, threshold)).lessons.get(row.lesson_id);
+  // Missing only if the lesson was unpublished or replaced while this request ran.
+  if (!state || state.versionId !== row.version_id) return null;
+  const lockedReason = quizLock(state, threshold);
+  return {
+    lessonId: row.lesson_id,
+    locked: lockedReason !== null,
+    lockedReason,
+    ...quizStanding(state),
+    questions: questions.map((q) => ({ id: q.id, question: q.question, options: q.options })),
+  };
+}
+
+/**
+ * Marks and stores an attempt at the published version's approved quiz (Q7, Q8). Retries are free; the best counts.
+ * Returns null (not found), { error: 'locked' | 'bad', message } or the result with the completions it earned.
+ */
+export async function takeQuiz(db, user, rawId, answers, threshold) {
+  const row = await openLesson(db, user, rawId);
+  const questions = row ? await approvedQuestions(db, row.version_id) : null;
+  if (!questions) return null;
+  const before = (await recordCompletions(db, user.id, row.course_id, threshold)).lessons.get(row.lesson_id);
+  if (!before || before.versionId !== row.version_id) return null;
+  const lockedReason = quizLock(before, threshold);
+  if (lockedReason) return { error: 'locked', message: lockedReason };
+  const marked = scoreAttempt(questions, answers);
+  if (marked.error) return { error: 'bad', message: marked.error };
+  const passed = marked.scorePercent >= QUIZ_PASS_PERCENT;
+  await db.query('INSERT INTO quiz_attempts (user_id, lesson_version_id, score_percent, passed, answers) VALUES (?, ?, ?, ?, ?)',
+    [user.id, row.version_id, marked.scorePercent, passed ? 1 : 0, JSON.stringify(marked.choices)]);
+  const { lessons, progress } = await recordCompletions(db, user.id, row.course_id, threshold);
+  const after = lessons.get(row.lesson_id) ?? before;
+  // `passed` here is this attempt; bestScore and completed are where the person stands now.
+  return { ...quizStanding(after), scorePercent: marked.scorePercent, passed, courseProgress: progress, results: marked.results };
 }
 
 /** The transcript of the published version's video (empty without one), or null if this person cannot open the lesson. */

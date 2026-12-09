@@ -209,7 +209,7 @@ describe('the lesson (FR-LRN-01, FR-PUB-01)', () => {
     const draft = (await leadA.post(`/api/lessons/${published.lessonId}/versions`, {})).body.version.id;
     await q("UPDATE lesson_versions SET title = 'Unpublished rewrite' WHERE id = ?", [draft]);
     const res = await learner.get(url.lesson());
-    expect(res.body.lesson).toEqual({ id: published.lessonId, title: 'Published lesson', summary: '', kind: 'video', video: null, completed: false });
+    expect(res.body.lesson).toEqual({ id: published.lessonId, title: 'Published lesson', summary: '', kind: 'video', video: null, completed: false, hasQuiz: false });
     expect(res.body.sops.map((m) => m.id)).toEqual([lessonSop]);
     expect(res.body.screenshots.map((m) => m.id)).toEqual([shot]);
     expect(res.body.lessons.map((l) => l.id)).toEqual([published.lessonId]);

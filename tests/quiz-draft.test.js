@@ -356,6 +356,50 @@ describe('the draft_questions job', () => {
     expect(Date.now() - started).toBeLessThan(400);
   });
 
+  test('a reached budget (429 insufficient_quota) is not retried, by the call or the worker: the lead is told at once', async () => {
+    await queue();
+    client.answerNext(errors.quota());
+    await runJob(1);
+    expect(client.calls).toHaveLength(1);
+    expect(await quizRow()).toMatchObject({ draft_status: 'failed', draft_error: 'The AI budget for this month is used up. Ask an admin, or write the questions by hand.' });
+    expect((await q('SELECT outcome FROM ai_usage')).map((r) => r.outcome)).toEqual(['quota']);
+  });
+
+  test('a busy service through the worker: the job goes back to queued, the quiz stays pending and saving is still refused', async () => {
+    await queue();
+    client.answerNext(errors.server(), errors.server());
+    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai }) } });
+    expect((await q('SELECT status, payload FROM jobs'))[0]).toMatchObject({ status: 'queued', payload: expect.stringContaining(String(versionId)) });
+    expect((await quizRow()).draft_status).toBe('pending');
+    expect((await leadA.get(quizUrl())).body.quiz.draftStatus).toBe('pending');
+    expect((await leadA.put(quizUrl(), { questions: [] })).status).toBe(409);
+  });
+
+  test('a save ends a draft whose job died: 200, and the quiz reads draft_status none', async () => {
+    await queue();
+    await q("UPDATE jobs SET status = 'failed', payload = NULL");           // the worker gave up on it
+    expect((await leadA.put(quizUrl(), { questions: [] })).status).toBe(200);
+    expect((await quizRow()).draft_status).toBe('none');
+    expect((await leadA.get(quizUrl())).body.quiz).toMatchObject({ draftStatus: 'none', draftError: null });
+  });
+
+  test('entities the model copied from the escaped sources are stored as plain text', async () => {
+    await queue();
+    const drafted = draftedQuestions(10);
+    drafted.questions[0] = {
+      ...drafted.questions[0],
+      question: 'Who owns R&amp;D &quot;sign-off&quot; when the total is &lt; 5 &amp; &gt; 1?',
+      options: ['R&amp;D', 'Finance &#39;team&#39;', 'The &lt;b&gt;lead&lt;/b&gt;', 'Nobody &amp;lt; here'],
+      explanation: 'The SOP&#039;s page 2 &amp; 3.',
+    };
+    client.answerNext(aiAnswer(drafted));
+    await runJob();
+    const [first] = await stored();
+    expect(first.question).toBe('Who owns R&D "sign-off" when the total is < 5 & > 1?');
+    expect(JSON.parse(first.options)).toEqual(['R&D', "Finance 'team'", 'The <b>lead</b>', 'Nobody &lt; here']);
+    expect(first.explanation).toBe("The SOP's page 2 & 3.");
+  });
+
   test('an API refusal such as a bad key is not retried', async () => {
     await queue();
     const bad = Object.assign(new Error('401'), { status: 401 });

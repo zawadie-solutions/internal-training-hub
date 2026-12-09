@@ -1,23 +1,30 @@
 import { cleanRanges, coveredSeconds, growthAllowed, mergeRanges, MIN_ELAPSED_SECONDS, owedSeconds } from './watched.js';
 
 const FIRST_REPORT_SECONDS = 15;
+/** The best attempt on a lesson's quiz must reach this score (Q6). The only place this number lives. */
+export const QUIZ_PASS_PERCENT = 80;
 
 // The user and course ids given to the functions below must be numbers (from the database or toId): they are Map keys.
 const marks = (items) => items.map(() => '?').join(',');
 
-/** The published lessons and the SOPs a learner can open, per course. One query each, whatever the number of courses. */
+/**
+ * The published lessons and the SOPs a learner can open, per course. One query each, whatever the number of courses.
+ * `hasQuiz` is true only when the published version itself has an approved quiz (Q6).
+ */
 export async function courseContent(db, courseIds) {
   const content = new Map(courseIds.map((id) => [id, { lessons: [], sops: [] }]));
   if (!courseIds.length) return content;
   const ids = [...content.keys()];
   const lessons = await db.query(
-    `SELECT l.course_id, l.id, l.is_required, v.id AS version_id, v.title, vd.mux_asset_id
+    `SELECT l.course_id, l.id, l.is_required, v.id AS version_id, v.title, vd.mux_asset_id, q.lesson_version_id AS quiz_version_id
      FROM lessons l
      JOIN lesson_versions v ON v.id = l.published_version_id AND v.lesson_id = l.id AND v.status = 'published'
      LEFT JOIN videos vd ON vd.lesson_version_id = v.id
+     LEFT JOIN quizzes q ON q.lesson_version_id = v.id AND q.status = 'approved'
      WHERE l.course_id IN (${marks(ids)}) ORDER BY l.course_id, l.position, l.id`, ids);
   for (const row of lessons) {
-    content.get(row.course_id).lessons.push({ id: row.id, versionId: row.version_id, title: row.title, isRequired: Boolean(row.is_required), assetId: row.mux_asset_id });
+    content.get(row.course_id).lessons.push({ id: row.id, versionId: row.version_id, title: row.title, isRequired: Boolean(row.is_required), assetId: row.mux_asset_id,
+      hasQuiz: row.quiz_version_id !== null });
   }
   // Every SOP belongs to a lesson version. A row that also claims a course is counted by neither.
   const sops = await db.query(
@@ -29,9 +36,12 @@ export async function courseContent(db, courseIds) {
   return content;
 }
 
-/** What each person has watched, read and completed. Three queries, whatever the number of people. */
+/**
+ * What each person has watched, read and completed, and their best quiz score per lesson version.
+ * Four queries, whatever the number of people.
+ */
 export async function personFacts(db, userIds) {
-  const facts = new Map(userIds.map((id) => [id, { watched: new Map(), read: new Map(), done: new Set() }]));
+  const facts = new Map(userIds.map((id) => [id, { watched: new Map(), read: new Map(), done: new Set(), quiz: new Map() }]));
   if (!userIds.length) return facts;
   const ids = [...facts.keys()];
   for (const row of await db.query(`SELECT user_id, mux_asset_id, percent, updated_at FROM video_progress WHERE user_id IN (${marks(ids)})`, ids)) {
@@ -43,13 +53,20 @@ export async function personFacts(db, userIds) {
   for (const row of await db.query(`SELECT user_id, lesson_id FROM lesson_progress WHERE user_id IN (${marks(ids)})`, ids)) {
     facts.get(row.user_id).done.add(row.lesson_id);
   }
+  for (const row of await db.query(
+    `SELECT user_id, lesson_version_id, MAX(score_percent) AS best, COUNT(*) AS attempts, MAX(created_at) AS at
+     FROM quiz_attempts WHERE user_id IN (${marks(ids)}) GROUP BY user_id, lesson_version_id`, ids)) {
+    facts.get(row.user_id).quiz.set(row.lesson_version_id, { best: Number(row.best), attempts: Number(row.attempts), at: row.at });
+  }
   return facts;
 }
 
 /**
  * THE completion and course-progress rule (FR-PRG-02, FR-PRG-03). Every screen and report gets its figures from here.
- * A lesson is complete if any version of it was completed, or its published version meets the conditions now.
- * The SOPs counted are the published version's own documents.
+ * A lesson is complete if any version of it was completed, or its published version meets the conditions now: the
+ * video watched to the threshold and its own SOPs read (`unlocked`, which also opens the quiz, Q7) and, when the
+ * published version has an approved quiz, a best attempt on that version of at least QUIZ_PASS_PERCENT (Q6).
+ * A completion stored earlier stays, so a quiz added later never takes a lesson back.
  */
 function judgeCourse({ lessons, sops }, person, threshold) {
   const states = new Map();
@@ -60,10 +77,17 @@ function judgeCourse({ lessons, sops }, person, threshold) {
     const sopsRead = own.filter((s) => person.read.has(s.storedName)).length;
     const hasVideo = lesson.assetId !== null;
     const videoPercent = hasVideo ? person.watched.get(lesson.assetId)?.percent ?? 0 : null;
-    const meets = (!hasVideo || videoPercent >= threshold) && sopsRead === own.length;
+    const unlocked = (!hasVideo || videoPercent >= threshold) && sopsRead === own.length;
+    const tried = lesson.hasQuiz ? person.quiz.get(lesson.versionId) : undefined;
+    const quizBest = tried?.best ?? null;
+    const quizPassed = lesson.hasQuiz ? quizBest !== null && quizBest >= QUIZ_PASS_PERCENT : null;
+    const meets = unlocked && quizPassed !== false;
     const recorded = person.done.has(lesson.id);
     const done = recorded || meets;
-    states.set(lesson.id, { completed: done, recorded, meets, versionId: lesson.versionId, videoPercent, sopsRead, sopsTotal: own.length });
+    states.set(lesson.id, {
+      completed: done, recorded, meets, unlocked, versionId: lesson.versionId, videoPercent, sopsRead, sopsTotal: own.length,
+      hasQuiz: lesson.hasQuiz, quizBest, quizPassed, quizAttempts: tried?.attempts ?? 0,
+    });
     if (lesson.isRequired) {
       total += 1;
       if (done) completed += 1;
@@ -85,8 +109,8 @@ export async function courseStates(db, userId, courseId, threshold) {
 
 /**
  * Keeps every lesson that meets the conditions now, so that a later change to the material does not undo it (G2).
- * A lesson with neither video nor SOP counts as complete (G6) but is not kept: the person did nothing there, and it
- * is usually only empty while a lead is replacing its SOP. Returns the states it worked from, per course.
+ * A lesson with neither video, SOP nor quiz counts as complete (G6) but is not kept: the person did nothing there,
+ * and it is usually only empty while a lead is replacing its SOP. Returns the states it worked from, per course.
  * The learner pages call this too, because a lesson can come to meet the conditions without a report from the person
  * (published after its SOP was read). The caller must have checked that this person can open these courses.
  */
@@ -95,7 +119,7 @@ export async function recordMany(db, userId, courseIds, threshold) {
   const states = new Map(courseIds.map((courseId) => [courseId, results.get(`${userId}:${courseId}`)]));
   for (const { lessons } of states.values()) {
     for (const [lessonId, state] of lessons) {
-      if (state.recorded || !state.meets || (state.videoPercent === null && state.sopsTotal === 0)) continue;
+      if (state.recorded || !state.meets || (state.videoPercent === null && state.sopsTotal === 0 && !state.hasQuiz)) continue;
       await db.query('INSERT IGNORE INTO lesson_progress (user_id, lesson_id, lesson_version_id) VALUES (?, ?, ?)', [userId, lessonId, state.versionId]);
     }
   }

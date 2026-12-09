@@ -7,7 +7,7 @@ const marks = (items) => items.map(() => '?').join(',');
 const plusDays = (on, days) => new Date(Date.parse(on) + days * 86400000).toISOString().slice(0, 10);
 
 /** "Started" means they did something, not that a lesson is empty. */
-const hasStarted = (lessons) => [...lessons.values()].some((s) => s.recorded || s.videoPercent > 0 || s.sopsRead > 0);
+const hasStarted = (lessons) => [...lessons.values()].some((s) => s.recorded || s.videoPercent > 0 || s.sopsRead > 0 || s.quizAttempts > 0);
 
 /** One word for where a person stands on a course. */
 export function statusOf({ progress, lessons }, dueDate, on = today()) {
@@ -43,7 +43,7 @@ function resumeFrom(courses, content, states, facts) {
     const unfinished = (l) => done.get(l.id)?.completed === false;
     const first = lessons.find(unfinished);
     if (!first) continue;
-    const timesFor = (lesson) => [facts.watched.get(lesson.assetId)?.at,
+    const timesFor = (lesson) => [facts.watched.get(lesson.assetId)?.at, facts.quiz.get(lesson.versionId)?.at,
       ...sops.filter((s) => s.versionId === lesson.versionId).map((s) => facts.read.get(s.storedName))]
       .filter(Boolean);
     let used = null;

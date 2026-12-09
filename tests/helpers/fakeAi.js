@@ -46,6 +46,8 @@ export const draftedQuestions = (n, sourceId = 'S1', over = {}) => ({
 
 export const errors = {
   rateLimit: () => new RateLimitError(429, { message: 'slow down' }, 'Rate limit', new Headers()),
+  // What OpenAI answers when the project's spend limit is reached.
+  quota: () => new RateLimitError(429, { message: 'You exceeded your current quota.', type: 'insufficient_quota', code: 'insufficient_quota' }, 'Quota', new Headers()),
   server: () => new InternalServerError(500, { message: 'oops' }, 'Server error', new Headers()),
   timeout: () => new APIConnectionTimeoutError(),
 };

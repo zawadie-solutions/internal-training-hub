@@ -43,6 +43,14 @@ export const DRAFT_SCHEMA = {
   },
 };
 
+/**
+ * The sources reach the model escaped, so it may copy "R&amp;D" into a question. Questions are stored as plain text
+ * (the screens escape on render), so the entities are turned back; &amp; last, so "&amp;lt;" stays "&lt;".
+ */
+const unescapeText = (value) => (typeof value === 'string'
+  ? value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0*39;|&apos;/g, "'").replace(/&amp;/g, '&')
+  : value);
+
 const escapeText = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
@@ -68,7 +76,13 @@ export function readDraft(data, sources) {
   for (const [i, item] of list.entries()) {
     if (!item || typeof item !== 'object') throw refuse(`question ${i + 1} is not a question`);
     if (!refs.has(item.source_id)) throw refuse(`question ${i + 1} names a source that was not given`);
-    input.push({ question: item.question, options: item.options, correctIndex: item.correct_index, explanation: item.explanation, sourceRef: refs.get(item.source_id) });
+    input.push({
+      question: unescapeText(item.question),
+      options: Array.isArray(item.options) ? item.options.map(unescapeText) : item.options,
+      correctIndex: item.correct_index,
+      explanation: unescapeText(item.explanation),
+      sourceRef: refs.get(item.source_id),
+    });
   }
   const { questions, error } = cleanQuestions(input);
   if (error) throw refuse(error.replace(/\.$/, '').toLowerCase());

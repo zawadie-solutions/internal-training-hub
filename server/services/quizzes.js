@@ -200,6 +200,44 @@ export async function storeDraft(db, versionId, questions) {
   });
 }
 
+/**
+ * The questions of a version's approved quiz with their answers, or null when it has none (a learner never sees a quiz
+ * that is not approved). The caller decides what of them to send.
+ */
+export async function approvedQuestions(db, versionId) {
+  const rows = await db.query(
+    `SELECT qq.id, qq.question, qq.options, qq.correct_index, qq.explanation FROM quizzes q
+     JOIN quiz_questions qq ON qq.lesson_version_id = q.lesson_version_id
+     WHERE q.lesson_version_id = ? AND q.status = 'approved' ORDER BY qq.position, qq.id`, [versionId]);
+  return rows.length ? rows.map((r) => ({ id: r.id, question: r.question, options: parseList(r.options), correctIndex: r.correct_index, explanation: r.explanation })) : null;
+}
+
+/**
+ * Marks a learner's answers (Q8): `answers` is [{ questionId, choice }] with every question once and a choice 0 to 3.
+ * Returns { error } or { scorePercent, choices (in question order), results }. Only a wrong answer is told the right
+ * option and the explanation. The score is rounded down, so a pass is never rounded up to the pass mark.
+ */
+export function scoreAttempt(questions, answers) {
+  const refused = { error: 'Answer every question once, choosing one of its four options.' };
+  if (!Array.isArray(answers) || answers.length !== questions.length) return refused;
+  const chosen = new Map();
+  for (const a of answers) {
+    if (!a || typeof a !== 'object' || !Number.isInteger(a.choice) || a.choice < 0 || a.choice > 3) return refused;
+    chosen.set(a.questionId, a.choice);
+  }
+  if (!questions.every((q) => chosen.has(q.id))) return refused;
+  const results = questions.map((q) => {
+    const correct = chosen.get(q.id) === q.correctIndex;
+    return correct ? { questionId: q.id, correct } : { questionId: q.id, correct, correctIndex: q.correctIndex, explanation: q.explanation };
+  });
+  const right = results.filter((r) => r.correct).length;
+  return {
+    scorePercent: Math.floor((right * 100) / questions.length),
+    choices: questions.map((q) => ({ questionId: q.id, choice: chosen.get(q.id) })),
+    results,
+  };
+}
+
 /** True when the version has an approved quiz (publishing needs one, Q5). */
 export async function hasApprovedQuiz(db, versionId) {
   const rows = await db.query("SELECT 1 FROM quizzes WHERE lesson_version_id = ? AND status = 'approved'", [versionId]);
