@@ -9,6 +9,7 @@ import KindControl from '../components/lesson/KindControl.jsx';
 import LessonPreview from '../components/lesson/LessonPreview.jsx';
 import SopPanel from '../components/lesson/SopPanel.jsx';
 import MaterialsPanel from '../components/lesson/MaterialsPanel.jsx';
+import QuizPanel from '../components/lesson/QuizPanel.jsx';
 import PublishBar from '../components/lesson/PublishBar.jsx';
 import TranscriptPanel from '../components/lesson/TranscriptPanel.jsx';
 import VideoPanel from '../components/lesson/VideoPanel.jsx';
@@ -159,7 +160,7 @@ export default function LessonEditor() {
 
   const selectedId = lesson ? pickVersion(lesson, search.get('version')) : null;
   const setGuard = useCallback((key, value) => setGuards((g) => (g[key] === value ? g : { ...g, [key]: value })), []);
-  const unsaved = !!(guards.details || guards.transcript || guards.captions);
+  const unsaved = !!(guards.details || guards.transcript || guards.captions || guards.quiz);
   const uploading = !!guards.upload;
   const [blockNotice, setBlockNotice] = useState('');
   const guardsRef = useRef({});
@@ -314,7 +315,7 @@ export default function LessonEditor() {
   if (!version) return <>{live}<Loading label="Loading lesson…" /></>;
 
   const courseTitle = course?.title ?? 'Course';
-  const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions'].filter(Boolean);
+  const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions', guards.quiz && 'the quiz'].filter(Boolean);
 
   return (
     <>
@@ -375,6 +376,7 @@ export default function LessonEditor() {
               </>
             )}
             <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            <QuizPanel key={`quiz-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
           </div>
           <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" tabIndex={0} hidden={tab !== 'preview'}>
             {tab === 'preview' && <LessonPreview lesson={lesson} version={version} />}

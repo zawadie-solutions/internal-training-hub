@@ -8,7 +8,9 @@ import { inputClass, labelClass, primaryButton, secondaryButton, smallDangerButt
 const OPEN = ['draft', 'in_review'];
 const WORDS = { draft: 'Draft', in_review: 'In review', published: 'Published', archived: 'Archived' };
 
-function Problems({ id, problems }) {
+const QUIZ_IN_REVIEW = 'This version has no approved quiz. Return it to draft to write or draft the quiz and approve it.';
+
+function Problems({ id, problems, inReview = false }) {
   return (
     <div>
       <p className="font-semibold">Before you can publish:</p>
@@ -16,7 +18,7 @@ function Problems({ id, problems }) {
         {problems.map((p) => (
           <li key={p.code} className="flex items-start gap-2 text-ink-soft">
             <Icon name="radio_button_unchecked" className="mt-0.5 shrink-0 !text-base" />
-            <span>{p.message}</span>
+            <span>{inReview && p.code === 'no_quiz' ? QUIZ_IN_REVIEW : p.message}</span>
           </li>
         ))}
       </ul>
@@ -165,7 +167,7 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
         {version.status === 'in_review' && (
           <>
             <p className="text-ink-soft">This version is waiting to be published. Learners still see the published version, if there is one.</p>
-            {hasProblems ? <Problems id="publish-problems" problems={version.problems} /> : (
+            {hasProblems ? <Problems id="publish-problems" problems={version.problems} inReview /> : (
               <p className="flex items-center gap-2 font-semibold text-success"><Icon name="check_circle" />Ready to publish.</p>
             )}
             <div className="flex flex-wrap gap-3">

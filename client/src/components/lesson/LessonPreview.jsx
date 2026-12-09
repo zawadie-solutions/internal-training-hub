@@ -2,6 +2,7 @@ import { card } from '../ui.js';
 import SopReader from '../reader/SopReader.jsx';
 import { ScreenshotList } from './MaterialLists.jsx';
 import PlayerArea from './PlayerArea.jsx';
+import QuizPreviewLoader from './QuizPreview.jsx';
 
 const fileHref = (id) => `/api/materials/${id}/download`;
 
@@ -41,6 +42,7 @@ export default function LessonPreview({ lesson, version }) {
         </section>
       )))}
       <ScreenshotList shots={shots} href={fileHref} />
+      <QuizPreviewLoader key={version.id} versionId={version.id} />
     </div>
   );
 }
