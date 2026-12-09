@@ -1,0 +1,40 @@
+import { Router } from 'express';
+import { loadAccess } from '../middleware/content.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import { approveQuiz, cleanQuestions, QuizError, quizDetail, saveQuestions } from '../services/quizzes.js';
+import { DraftRequiredError } from '../services/versionLock.js';
+
+/**
+ * A lesson version's quiz, for the people who manage the lesson (plan 2026-12-09, Q2 to Q4). Same rule as materials:
+ * learners 403, anything the person may not manage 404. Changes only on a draft, under its version lock.
+ */
+export function quizzesRouter({ db }) {
+  const router = Router();
+  router.use(requireAuth, requireRole('admin', 'team_lead'));
+
+  const respond = async (res, versionId) => res.json({ quiz: await quizDetail(db, versionId) });
+  const refuse = (err, res, next) => {
+    if (err instanceof QuizError || err instanceof DraftRequiredError) return res.status(err.status).json({ error: err.publicMessage });
+    return next(err);
+  };
+
+  router.get('/:id/quiz', loadAccess('version'), (req, res) => respond(res, req.access.versionId));
+
+  router.put('/:id/quiz', loadAccess('version'), async (req, res, next) => {
+    const { questions, error } = cleanQuestions(req.body?.questions);
+    if (error) return res.status(400).json({ error });
+    try {
+      await saveQuestions(db, req.access, req.auth.user.id, questions);
+      return await respond(res, req.access.versionId);
+    } catch (err) { return refuse(err, res, next); }
+  });
+
+  router.post('/:id/quiz/approve', loadAccess('version'), async (req, res, next) => {
+    try {
+      await approveQuiz(db, req.access, req.auth.user.id);
+      return await respond(res, req.access.versionId);
+    } catch (err) { return refuse(err, res, next); }
+  });
+
+  return router;
+}

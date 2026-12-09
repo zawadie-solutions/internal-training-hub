@@ -3,6 +3,7 @@ import { deleteStoredFile } from '../storage.js';
 import { materialJson } from './materialFiles.js';
 import { audit } from './audit.js';
 import { reviewerIds } from './permissions.js';
+import { copyQuiz, hasApprovedQuiz } from './quizzes.js';
 import { lockVersionForDeletion } from './versionLock.js';
 import { DELETING_MESSAGE, markVideoDeleting, notBeingDeleted, removeMuxMedia } from './videoRemoval.js';
 import { videoJson } from './videos.js';
@@ -17,8 +18,17 @@ export class PublishError extends Error {
 }
 const conflict = (message) => new PublishError(409, message);
 
-/** What stops this version from being published (FR-PUB-02), in the order a lead would fix them. */
+/**
+ * What stops this version from being published (FR-PUB-02), in the order a lead would fix them. The quiz comes last
+ * (Q5): a lead writes or drafts it from the material.
+ */
 export async function publishProblems(db, versionId) {
+  const problems = await contentProblems(db, versionId);
+  if (!(await hasApprovedQuiz(db, versionId))) problems.push({ code: 'no_quiz', message: 'Write or draft the quiz and approve it.' });
+  return problems;
+}
+
+async function contentProblems(db, versionId) {
   const [version] = await db.query('SELECT v.title, l.kind FROM lesson_versions v JOIN lessons l ON l.id = v.lesson_id WHERE v.id = ?', [versionId]);
   const problems = [];
   if (!version.title.trim()) problems.push({ code: 'title', message: 'Give the lesson a title.' });
@@ -93,6 +103,7 @@ export async function createDraft(db, lessonId, userId) {
           m.pii_confirmed_at, m.ai_description, m.description_approved_at, userId]);
       await tx.query('INSERT INTO material_chunks (material_id, position, heading_or_page, text) SELECT ?, position, heading_or_page, text FROM material_chunks WHERE material_id = ?', [copy.insertId, m.id]);
     }
+    await copyQuiz(tx, source.id, draftId);
     await audit(tx, userId, 'version.create', 'version', draftId, { lessonId, from: source.id });
     return draftId;
   });
@@ -207,7 +218,7 @@ export async function deleteVersion(db, access, userId, { video, uploadDir }) {
     await assertAnotherSurvives(tx, access.lessonId, access.versionId);
     // Read under the locks, so a material added while Mux was being called is in the list (the delete cascades to it).
     files = (await tx.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
-    await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript, materials and chunks
+    await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript, materials, chunks and quiz
     await audit(tx, userId, 'version.delete', 'version', access.versionId, { lessonId: access.lessonId, status });
   });
   for (const name of files) {

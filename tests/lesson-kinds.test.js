@@ -3,7 +3,7 @@ import { migrate } from '../server/migrate.js';
 import { courseStates } from '../server/services/progress.js';
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
-import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { approveQuiz, createCourse, createLesson, seedWorld } from './helpers/content.js';
 import { makeDocx, makePdf, PNG } from './helpers/files.js';
 import { race } from './helpers/race.js';
 import { addSop, markFileRead, publish } from './helpers/training.js';
@@ -107,8 +107,10 @@ describe('videos are for video lessons', () => {
 });
 
 describe('R5, FR-PUB-02: what blocks publishing', () => {
+  // Each lesson here has an approved quiz, so only the content rules are seen (the quiz rule: quizzes.test.js).
   test('an SOP lesson needs a document that has been checked', async () => {
     const { versionId } = await make('sop');
+    await approveQuiz(t.db, versionId);
     expect(await codes(versionId)).toEqual(['no_document']);
     await addDoc(versionId, 'processing');
     expect(await codes(versionId)).toEqual(['document_not_ready']);
@@ -122,6 +124,7 @@ describe('R5, FR-PUB-02: what blocks publishing', () => {
 
   test('a video lesson needs a video, even with screenshots', async () => {
     const { versionId } = await make('video');
+    await approveQuiz(t.db, versionId);
     await shot(lead, versionId);
     const list = await problems(versionId);
     expect(list).toEqual([{ code: 'no_content', message: 'Add a video.' }]);
@@ -129,12 +132,14 @@ describe('R5, FR-PUB-02: what blocks publishing', () => {
 
   test('the title rule applies to both kinds', async () => {
     const { versionId } = await make('sop');
+    await approveQuiz(t.db, versionId);
     await q("UPDATE lesson_versions SET title = ' ' WHERE id = ?", [versionId]);
     expect(await codes(versionId)).toEqual(['title', 'no_document']);
   });
 
   test('an SOP lesson with a ready document publishes, and a new draft copies the document and keeps the kind', async () => {
     const { lessonId, versionId } = await make('sop');
+    await approveQuiz(t.db, versionId);
     await addDoc(versionId);
     expect((await lead.post(`/api/lessons/${lessonId}/versions/${versionId}/submit`, {})).status).toBe(200);
     expect((await admin.post(`/api/lessons/${lessonId}/versions/${versionId}/publish`, {})).status).toBe(200);

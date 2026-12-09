@@ -53,7 +53,11 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
     expect(chunks.length).toBeGreaterThan(0);                                              // the worker extracted the SOP's text
     expect(chunks.map((c) => c.text).join(' ')).toContain('Open the loan file.');
 
-    // 4. Not publishable until the transcript is checked and the version is in review.
+    // 4. Not publishable until the quiz is approved, the transcript is checked and the version is in review.
+    expect((await leadA.get(`/api/lessons/${lesson.id}/versions/${versionId}`)).body.version.problems.map((p) => p.code)).toEqual(['transcript_not_checked', 'no_quiz']);
+    const questions = [1, 2, 3].map((n) => ({ question: `Step ${n}?`, options: ['Open the file', 'Guess', 'Skip', 'Ask'], correctIndex: 0, explanation: 'The SOP says so.' }));
+    expect((await leadA.put(`/api/versions/${versionId}/quiz`, { questions })).status).toBe(200);
+    expect((await leadA.post(`/api/versions/${versionId}/quiz/approve`, {})).status).toBe(200);
     expect((await leadA.get(`/api/lessons/${lesson.id}/versions/${versionId}`)).body.version.problems.map((p) => p.code)).toEqual(['transcript_not_checked']);
     const segs = (await leadA.get(`/api/videos/${videoId}/transcript`)).body.segments;
     expect(segs).toHaveLength(2);
@@ -86,6 +90,7 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
     expect(draft).toMatchObject({ versionNo: 2, status: 'draft' });
     expect(draft.materials).toHaveLength(1);
     expect((await leadA.patch(`/api/lessons/${lesson.id}/versions/${draft.id}`, { title: 'Verify the loan file (updated)' })).status).toBe(200);
+    expect((await leadA.post(`/api/versions/${draft.id}/quiz/approve`, {})).status).toBe(200);     // the copied quiz is approved again
     await leadA.post(`/api/lessons/${lesson.id}/versions/${draft.id}/submit`, {});
     expect((await leadA.post(`/api/lessons/${lesson.id}/versions/${draft.id}/publish`, {})).status).toBe(200);
     const after = (await leadA.get(`/api/lessons/${lesson.id}`)).body.lesson;
@@ -95,7 +100,7 @@ describe('M3 exit: a lead publishes a lesson, and unauthorised playback is refus
 
     // 7. The audit log recorded the important steps, with no secrets in it.
     const actions = (await t.db.query('SELECT action FROM audit_log')).map((r) => r.action);
-    for (const a of ['course.create', 'lesson.create', 'material.upload', 'video.create', 'transcript.edit', 'version.submit', 'version.publish', 'version.create']) expect(actions).toContain(a);
+    for (const a of ['course.create', 'lesson.create', 'material.upload', 'video.create', 'transcript.edit', 'quiz.update', 'quiz.approve', 'version.submit', 'version.publish', 'version.create']) expect(actions).toContain(a);
     const rows = await t.db.query('SELECT details FROM audit_log');
     const details = JSON.stringify(rows);
     expect(details).not.toMatch(/upload-\d|token|pb_as_1|as_1/);
