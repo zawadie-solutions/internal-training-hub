@@ -31,7 +31,7 @@ function Problems({ id, problems, inReview = false }) {
 const moveFocus = { current: false };
 
 /** What can happen to the selected version next. Every transition reloads the version and moves focus to the heading. */
-export default function PublishBar({ lesson, version, detailsUnsaved = false, onChanged, onSelect, onOpen, onGuarded, onRemoved }) {
+export default function PublishBar({ lesson, version, detailsUnsaved = false, quizUnsaved = false, onChanged, onSelect, onOpen, onGuarded, onRemoved }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [failedProblems, setFailedProblems] = useState([]);
@@ -150,9 +150,9 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
             {hasProblems ? <Problems problems={version.problems} /> : (
               <p className="flex items-center gap-2 font-semibold text-success"><Icon name="check_circle" />Ready to publish.</p>
             )}
-            {detailsUnsaved && <p id="submit-reason" className="font-semibold text-amber-800">Save your details first.</p>}
+            {(detailsUnsaved || quizUnsaved) && <p id="submit-reason" className="font-semibold text-amber-800">{detailsUnsaved ? 'Save your details first.' : 'Save your quiz first.'}</p>}
             <div className="flex flex-wrap gap-3">
-              <button type="button" onClick={() => transition('submit', 'submit')} disabled={!!busy || detailsUnsaved} aria-describedby={detailsUnsaved ? 'submit-reason' : undefined} className={primaryButton}>
+              <button type="button" onClick={() => transition('submit', 'submit')} disabled={!!busy || detailsUnsaved || quizUnsaved} aria-describedby={detailsUnsaved || quizUnsaved ? 'submit-reason' : undefined} className={primaryButton}>
                 <Icon name="send" />{busy === 'submit' ? 'Submitting…' : 'Submit for review'}
               </button>
               {lesson.versions.length > 1 && (

@@ -376,14 +376,14 @@ export default function LessonEditor() {
               </>
             )}
             <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
-            <QuizPanel key={`quiz-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            <QuizPanel key={`quiz-${version.id}-${version.status}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
           </div>
           <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" tabIndex={0} hidden={tab !== 'preview'}>
             {tab === 'preview' && <LessonPreview lesson={lesson} version={version} />}
           </div>
         </div>
         <div className="min-w-0 lg:sticky lg:top-4">
-          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} onChanged={refresh} onSelect={select} onOpen={requestSelect} onGuarded={guarded} onRemoved={afterRemoved} />
+          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} quizUnsaved={!!guards.quiz} onChanged={refresh} onSelect={select} onOpen={requestSelect} onGuarded={guarded} onRemoved={afterRemoved} />
         </div>
       </div>
 

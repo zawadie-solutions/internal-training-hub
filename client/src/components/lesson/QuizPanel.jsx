@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../../api.js';
+import { api, ApiError } from '../../api.js';
 import { usePolling } from '../../usePolling.js';
 import { useUnsavedWarning } from '../../useUnsavedWarning.js';
 import Icon from '../Icon.jsx';
-import { ErrorState, Loading } from '../States.jsx';
+import { ErrorState, Loading, NoAccess } from '../States.jsx';
 import { card, inputClass, primaryButton, secondaryButton, smallButton, smallDangerButton } from '../ui.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import { QuizPreview } from './QuizPreview.jsx';
@@ -85,11 +85,12 @@ function QuestionEditor({ row, index, total, disabled, onChange, onMove, onRemov
 
         <div role="radiogroup" aria-label={`Options for question ${index + 1}. Choose the correct one.`} className="mt-3 space-y-2">
           <p className="text-sm font-semibold">Four options. Select the correct answer.</p>
+          {row.correctIndex === null && <p className="text-sm font-semibold text-amber-800">No correct option chosen yet.</p>}
           {row.options.map((option, n) => (
             <div key={n} className="flex items-center gap-2">
               <input type="radio" id={`${id}-correct-${n}`} name={`${id}-correct`} checked={row.correctIndex === n} onChange={() => set({ correctIndex: n })} aria-label={`Option ${LETTERS[n]} is correct`} className="size-5 shrink-0" />
               <label htmlFor={`${id}-opt-${n}`} className="w-5 shrink-0 font-semibold">{LETTERS[n]}</label>
-              <input id={`${id}-opt-${n}`} value={option} onChange={(e) => setOption(n, e.target.value)} maxLength={LIMITS.option} className={`${inputClass} min-w-0`} />
+              <input id={`${id}-opt-${n}`} aria-label={`Option ${LETTERS[n]} text`} value={option} onChange={(e) => setOption(n, e.target.value)} maxLength={LIMITS.option} className={`${inputClass} min-w-0`} />
             </div>
           ))}
         </div>
@@ -108,6 +109,7 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
   const [rows, setRows] = useState([]);
   const [baseline, setBaseline] = useState('[]');
   const [loadError, setLoadError] = useState('');
+  const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
@@ -145,6 +147,7 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
       }
     } catch (err) {
       if (mine !== seq.current) return;
+      if (err instanceof ApiError && [403, 404].includes(err.status)) { setDenied(true); return; }
       if (first) setLoadError(err.message);
       else setPollError(err.message);
     }
@@ -156,7 +159,7 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
   }, [load]);
 
   const pending = quiz?.draftStatus === 'pending';
-  usePolling(load, pending, POLL_MS);
+  usePolling(load, pending && !denied, POLL_MS);
 
   const dirty = !!quiz && quiz.editable && snapshot(rows) !== baseline;
   useUnsavedWarning(dirty);
@@ -208,7 +211,24 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
     setNotice(`Question moved to position ${to + 1}.`);
   }
 
+  // A 409 means the version is no longer a draft (or a draft is being written): show the real state at once.
+  async function afterRefusal(err) {
+    setError(err.message);
+    if (err instanceof ApiError && err.status === 409) {
+      await load();
+      try { await onChanged?.(); } catch { /* the page shows its own state */ }
+    }
+  }
+
   async function save() {
+    const at = rows.findIndex((r) => r.correctIndex === null || r.correctIndex === undefined);
+    if (at >= 0) {
+      setNotice('');
+      setError(`Question ${at + 1}: choose the correct option.`);
+      focusId.current = `q-${rows[at].key}-correct-0`;
+      setRows((r) => [...r]);
+      return;
+    }
     setBusy('save');
     setError('');
     setNotice('');
@@ -221,7 +241,7 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
       statusRef.current?.focus();
       try { await onChanged?.(); } catch { /* the page shows its own state */ }
     } catch (err) {
-      setError(err.message);
+      await afterRefusal(err);
     } finally {
       setBusy('');
     }
@@ -238,7 +258,7 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
       statusRef.current?.focus();
       try { await onChanged?.(); } catch { /* the page shows its own state */ }
     } catch (err) {
-      setError(err.message);
+      await afterRefusal(err);
     } finally {
       setBusy('');
     }
@@ -256,13 +276,14 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
       setNotice('Drafting started. This usually takes a minute or two; you can keep this page open.');
       statusRef.current?.focus();
     } catch (err) {
-      setError(err.message);
+      await afterRefusal(err);
       refocusDraft.current = true;
     } finally {
       setBusy('');
     }
   }
 
+  if (denied) return <Shell><NoAccess /></Shell>;
   if (loadError) return <Shell><ErrorState message={loadError} onRetry={() => { setLoadError(''); load({ first: true }); }} /></Shell>;
   if (!quiz) return <Shell><Loading label="Loading quiz…" /></Shell>;
 
