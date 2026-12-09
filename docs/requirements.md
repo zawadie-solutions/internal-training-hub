@@ -42,9 +42,9 @@ The Internal Training Hub is a private web application where new employees learn
 | --- | --- |
 | Team | An internal department, for example Pre-Setup, P. Verification, Mutual, Data Entry, Dispute or BAM Review |
 | Course | An ordered set of lessons owned by one team |
-| Lesson | One process: a video and screenshots; SOPs belong to the course (at least a video or a course SOP) |
+| Lesson | One process, either a video lesson (a video and screenshots) or an SOP lesson (one SOP document and screenshots); the kind is chosen when the lesson is made |
 | Bundle | A named group of courses assigned in one step, for example for onboarding |
-| Material | An SOP document attached to a course, or a screenshot attached to a lesson |
+| Material | An SOP document or a screenshot, attached to a lesson version |
 | Checkpoint | An approved question shown at a point in a video, or at the end of a lesson |
 | Assigned | The learner has been given access to the course: through membership of its team, directly or through a bundle |
 
@@ -113,7 +113,7 @@ There are three roles, and the server must enforce them on every request.
 
 - A user has one role. A team lead can lead one or more teams.
 - Learners see published versions only. Drafts are visible to that team's leads and admins.
-- Course SOPs have no draft or review step: learners see them as soon as the course has a published lesson.
+- An SOP is part of an SOP lesson and goes through draft, review and publish with it. Learners read it in the app and cannot download it; leads and admins can download it from the editing screens.
 - Unassigned content must be refused by the API (HTTP 403 or 404), not merely hidden in the interface.
 - Deactivating a user ends their sessions at once and keeps their progress history.
 
@@ -158,20 +158,20 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
 | FR-VID-01 | Lead uploads a lesson video directly to Mux with resume and progress display | Interrupted upload resumes; status moves from uploading to processing to ready | V1 |
-| FR-DOC-01 | Lead uploads SOPs once per course (PDF, DOCX, TXT, MD; up to 20 MB) | Wrong type or size is refused; file is downloadable only with permission | V1 |
+| FR-DOC-01 | An SOP lesson holds one SOP document (PDF, TXT or MD; up to 20 MB); learners read it in the app and cannot download it; leads and admins can download it from the editing screens | Wrong type (Word files included), size or a second document is refused; learners cannot get the file from either address, only a view meant for the reader; leads and admins download with permission | V1 |
 | FR-DOC-02 | Lead uploads screenshots (PNG, JPEG, WebP; up to 5 MB) with a required caption and order | Upload requires confirming that customer and personal data is hidden | V1 |
 | FR-DOC-03 | System extracts SOP text and the video transcript in the background | Lead sees the status and result; failures show a retry button. Scanned PDFs with no text are flagged | V1 |
 | FR-PUB-01 | Lesson versions move through Draft, In review, Published, Archived | Learners never see unpublished lesson versions; editing a published lesson creates a new draft | V1 |
-| FR-PUB-02 | Publishing needs a ready video (if present), checked transcript, and a title | Publisher and time are recorded | V1 |
+| FR-PUB-02 | Publishing needs a title and, by kind: a video lesson, a ready video and its checked transcript; an SOP lesson, one document that the server could read (a scanned PDF with no text can be published) | Publisher and time are recorded | V1 |
 | FR-PUB-04 | A reviewer can return a version to draft with a comment, and reviewers are emailed when a version is submitted | Leads and admins see the comment on the draft until it is resubmitted; learners never do. Active admins and the team's leads are emailed, not the submitter | V1 |
 
 ### Learning and progress
 
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
-| FR-LRN-01 | Lesson page shows player, a button that opens the video's transcript, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
+| FR-LRN-01 | Lesson page shows, for a video lesson, the player and a button that opens the video's transcript; for an SOP lesson, the SOP reader (PDF pages drawn in the page, TXT and MD as plain text, with no download or print button) and a Mark as read button that works once the end of the document has been shown; and for both, screenshots, lesson list and current-lesson marker | Playback resumes from the last position; an SOP can be read and marked as read without leaving the page | V1 |
 | FR-PRG-01 | Track unique video segments watched, not only the furthest point | Skipping to the end does not complete the lesson | V1 |
-| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A course SOP marked as read counts for every lesson of the course; a replaced SOP must be read again; completed lessons stay completed. A lesson with nothing to watch or read shows as complete, but this is not saved. | V1, V2 |
+| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A replaced SOP must be read again; completed lessons stay completed. A lesson with nothing to watch or read shows as complete, but this is not saved. | V1, V2 |
 | FR-PRG-03 | Course progress is completed required lessons divided by required lessons | Same figure on every screen | V1 |
 | FR-PRG-04 | Dashboards show progress to admins (everyone), team leads (courses of their teams, and their members on any course) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
 
@@ -206,7 +206,7 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 | Dashboard | `/` | All | Assigned work, due dates, resume last lesson (or the next one once it is finished); admins and leads also see progress totals, average progress per team and the five most overdue | V1 |
 | My Courses | `/courses` | All | Assigned courses with progress | V1 |
 | Teams | `/teams` | All | Cards: team, lead, members, progress, "Access Learning Portal" button | V1 |
-| Learning page | `/lessons/:id` | Permitted users | Video player and lesson list; materials tabs; coach panel in V2 | V1, V2 |
+| Learning page | `/lessons/:id` | Permitted users | Video player or SOP reader, and lesson list; screenshots; coach panel in V2 | V1, V2 |
 | Media Hub | `/manage` | Lead, admin | Courses, lessons, uploads, processing status, review and publish | V1 |
 | Assignments | `/assignments` | Lead, admin | Assign training, bundles | V1 |
 | Analytics | `/progress` | Lead, admin | Progress by person, team and course | V1 |
@@ -220,16 +220,16 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 
 ### Publishing flow (team lead)
 
-1. Upload the course's SOPs on the course page (they need no review); create a lesson and upload the video and screenshots.
-2. Wait for processing, then correct internal terms in the transcript.
+1. Create a lesson and choose its kind: for a video lesson upload the video and screenshots; for an SOP lesson upload the SOP document and screenshots.
+2. Wait for processing, then (video lesson) correct internal terms in the transcript.
 3. In V2, review screenshot descriptions and checkpoint questions.
 4. Submit for review, check the preview and publish.
 
 ### Learning flow (new employee)
 
 1. Accept the invite and set a password.
-2. Open an assigned course and watch each lesson.
-3. Read and acknowledge the SOPs.
+2. Open an assigned course and watch each video lesson.
+3. Read each SOP lesson in the app and mark it as read.
 4. In V2, answer checkpoints and ask the coach.
 
 Every screen needs loading, empty, error and no-access states. Record videos in one language with spoken narration of each step.
@@ -351,11 +351,11 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `teams` | name (unique), description, colour | V1 |
 | `team_members` | team\_id, user\_id, is\_lead (unique pair) | V1 |
 | `courses` | team\_id, title, description, status | V1 |
-| `lessons` | course\_id, position, is\_required, published\_version\_id | V1 |
+| `lessons` | course\_id, kind (video or sop, fixed once the lesson has content), position, is\_required, published\_version\_id | V1 |
 | `lesson_versions` | lesson\_id, version\_no, title, summary, status, published\_by, published\_at | V1 |
 | `videos` | lesson\_version\_id, mux\_upload\_id, mux\_asset\_id, mux\_playback\_id, mux\_track\_id, status, duration\_seconds, transcript\_checked\_at | V1 |
 | `transcript_segments` | video\_id, start\_ms, end\_ms, text | V1 |
-| `materials` | lesson\_version\_id or course\_id, type (sop, screenshot), stored\_name, original\_name, mime, size, caption, position, status, ai\_description, description\_approved\_at | V1 |
+| `materials` | lesson\_version\_id (`course_id` exists from an earlier design and is unused), type (sop, screenshot), stored\_name, original\_name, mime, size, caption, position, status, ai\_description, description\_approved\_at | V1 |
 | `material_chunks` | material\_id, position, heading\_or\_page, text (full-text index) | V1 |
 | `bundles`, `bundle_courses` | name, team\_id (empty for a company-wide bundle); bundle\_id, course\_id | V1 |
 | `assignments` | user\_id, course\_id, due\_date, by\_admin, assigned\_by, revoked\_at (direct assignments) | V1 |
@@ -395,7 +395,7 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | `/api/videos` | create upload, status, delete, edit transcript | Lead, admin |
 | `/api/materials` | upload, download, caption, approve, delete | Download by permission; changes by lead, admin |
 | `/api/lessons/:id/playback` | signed playback tokens | By permission |
-| `/api/learn` | courses, course, lesson, transcript, playback, download | Signed in, content the person may open |
+| `/api/learn` | courses, course, lesson, transcript, playback, SOP view (reader only), screenshot download; there is no course-level SOP upload | Signed in, content the person may open |
 | `/api/progress` | save watched ranges, mark SOP read, reports, CSV | By permission |
 | `/api/assignments`, `/api/bundles` | manage | Admin; leads for their teams |
 | `/api/coach` (V2) | questions, ask, answer checkpoint, escalate, reply | By permission |

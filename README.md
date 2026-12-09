@@ -6,14 +6,14 @@ Private training platform for Zawadie Solutions.
 1. Node.js 22 and a MySQL or MariaDB server.
 2. `npm install`, then copy `.env.example` to `.env`.
 3. Fill in `.env`. Set `SESSION_SECRET` (at least 32 characters; make one with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`) and `BOOTSTRAP_ADMIN_EMAIL` to your address, plus the database and `UPLOAD_DIR` values. Leave `SMTP_HOST` empty locally.
-4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start; on a database from an earlier version this adds, among others, `004_course_materials.sql` (course SOPs), `006_progress.sql` (progress), `007_assignments.sql` (assignments and bundles) and `008_app_locks.sql` (used when a team's lead changes).
+4. `npm run build`, then `npm run dev:api` (it reads `.env`; `npm start` does not). Migrations run at start; on a database from an earlier version this adds, among others, `004_course_materials.sql` (an earlier design's course SOPs, now unused), `006_progress.sql` (progress), `007_assignments.sql` (assignments and bundles) `008_app_locks.sql` (used when a team's lead changes) and `009_lesson_kind.sql` (video or SOP lessons).
 5. With the app running, run `npm run worker`. The worker sends the first admin's invitation: with no SMTP settings it is saved as a text file in `UPLOAD_DIR/dev-mail`. Open the file, copy the link into the browser and choose a password. Run `npm run worker` again whenever you invite someone.
 
 ## Courses, SOPs and learners
-- SOPs are uploaded once per course: Media Hub, open the course, "SOPs" (PDF, DOCX, TXT or MD, up to 20 MB). They appear in every lesson of the course. Screenshots are uploaded in the lesson editor. SOPs uploaded to a single lesson before this change stay visible and can be deleted from a draft.
-- Course SOPs have no draft or review step: learners can see and download them as soon as the course has a published lesson. Deleting one removes it from every lesson; published lessons stay published.
-- A lesson can be published with a video, or with a course SOP whose text has been read ("Ready"; this needs `npm run worker`). An older lesson SOP also counts.
-- Team members open their team's active courses that have a published lesson; admins open every such course; anyone else opens such a course once it is assigned to them (see below). Under "Courses" they find the course, its lessons and the lesson page with video, SOP downloads and screenshots. Add people to a team on the Teams screen (admin).
+- A lesson is either a video lesson or an SOP lesson; the lead chooses when making it (Media Hub, open the course, "Add lesson"), and can change it only while the lesson is a single draft with no video or document. An SOP lesson holds one document (PDF, TXT or MD, up to 20 MB; Word files are refused) and goes through draft, review and publish like any lesson. Screenshots can be added to both kinds in the lesson editor. There is no course-wide SOP upload.
+- Learners read an SOP in the app: PDF pages are drawn by pdf.js, TXT and MD are shown as plain text, links inside a PDF are not clickable, and there is no download or print button. "Mark as read" works once the end of the document has been shown. Leads and admins can still download the document from the editing screens. The reader discourages copying and does not prevent it: anything shown on screen can be copied.
+- A video lesson is published with a ready video (and a checked transcript if it has one); an SOP lesson with one document the server could read (this needs `npm run worker`). A scanned PDF with no text can still be published and read on screen; a document that could not be read at all cannot.
+- Team members open their team's active courses that have a published lesson; admins open every such course; anyone else opens such a course once it is assigned to them (see below). Under "Courses" they find the course, its lessons and the lesson page with video or the SOP reader, and screenshots. Add people to a team on the Teams screen (admin).
 - Learners see only their own teams on the Teams screen.
 - Not built yet: assignment or reminder emails.
 
@@ -34,8 +34,8 @@ Private training platform for Zawadie Solutions.
 ## Progress
 - Tracked for each person: which seconds of each video they have played and where they stopped, which SOPs they marked as read, and which lessons they completed. Learners see only their own; who else sees what is under "Dashboard and analytics".
 - The lesson page sends played seconds every 15 seconds and on pause, end, page hide and leaving the lesson, and the video resumes where it stopped (from the beginning if that was in the last 5 seconds). Seconds that could not be sent are kept in the browser tab (`sessionStorage`) and sent again; they are dropped when the server refuses them for good (for example after the session has expired). The lead preview records nothing.
-- A lesson is complete when `WATCH_THRESHOLD_PERCENT` of its video is watched (default 90, whole number from 1 to 100) and all its SOPs (course SOPs and the lesson's own) are marked as read. A course SOP is marked once for every lesson; a replaced one must be read again. Completed lessons stay completed.
-- A lesson with neither video nor SOP (its SOP was deleted) shows as complete, but this is not saved.
+- A lesson is complete when `WATCH_THRESHOLD_PERCENT` of its video is watched (default 90, whole number from 1 to 100) and its SOP is marked as read; each applies only when the lesson has that item. A replaced SOP must be read again. Completed lessons stay completed.
+- A lesson with neither video nor SOP (its document was deleted) shows as complete, but this is not saved.
 - Course progress is completed required lessons out of required lessons, the same on every screen.
 - The server refuses video time added faster than twice real time (with a 10 second margin). This limits speed; it does not prove that someone watched.
 - Endpoints: `POST /api/progress/lessons/:id/watched` and `POST /api/progress/materials/:id/read`. The rule is in `server/services/progress.js`.
@@ -86,8 +86,8 @@ Before you start: put the Development values in the git-ignored `.env` with `MUX
 Steps 10 to 15 check progress. Test assets are only 10 seconds long, so for these set `MUX_TEST_ASSETS=false` and publish a lesson with a video of a few minutes (it counts towards the stored videos). Do them as a learner on the lesson page, not in the lead preview.
 
 10. Play part of the video, leave the lesson, then open it again: it starts where you stopped and "Watched n%" is kept.
-11. In a lesson not yet watched, mark its SOPs as read, skip to the end and let it finish: the lesson is not completed.
-12. Watch until 90% (`WATCH_THRESHOLD_PERCENT`) is played, with the SOPs marked as read: "Lesson completed" appears, and the Courses, course and lesson pages show the same progress.
+11. In a video lesson not yet watched, skip to the end and let it finish: the lesson is not completed.
+12. Watch until 90% (`WATCH_THRESHOLD_PERCENT`) is played: "Lesson completed" appears, and the Courses, course and lesson pages show the same progress. For an SOP lesson, open it as a learner, scroll to the last page and press "Mark as read".
 13. Leave a lesson open past the token lifetime (the video length plus 1 hour, at least 2 hours) and confirm playback continues.
 14. Start the video, switch to another tab for a few minutes while it plays, then come back and reload the lesson: "Watched n%" includes the time played in the background.
 15. Play part of a lesson at 2x speed for a few minutes, then reload it: "Watched n%" includes all of that part.

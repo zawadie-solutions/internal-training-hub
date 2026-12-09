@@ -31,6 +31,8 @@ export default function SopSection({ sops: unsorted, uploadPath, canDelete, onCh
   const [toDelete, setToDelete] = useState(null);
   const fileRef = useRef(null);
   const listRef = useRef(null);
+  const wantedTimer = useRef(null);
+  useEffect(() => () => clearTimeout(wantedTimer.current), []); // no timer outlives the section
   const wanted = useRef(null); // where focus goes once the page shows the result: 'document' or 'upload'
   const id = useId();
   const showForm = !!uploadPath && sops.length === 0;
@@ -51,7 +53,7 @@ export default function SopSection({ sops: unsorted, uploadPath, canDelete, onCh
   function fail(err) {
     setError(err.message);
     if (err instanceof ApiError && [403, 404, 409].includes(err.status)) {
-      if (err.status === 409) { wanted.current = 'document'; setTimeout(() => { wanted.current = null; }, 3000); } // the upload form may go away: focus moves to the document
+      if (err.status === 409) { wanted.current = 'document'; clearTimeout(wantedTimer.current); wantedTimer.current = setTimeout(() => { wanted.current = null; }, 3000); } // the upload form may go away: focus moves to the document
       onChanged()?.catch?.(() => {});
     }
   }
