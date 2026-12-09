@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { bundleLabel, courseLabel, DueDateField, HiddenCoursesNote } from '../components/assignments/shared.jsx';
 import Dialog from '../components/Dialog.jsx';
+import FormError from '../components/FormError.jsx';
 import Icon from '../components/Icon.jsx';
 import { EmptyState, ErrorState, Loading, NoAccess } from '../components/States.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -10,11 +12,6 @@ import { ROLE_WORDS, ROLES } from '../roles.js';
 
 const formatDate = (value) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const nameOf = (p) => p.name || p.email;
-
-function FormError({ children }) {
-  if (!children) return null;
-  return <p role="alert" className="rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{children}</p>;
-}
 
 /** One checkbox per team, with a Lead checkbox that only a team lead can use. */
 function TeamPicker({ teams, role, selection, onChange }) {
@@ -72,11 +69,101 @@ function useTeams() {
   return { teams, error };
 }
 
+/** Announced but not focused, unlike FormError: it appears by itself, and a failed submit must still take focus. */
+function TeamsLoadError({ message }) {
+  if (!message) return null;
+  return <p role="alert" className="break-words rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger">{message}</p>;
+}
+
+/** The courses and bundles that can be given. `reload` asks again; a list already shown is kept if that fails. */
+function useTrainingOptions() {
+  const [options, setOptions] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const reload = useCallback(async () => {
+    try {
+      const fresh = await api('/assignments/options');
+      setOptions(fresh);
+      return fresh;
+    } catch {
+      setFailed(true);
+      return null;
+    }
+  }, []);
+  useEffect(() => { reload(); }, [reload]);
+  return { options, failed: failed && !options, reload };
+}
+
+const TRAINING_KINDS = [
+  { key: 'courses', legend: 'Courses', label: courseLabel, empty: 'There are no courses yet.' },
+  { key: 'bundles', legend: 'Bundles', label: bundleLabel, empty: 'There are no bundles yet.' },
+];
+
+/** Optional training given with an invitation, with one due date for all of it (FR-ADM-02). */
+function TrainingPicker({ options, failed, chosen, onChange, dueDate, onDueDate }) {
+  let content;
+  if (failed) {
+    content = (
+      <p role="status" className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+        Training could not be loaded. You can still send the invitation and give training afterwards on the Assignments screen.
+      </p>
+    );
+  } else if (!options) {
+    content = <Loading label="Loading training…" />;
+  } else {
+    content = (
+      <div className="space-y-3">
+        {TRAINING_KINDS.map(({ key, legend, label, empty }) => (
+          <fieldset key={key} className="min-w-0">
+            <legend className="mb-1 text-xs font-bold uppercase tracking-wider text-ink-soft">{legend}</legend>
+            {options[key].length === 0 ? <p className="text-ink-soft">{empty}</p> : (
+              <ul className="divide-y divide-line rounded-sm border border-line">
+                {options[key].map((item) => {
+                  const checked = chosen[key].includes(item.id);
+                  return (
+                    <li key={item.id} className="space-y-2 px-3 py-2">
+                      <label className="flex min-w-0 items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => onChange({
+                            ...chosen,
+                            [key]: e.target.checked ? [...chosen[key], item.id] : chosen[key].filter((id) => id !== item.id),
+                          })}
+                          className="mt-0.5 size-4 shrink-0"
+                        />
+                        <span className="min-w-0 break-words">{label(item)}</span>
+                      </label>
+                      {key === 'bundles' && checked && <HiddenCoursesNote bundle={item} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </fieldset>
+        ))}
+        <div>
+          <DueDateField id="invite-due" value={dueDate} onChange={onDueDate} describedBy="invite-due-hint" />
+          <p id="invite-due-hint" className="mt-1 text-xs text-ink-soft">Applies to every course and bundle chosen above.</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <fieldset className="min-w-0">
+      <legend className={labelClass}>Training (optional)</legend>
+      {content}
+    </fieldset>
+  );
+}
+
 function InviteDialog({ onClose, onInvited }) {
   const { teams, error: teamsError } = useTeams();
+  const training = useTrainingOptions();
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('learner');
   const [selection, setSelection] = useState({});
+  const [chosen, setChosen] = useState({ courses: [], bundles: [] });
+  const [dueDate, setDueDate] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -84,11 +171,31 @@ function InviteDialog({ onClose, onInvited }) {
     event.preventDefault();
     setBusy(true);
     setError('');
+    const withTraining = chosen.courses.length + chosen.bundles.length > 0;
     try {
-      await api('/users', { method: 'POST', body: { email, role, teams: toTeamList(selection, role) } });
+      await api('/users', {
+        method: 'POST',
+        body: {
+          email, role, teams: toTeamList(selection, role),
+          ...(withTraining && { courseIds: chosen.courses, bundleIds: chosen.bundles, dueDate: dueDate || null }),
+        },
+      });
       onInvited(email);
     } catch (err) {
-      setError(err.message);
+      // A chosen course or bundle may have gone since the list was read. Drop it, or every retry is refused too, and
+      // say so: sending again would give less than was chosen.
+      let unticked = false;
+      if (err.status === 400 && withTraining) {
+        const fresh = await training.reload();
+        if (fresh) {
+          const stillThere = (key) => (ids) => ids.filter((id) => fresh[key].some((item) => item.id === id));
+          unticked = ['courses', 'bundles'].some((key) => stillThere(key)(chosen[key]).length < chosen[key].length);
+          setChosen((old) => ({ courses: stillThere('courses')(old.courses), bundles: stillThere('bundles')(old.bundles) }));
+        }
+      }
+      setError(unticked
+        ? `${err.message} What is no longer available has been unticked. Check what is chosen, then send the invitation again.`
+        : err.message);
       setBusy(false);
     }
   }
@@ -96,7 +203,8 @@ function InviteDialog({ onClose, onInvited }) {
   return (
     <Dialog title="Invite person" onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
-        <FormError>{error || teamsError}</FormError>
+        <FormError>{error}</FormError>
+        <TeamsLoadError message={teamsError} />
         <div>
           <label htmlFor="invite-email" className={labelClass}>Work email</label>
           <input id="invite-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="off" className={inputClass} />
@@ -112,6 +220,14 @@ function InviteDialog({ onClose, onInvited }) {
           <TeamPicker teams={teams} role={role} selection={selection} onChange={setSelection} />
           {role !== 'team_lead' && <p className="mt-1 text-xs text-ink-soft">Only people with the Team lead role can be a team's lead.</p>}
         </fieldset>
+        <TrainingPicker
+          options={training.options}
+          failed={training.failed}
+          chosen={chosen}
+          onChange={setChosen}
+          dueDate={dueDate}
+          onDueDate={setDueDate}
+        />
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onClose} className={secondaryButton}>Cancel</button>
           <button type="submit" disabled={busy} className={primaryButton}>{busy ? 'Sending…' : 'Send invitation'}</button>
@@ -146,7 +262,8 @@ function EditDialog({ person, isSelf, onClose, onSaved }) {
   return (
     <Dialog title={`Edit ${nameOf(person)}`} onClose={onClose}>
       <form onSubmit={onSubmit} className="space-y-4">
-        <FormError>{error || teamsError}</FormError>
+        <FormError>{error}</FormError>
+        <TeamsLoadError message={teamsError} />
         {isSelf ? (
           <p className="text-ink-soft">You cannot change your own role. Your role is {ROLE_WORDS[person.role]}.</p>
         ) : (

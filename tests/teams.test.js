@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { addMember, createTeam, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
+import { createCourse, createLesson } from './helpers/content.js';
 
 let t, admin, lead, learner, outsider, team;
 let adminClient, leadClient, learnerClient;
@@ -86,6 +87,59 @@ describe('FR-TEAM-01: the directory', () => {
   test('signed-out visitors get 401', async () => {
     const { default: request } = await import('supertest');
     expect((await request(t.app).get('/api/teams')).status).toBe(401);
+  });
+});
+
+describe('FR-TEAM-01: a team with training you can open is not locked', () => {
+  const q = (sql, params) => t.db.query(sql, params);
+  async function courseOf(name, { publish = true } = {}) {
+    const other = await createTeam(t.db, name);
+    const courseId = await createCourse(t.db, other.id, name);
+    const { lessonId, versionId } = await createLesson(t.db, courseId);
+    if (publish) {
+      await q("UPDATE lesson_versions SET status = 'published' WHERE id = ?", [versionId]);
+      await q('UPDATE lessons SET published_version_id = ? WHERE id = ?', [versionId, lessonId]);
+    }
+    return { teamId: other.id, courseId };
+  }
+  const assign = (userId, courseId, revokedAt = null) =>
+    q('INSERT INTO assignments (user_id, course_id, revoked_at) VALUES (?, ?, ?)', [userId, courseId, revokedAt]);
+  async function giveBundle(userId, courseId, revokedAt = null) {
+    const { insertId } = await q("INSERT INTO bundles (name) VALUES ('Held')");
+    await q('INSERT INTO bundle_courses (bundle_id, course_id, position) VALUES (?, ?, 1)', [insertId, courseId]);
+    await q('INSERT INTO user_bundles (user_id, bundle_id, revoked_at) VALUES (?, ?, ?)', [userId, insertId, revokedAt]);
+  }
+  const lockedFor = async (client, teamId) => find(await client.get('/api/teams'), teamId).locked;
+
+  test('held directly or through a bundle: open, and still not a member', async () => {
+    const direct = await courseOf('Held directly');
+    const bundled = await courseOf('Held in a bundle');
+    expect(await lockedFor(leadClient, direct.teamId)).toBe(true);
+    await assign(lead.id, direct.courseId);
+    await giveBundle(lead.id, bundled.courseId);
+    const res = await leadClient.get('/api/teams');
+    for (const { teamId } of [direct, bundled]) expect(find(res, teamId)).toMatchObject({ locked: false, isMember: false });
+  });
+
+  test('a removed holding, a course with nothing published and an archived course open nothing', async () => {
+    const revoked = await courseOf('Removed again');
+    const revokedBundle = await courseOf('Bundle removed again');
+    const unpublished = await courseOf('Nothing published', { publish: false });
+    const archived = await courseOf('Archived course');
+    await assign(lead.id, revoked.courseId, new Date());
+    await giveBundle(lead.id, revokedBundle.courseId, new Date());
+    await assign(lead.id, unpublished.courseId);
+    await assign(lead.id, archived.courseId);
+    await q("UPDATE courses SET status = 'archived' WHERE id = ?", [archived.courseId]);
+    for (const { teamId } of [revoked, revokedBundle, unpublished, archived]) expect(await lockedFor(leadClient, teamId)).toBe(true);
+  });
+
+  test('a learner who holds another team\'s course is still sent only their own teams', async () => {
+    const held = await courseOf('Not their team');
+    await assign(learner.id, held.courseId);
+    const res = await learnerClient.get('/api/teams');
+    expect(res.body.teams.map((x) => x.id)).toEqual([team.id]);
+    expect(res.text).not.toContain('Not their team');
   });
 });
 

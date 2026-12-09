@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
+import { LEADS, withHandover } from '../services/handover.js';
+import { openTeamIds } from '../services/learning.js';
 import { isTeamLocked } from '../services/permissions.js';
 import { cleanName, toId } from '../validate.js';
 
@@ -10,9 +12,10 @@ const placeholders = (items) => items.map(() => '?').join(',');
 async function listTeams(db, viewer) {
   const teams = await db.query('SELECT id, name, description, colour FROM teams ORDER BY name');
   const people = await db.query(
-    `SELECT tm.team_id, tm.is_lead, u.id AS user_id, u.name, u.status FROM team_members tm
+    `SELECT tm.team_id, (${LEADS}) AS is_lead, u.id AS user_id, u.name, u.status FROM team_members tm
      JOIN users u ON u.id = tm.user_id WHERE u.status IN ('active', 'invited')`,
   );
+  const openTeams = await openTeamIds(db, viewer);
   const all = teams.map((team) => {
     const onTeam = people.filter((p) => p.team_id === team.id);
     const members = onTeam.filter((p) => p.status === 'active');
@@ -28,11 +31,24 @@ async function listTeams(db, viewer) {
       leads: leads.map((l) => ({ id: l.user_id, name: l.name })),
       invitedLeads,
       isMember,
-      locked: isTeamLocked(viewer, isMember),
+      locked: isTeamLocked(viewer, isMember) && !openTeams.has(team.id),
     };
   });
   // A learner is told about their own teams only (developer decision, 4 December).
   return viewer.role === 'learner' ? all.filter((team) => team.isMember) : all;
+}
+
+/** Why these people cannot be this team's members as listed, or null. */
+async function checkMembers(db, members) {
+  if (!members.length) return null;
+  const users = await db.query(
+    `SELECT id, role FROM users WHERE status <> 'deactivated' AND id IN (${placeholders(members)})`,
+    members.map((m) => m.userId),
+  );
+  if (users.length !== members.length) return 'One of the people does not exist or is deactivated.';
+  const roleOf = new Map(users.map((u) => [u.id, u.role]));
+  if (members.some((m) => m.isLead && roleOf.get(m.userId) !== 'team_lead')) return 'Only team leads can lead a team.';
+  return null;
 }
 
 /** Reads name, description and colour from a request body. Returns { values } or { error }. */
@@ -119,19 +135,11 @@ export function teamsRouter({ db }) {
       }
       members.push({ userId, isLead });
     }
-    if (members.length) {
-      const users = await db.query(
-        `SELECT id, role FROM users WHERE status <> 'deactivated' AND id IN (${placeholders(members)})`,
-        members.map((m) => m.userId),
-      );
-      if (users.length !== members.length) return res.status(400).json({ error: 'One of the people does not exist or is deactivated.' });
-      const roleOf = new Map(users.map((u) => [u.id, u.role]));
-      if (members.some((m) => m.isLead && roleOf.get(m.userId) !== 'team_lead')) {
-        return res.status(400).json({ error: 'Only team leads can lead a team.' });
-      }
-    }
 
-    await db.transaction(async (tx) => {
+    const error = await withHandover(db, () => [req.teamId], req.auth.user.id, async (tx) => {
+      // Checked now that it is this request's turn, so nobody is saved as they were when the request arrived.
+      const refused = await checkMembers(tx, members);
+      if (refused) return refused;
       // Deactivated people stay on the list so reactivating them restores their place.
       await tx.query(
         `DELETE tm FROM team_members tm JOIN users u ON u.id = tm.user_id
@@ -145,7 +153,9 @@ export function teamsRouter({ db }) {
         members: members.length,
         leads: members.filter((m) => m.isLead).length,
       });
+      return null;
     });
+    if (error) return res.status(400).json({ error });
     return reply(req, res, req.teamId);
   });
 

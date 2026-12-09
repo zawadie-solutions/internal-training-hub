@@ -54,7 +54,16 @@ export function versionsRouter({ db, config, video }) {
     } catch (err) { return refuse(err, res, next); }
   });
 
-  for (const [path, action] of [['submit', submitVersion], ['revert', revertVersion], ['publish', publishVersion], ['archive', archiveVersion]]) {
+  router.post('/:id/versions/:versionId/revert', loadVersion, async (req, res, next) => {
+    const given = req.body?.comment ?? '';
+    if (typeof given !== 'string' || given.trim().length > 1000) return bad(res, 'The comment can have up to 1000 characters.');
+    try {
+      await revertVersion(db, req.access, req.auth.user.id, given.trim());
+      return await respond(res, req.access.versionId);
+    } catch (err) { return refuse(err, res, next); }
+  });
+
+  for (const [path, action] of [['submit', submitVersion], ['publish', publishVersion], ['archive', archiveVersion]]) {
     router.post(`/:id/versions/:versionId/${path}`, loadVersion, async (req, res, next) => {
       try { await action(db, req.access, req.auth.user.id); return await respond(res, req.access.versionId); } catch (err) { return refuse(err, res, next); }
     });

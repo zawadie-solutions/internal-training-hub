@@ -27,9 +27,9 @@ export default function Dialog({ title, onClose, children }) {
       aria-labelledby="dialog-title"
       className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-lg border border-line bg-surface p-0 text-ink backdrop:bg-black/40"
     >
-      <div className="flex items-center justify-between border-b border-line px-6 py-4">
-        <h2 id="dialog-title" className="text-lg font-bold">{title}</h2>
-        <button type="button" onClick={onClose} aria-label="Close" className="rounded-sm p-1 hover:bg-surface-low">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-4">
+        <h2 id="dialog-title" className="min-w-0 break-words text-lg font-bold">{title}</h2>
+        <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 rounded-sm p-1 hover:bg-surface-low">
           <Icon name="close" />
         </button>
       </div>

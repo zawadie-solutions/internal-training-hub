@@ -105,10 +105,10 @@ There are three roles, and the server must enforce them on every request.
 | Create and edit courses and lessons | All teams | Own teams | No |
 | Upload videos, SOPs and screenshots | All teams | Own teams | No |
 | Review and publish lessons and questions | All teams | Own teams | No |
-| Manage bundles and assign training | Yes | No (default) | No |
+| Manage bundles and assign training | Yes | Members of own teams; own teams' bundles | No |
 | Open course content | All | Own teams and assigned | Own teams and assigned |
 | Use the AI coach | On content they can open | On content they can open | On assigned lessons |
-| See progress | Everyone | Learners on own teams' courses | Own only |
+| See progress | Everyone | Courses of own teams, and own teams' members on any course | Own only |
 | View audit log and AI usage | Yes | No | No |
 
 - A user has one role. A team lead can lead one or more teams.
@@ -148,9 +148,10 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
 | FR-TEAM-01 | Admins and leads browse all teams with lead and member count; learners see their own teams | Teams without accessible training show a locked state and no content; other teams are not sent to learners | V1 |
+| FR-TEAM-02 | When a team is left without a lead, admins are emailed and the team shows it until a lead is appointed | Courses, bundles and assignments stay with the team | V1 |
 | FR-CRS-01 | Leads create courses and ordered, optionally required, lessons for their teams | A lead cannot edit another team's course | V1 |
-| FR-ASN-01 | Admin assigns or removes courses and bundles for people, with an optional due date | Access changes on the next request; progress is kept after removal | V1 |
-| FR-ASN-02 | Bundles can be applied to all current members of a team | No duplicate assignments are created; courses added to a bundle later reach its holders | V1 |
+| FR-ASN-01 | Admin or team lead assigns or removes courses and bundles for people, with an optional due date; leads only for members of the teams they lead, and they cannot change or remove an assignment an admin made | Access changes on the next request; progress is kept after removal | V1 |
+| FR-ASN-02 | Bundles can be applied to all current members of a team, by an admin (any team) or a team lead (a team they lead, with a company-wide bundle or one of their own teams' bundles) | No duplicate assignments are created; courses added to a bundle later reach its holders | V1 |
 
 ### Content
 
@@ -162,16 +163,17 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | FR-DOC-03 | System extracts SOP text and the video transcript in the background | Lead sees the status and result; failures show a retry button. Scanned PDFs with no text are flagged | V1 |
 | FR-PUB-01 | Lesson versions move through Draft, In review, Published, Archived | Learners never see unpublished lesson versions; editing a published lesson creates a new draft | V1 |
 | FR-PUB-02 | Publishing needs a ready video (if present), checked transcript, and a title | Publisher and time are recorded | V1 |
+| FR-PUB-04 | A reviewer can return a version to draft with a comment, and reviewers are emailed when a version is submitted | Leads and admins see the comment on the draft until it is resubmitted; learners never do. Active admins and the team's leads are emailed, not the submitter | V1 |
 
 ### Learning and progress
 
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
-| FR-LRN-01 | Lesson page shows player, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
+| FR-LRN-01 | Lesson page shows player, a button that opens the video's transcript, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
 | FR-PRG-01 | Track unique video segments watched, not only the furthest point | Skipping to the end does not complete the lesson | V1 |
-| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists | V1, V2 |
+| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A course SOP marked as read counts for every lesson of the course; a replaced SOP must be read again; completed lessons stay completed. A lesson with nothing to watch or read shows as complete, but this is not saved. | V1, V2 |
 | FR-PRG-03 | Course progress is completed required lessons divided by required lessons | Same figure on every screen | V1 |
-| FR-PRG-04 | Dashboards show progress to admins (everyone), leads (own courses) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
+| FR-PRG-04 | Dashboards show progress to admins (everyone), team leads (courses of their teams, and their members on any course) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
 
 ### AI coach
 
@@ -201,13 +203,14 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 | Screen | Route | Who | Contents | Phase |
 | --- | --- | --- | --- | --- |
 | Login, invite, reset | `/login`, `/invite`, `/reset` | All | Account forms | V1 |
-| Dashboard | `/` | All | Assigned work, due dates, resume last lesson | V1 |
+| Dashboard | `/` | All | Assigned work, due dates, resume last lesson (or the next one once it is finished); admins and leads also see progress totals, average progress per team and the five most overdue | V1 |
 | My Courses | `/courses` | All | Assigned courses with progress | V1 |
 | Teams | `/teams` | All | Cards: team, lead, members, progress, "Access Learning Portal" button | V1 |
 | Learning page | `/lessons/:id` | Permitted users | Video player and lesson list; materials tabs; coach panel in V2 | V1, V2 |
 | Media Hub | `/manage` | Lead, admin | Courses, lessons, uploads, processing status, review and publish | V1 |
+| Assignments | `/assignments` | Lead, admin | Assign training, bundles | V1 |
 | Analytics | `/progress` | Lead, admin | Progress by person, team and course | V1 |
-| People | `/settings/people` | Admin | Invites, roles, teams, assignments, bundles | V1 |
+| People | `/settings/people` | Admin | Invites, roles, teams | V1 |
 | Process library and search | `/processes` | All | Accessible SOPs and search | V3 |
 | AI helper | `/helper` | All | Questions across assigned courses | V3 |
 
@@ -354,12 +357,14 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `transcript_segments` | video\_id, start\_ms, end\_ms, text | V1 |
 | `materials` | lesson\_version\_id or course\_id, type (sop, screenshot), stored\_name, original\_name, mime, size, caption, position, status, ai\_description, description\_approved\_at | V1 |
 | `material_chunks` | material\_id, position, heading\_or\_page, text (full-text index) | V1 |
-| `bundles`, `bundle_courses` | name; bundle\_id, course\_id | V1 |
-| `assignments` | user\_id, course\_id, due\_date, assigned\_by, revoked\_at (direct assignments) | V1 |
-| `video_progress` | user\_id, video\_id, watched\_ranges (JSON), last\_position, percent | V1 |
-| `lesson_progress` | user\_id, lesson\_version\_id, sops\_read\_at, quiz\_score, completed\_at | V1 |
+| `bundles`, `bundle_courses` | name, team\_id (empty for a company-wide bundle); bundle\_id, course\_id | V1 |
+| `assignments` | user\_id, course\_id, due\_date, by\_admin, assigned\_by, revoked\_at (direct assignments) | V1 |
+| `video_progress` | user\_id, mux\_asset\_id, watched\_ranges (JSON), last\_position, percent, reported\_at | V1 |
+| `material_reads` | user\_id, stored\_name, read\_at | V1 |
+| `lesson_progress` | user\_id, lesson\_id, lesson\_version\_id, quiz\_score (V2), completed\_at | V1 |
 | `jobs` | type, payload, status, attempts, run\_after, locked\_at, locked\_by, last\_error | V1 |
 | `webhook_events` | provider, event\_id (unique), received\_at | V1 |
+| `review_notes` | lesson\_version\_id (unique), comment, created\_by, created\_at | V1 |
 | `audit_log` | actor\_id, action, target\_type, target\_id, details | V1 |
 | `questions` | lesson\_version\_id, video\_seconds, text, expected\_answer, source\_ids, status, approved\_by | V2 |
 | `question_attempts` | question\_id, user\_id, answer, verdict, feedback | V2 |
@@ -367,7 +372,8 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `escalations` | user\_id, lesson\_version\_id, question, reply, status, type (uncovered, conflict) | V2 |
 | `ai_usage` | user\_id, task, model, input\_tokens, output\_tokens, latency\_ms, status | V2 |
 | `notifications`, `feedback` | recipient or author, lesson, type, status | V3 |
-| user\_bundles | user\_id, bundle\_id, due\_date, assigned\_by, revoked\_at | V1 |
+| user\_bundles | user\_id, bundle\_id, due\_date, by\_admin, assigned\_by, revoked\_at | V1 |
+| app\_locks | name (rows that are only locked, so that some changes take turns) | V1 |
 | rate\_limits | limit\_key, window\_start, request\_count | V1 |
 
 - Completion belongs to a lesson version. Publishing a new version does not remove an earlier completion in V1; the lesson counts as complete if any version was completed.
@@ -389,9 +395,9 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | `/api/videos` | create upload, status, delete, edit transcript | Lead, admin |
 | `/api/materials` | upload, download, caption, approve, delete | Download by permission; changes by lead, admin |
 | `/api/lessons/:id/playback` | signed playback tokens | By permission |
-| `/api/learn` | courses, course, lesson, playback, download | Signed in, content the person may open |
+| `/api/learn` | courses, course, lesson, transcript, playback, download | Signed in, content the person may open |
 | `/api/progress` | save watched ranges, mark SOP read, reports, CSV | By permission |
-| `/api/assignments`, `/api/bundles` | manage | Admin |
+| `/api/assignments`, `/api/bundles` | manage | Admin; leads for their teams |
 | `/api/coach` (V2) | questions, ask, answer checkpoint, escalate, reply | By permission |
 | `/api/webhooks/mux` | receive events | Signature check, no session |
 | `/api/health` | app and database status, no sensitive detail | Public |
@@ -445,7 +451,7 @@ Training material is confidential, so access is denied unless a rule allows it.
 - Before launch, the company must approve sending training material to Mux and OpenAI.
 - No customer data or personal data in videos, SOPs or screenshots. Remind uploaders at each upload.
 - By default OpenAI [does not train on API data](https://developers.openai.com/api/docs/guides/your-data); abuse-monitoring logs may be kept for up to 30 days. `store: false` does not remove those logs.
-- Tell learners that leads can see their progress, quiz results and escalated questions. Coach chat history is visible only to its author.
+- Leads can see learners' progress, quiz results and escalated questions. The app shows learners no notice of this (developer decision, 8 December 2026). Coach chat history is visible only to its author.
 
 ### Quality targets (proposed)
 
@@ -473,6 +479,7 @@ SMTP_PASSWORD=       MAIL_FROM=
 UPLOAD_DIR=          # absolute, non-public, outside the build folder
 MUX_TOKEN_ID=        MUX_TOKEN_SECRET=    MUX_WEBHOOK_SECRET=
 MUX_SIGNING_KEY_ID=  MUX_SIGNING_PRIVATE_KEY=   MUX_TEST_ASSETS=
+WATCH_THRESHOLD_PERCENT=90
 AI_ENABLED=false
 OPENAI_API_KEY=      OPENAI_MODEL=gpt-6-luna    OPENAI_MODEL_AUTHORING=
 AI_DAILY_USER_LIMIT=50    AI_MONTHLY_BUDGET_USD=
@@ -531,7 +538,7 @@ The build can start now using the defaults below; confirm them with the project 
 
 | Decision | Default until confirmed | Needed by |
 | --- | --- | --- |
-| Can team leads assign training? | No, admins only | M4 |
+| Can team leads assign training? | Yes (developer decision, 7 December 2026) | M4 |
 | Company Google or Microsoft sign-in? | Email and password; single sign-on can be added later | M2 |
 | Restrict invites to a company email domain? | Optional `ALLOWED_EMAIL_DOMAINS` setting, empty by default | M2 |
 | Must a second person review lessons? | No, a team lead may review and publish their own | M3 |

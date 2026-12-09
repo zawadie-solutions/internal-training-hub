@@ -4,6 +4,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { consumeToken } from '../server/services/tokens.js';
 import { addMember, createTeam, createUser, queuedEmails, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
+import { createCourse, createLesson } from './helpers/content.js';
+import { race } from './helpers/race.js';
 
 let t, admin, adminClient;
 beforeAll(async () => {
@@ -222,4 +224,170 @@ describe('FR-ADM-01: non-admins learn nothing', () => {
     expect((await learnerClient.get('/api/users')).status).toBe(403);
     expect((await request(t.app).get('/api/users')).status).toBe(401);
   });
+});
+
+describe('FR-ADM-02: training chosen while inviting', () => {
+  const q = (sql, params) => t.db.query(sql, params);
+  let team;
+  beforeAll(async () => { team = await createTeam(t.db); });
+
+  async function publishedCourse(title) {
+    const id = await createCourse(t.db, team.id, title);
+    const { lessonId, versionId } = await createLesson(t.db, id);
+    await q("UPDATE lesson_versions SET status = 'published' WHERE id = ?", [versionId]);
+    await q('UPDATE lessons SET published_version_id = ? WHERE id = ?', [versionId, lessonId]);
+    return id;
+  }
+  async function bundleOf(courseIds, name = 'Starter') {
+    const { insertId } = await q('INSERT INTO bundles (name) VALUES (?)', [name]);
+    for (const [index, courseId] of courseIds.entries()) {
+      await q('INSERT INTO bundle_courses (bundle_id, course_id, position) VALUES (?, ?, ?)', [insertId, courseId, index + 1]);
+    }
+    return insertId;
+  }
+  const holdings = async (table, column, userId) => q(
+    `SELECT ${column} AS target, DATE_FORMAT(due_date, '%Y-%m-%d') AS due, by_admin, assigned_by, revoked_at FROM ${table} WHERE user_id = ? ORDER BY ${column}`,
+    [userId]);
+  /** Everything an invite writes, so that a refused one can be shown to have written nothing. */
+  async function written() {
+    const [row] = await q(`SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM jobs) AS jobs,
+      (SELECT COUNT(*) FROM auth_tokens) AS tokens, (SELECT COUNT(*) FROM assignments) AS courses,
+      (SELECT COUNT(*) FROM user_bundles) AS bundles, (SELECT COUNT(*) FROM audit_log) AS audits`);
+    return row;
+  }
+
+  test('creates the holdings as an administrator\'s, with the due date, and audits each', async () => {
+    const first = await publishedCourse('First');
+    const second = await publishedCourse('Second');
+    const bundle = await bundleOf([second]);
+    const res = await adminClient.post('/api/users', { email: 'trained@example.com', courseIds: [first, second], bundleIds: [bundle], dueDate: '2027-03-01' });
+    expect(res.status).toBe(201);
+    const { id } = res.body.user;
+    const given = { due: '2027-03-01', by_admin: 1, assigned_by: admin.id, revoked_at: null };
+    expect(await holdings('assignments', 'course_id', id)).toEqual([{ target: first, ...given }, { target: second, ...given }]);
+    expect(await holdings('user_bundles', 'bundle_id', id)).toEqual([{ target: bundle, ...given }]);
+    const entries = (await audits('assignment.set')).filter((e) => e.target_id === id);
+    expect(entries.map((e) => e.actor_id)).toEqual([admin.id, admin.id, admin.id]);
+    expect(entries.map((e) => JSON.parse(e.details))).toEqual(expect.arrayContaining([
+      { courseId: first, dueDate: '2027-03-01' }, { courseId: second, dueDate: '2027-03-01' }, { bundleId: bundle, dueDate: '2027-03-01' },
+    ]));
+  });
+
+  test('the training is there at first sign-in', async () => {
+    const direct = await publishedCourse('Direct');
+    const bundled = await publishedCourse('Bundled');
+    await publishedCourse('Not chosen');
+    const bundle = await bundleOf([bundled]);
+    const res = await adminClient.post('/api/users', { email: 'firstday@example.com', courseIds: [direct], bundleIds: [bundle], dueDate: '2027-03-01' });
+    expect(res.status).toBe(201);
+    const [{ token }] = (await queuedEmails(t.db)).filter((e) => e.userId === res.body.user.id);
+    const password = 'a-long-new-password';
+    expect((await request(t.app).post('/api/auth/accept-invite').send({ token, name: 'First Day', password })).status).toBe(204);
+    const person = await signedIn(t.app, 'firstday@example.com', password);
+    const listed = (await person.get('/api/learn/courses')).body.courses;
+    expect(listed.map((c) => c.id).sort((a, b) => a - b)).toEqual([direct, bundled]);
+    expect(listed.map((c) => c.dueDate)).toEqual(['2027-03-01', '2027-03-01']);
+  });
+
+  test('needs no due date, and empty or null lists give nothing', async () => {
+    const course = await publishedCourse('Undated');
+    const dated = await adminClient.post('/api/users', { email: 'undated@example.com', courseIds: [course] });
+    expect(dated.status).toBe(201);
+    expect(await holdings('assignments', 'course_id', dated.body.user.id)).toMatchObject([{ target: course, due: null }]);
+    const none = await adminClient.post('/api/users', { email: 'nothing@example.com', courseIds: [], bundleIds: null, dueDate: '' });
+    expect(none.status).toBe(201);
+    expect(await holdings('assignments', 'course_id', none.body.user.id)).toEqual([]);
+  });
+
+  test('anything unknown, archived or malformed answers 400 and makes no account, email or holding', async () => {
+    const course = await publishedCourse('Good');
+    const archived = await publishedCourse('Old');
+    await q("UPDATE courses SET status = 'archived' WHERE id = ?", [archived]);
+    const bundle = await bundleOf([course]);
+    const before = await written();
+    const refused = [
+      { courseIds: [course, 999999] }, { courseIds: [course, archived] }, { courseIds: [course], bundleIds: [bundle, 999999] },
+      { courseIds: [course], dueDate: '2027-02-30' }, { courseIds: [course], dueDate: 'tomorrow' }, { dueDate: 20270101 },
+      { courseIds: course }, { bundleIds: 'all' }, { courseIds: ['abc'] }, { bundleIds: [0] },
+      { courseIds: [course, course] }, { bundleIds: [bundle, bundle] },
+    ];
+    for (const body of refused) {
+      await q('DELETE FROM rate_limits');
+      const res = await adminClient.post('/api/users', { email: 'refused@example.com', ...body });
+      expect({ body, status: res.status }).toEqual({ body, status: 400 });
+      expect(res.body.error).toBeTruthy();
+    }
+    expect(await written()).toEqual(before);
+  });
+
+  test('an email that already has an account is given nothing', async () => {
+    const course = await publishedCourse('Taken');
+    const existing = await createUser(t.db, { email: 'has-account@example.com' });
+    const before = await written();
+    const res = await adminClient.post('/api/users', { email: existing.email, courseIds: [course], bundleIds: [await bundleOf([course])] });
+    expect(res.status).toBe(409);
+    expect(await written()).toEqual(before);
+  });
+
+  test('team leads and learners get 403, and a signed-out visitor 401', async () => {
+    const course = await publishedCourse('Not theirs to give');
+    const lead = await createUser(t.db, { role: 'team_lead' });
+    await addMember(t.db, team.id, lead.id, true);
+    const clients = [await signedIn(t.app, lead.email), await signedIn(t.app, (await createUser(t.db)).email)];
+    const before = await written();
+    const body = { email: 'by-another@example.com', courseIds: [course] };
+    for (const client of clients) expect((await client.post('/api/users', body)).status).toBe(403);
+    expect((await request(t.app).post('/api/users').send(body)).status).toBe(401);
+    expect(await written()).toEqual(before);
+  });
+
+  test('a course or bundle deleted after it was checked answers 400 and leaves no half-made invite', async () => {
+    for (const kind of ['bundles', 'courses']) {
+      const course = await publishedCourse(`Vanishing ${kind}`);
+      const bundle = await bundleOf([await publishedCourse('Stays')]);
+      const id = kind === 'bundles' ? bundle : course;
+      const before = await written();
+      let answered = false;
+      const send = () => adminClient.post('/api/users', { email: `vanishing-${kind}@example.com`, courseIds: [course], bundleIds: [bundle] })
+        .then((res) => { answered = true; return res; });
+      // Deleted but not yet committed: the invite's checks still see it, and its locking read waits.
+      const [res] = await race(t.dbConfig, [[`DELETE FROM ${kind} WHERE id = ?`, [id]]], [send],
+        { whileWaiting: () => expect(answered).toBe(false) });
+      expect(res.status).toBe(400);
+      expect(await written()).toEqual(before);
+    }
+  });
+
+  // Giving, applying and editing lock the bundle or course first and the acting person's row second. Saving the
+  // invite share-locks that row too (assigned_by, audit), so the invite must not touch it before it has the others.
+  test('waits for a bundle or course another request holds without holding the admin\'s row', async () => {
+    const course = await publishedCourse('Busy');
+    const bundle = await bundleOf([course]);
+    for (const [table, id, body] of [['bundles', bundle, { bundleIds: [bundle] }], ['courses', course, { courseIds: [course] }]]) {
+      const [res] = await race(t.dbConfig, [[`SELECT id FROM ${table} WHERE id = ? FOR UPDATE`, [id]]],
+        [() => adminClient.post('/api/users', { email: `busy-${table}@example.com`, ...body })],
+        // NOWAIT fails at once if the waiting invite holds the admin's row.
+        { whileWaiting: (gate) => gate.execute('SELECT id FROM users WHERE id = ? FOR UPDATE NOWAIT', [admin.id]) });
+      expect(res.status).toBe(201);
+    }
+  });
+
+  // Keep this test last in the file. It is the heaviest, and a test that times out keeps running: nothing may be
+  // counting rows after it.
+  test('takes up to 100 of each and refuses more', async () => {
+    const names = Array.from({ length: 101 }, (_, i) => `Many ${i}`);
+    await q(`INSERT INTO courses (team_id, title) VALUES ${names.map(() => '(?, ?)').join(', ')}`, names.flatMap((name) => [team.id, name]));
+    await q(`INSERT INTO bundles (name) VALUES ${names.map(() => '(?)').join(', ')}`, names);
+    const courses = (await q("SELECT id FROM courses WHERE title LIKE 'Many %' ORDER BY id")).map((row) => row.id);
+    const bundles = (await q("SELECT id FROM bundles WHERE name LIKE 'Many %' ORDER BY id")).map((row) => row.id);
+    expect([courses.length, bundles.length]).toEqual([101, 101]);
+    const before = await written();
+    expect((await adminClient.post('/api/users', { email: 'many@example.com', courseIds: courses })).status).toBe(400);
+    expect((await adminClient.post('/api/users', { email: 'many@example.com', bundleIds: bundles })).status).toBe(400);
+    expect(await written()).toEqual(before);
+    const res = await adminClient.post('/api/users', { email: 'many@example.com', courseIds: courses.slice(1), bundleIds: bundles.slice(1) });
+    expect(res.status).toBe(201);
+    expect(await holdings('assignments', 'course_id', res.body.user.id)).toHaveLength(100);
+    expect(await holdings('user_bundles', 'bundle_id', res.body.user.id)).toHaveLength(100);
+  }, 60_000);
 });

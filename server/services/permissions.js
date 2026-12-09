@@ -1,4 +1,7 @@
-/** A team's training is open to admins and to the team's members (decision S5, S6). */
+/**
+ * Membership alone: a team's training is open to admins and to the team's members (decision S5, S6). The Teams screen
+ * also unlocks a team for someone who can open one of its courses through a holding (openTeamIds in learning.js).
+ */
 export const isTeamLocked = (user, isMemberOfTeam) => !(user.role === 'admin' || isMemberOfTeam);
 
 const RESOURCE_SQL = {
@@ -18,6 +21,16 @@ const RESOURCE_SQL = {
 export async function leadsTeam(db, userId, teamId) {
   const rows = await db.query('SELECT 1 FROM team_members WHERE user_id = ? AND team_id = ? AND is_lead = 1 LIMIT 1', [userId, teamId]);
   return rows.length > 0;
+}
+
+/** The active people who may review a version of this team's lesson: admins and the team's leads, except one person. */
+export async function reviewerIds(db, teamId, exceptUserId) {
+  const rows = await db.query(
+    `SELECT u.id FROM users u WHERE u.status = 'active' AND u.id <> ?
+       AND (u.role = 'admin' OR (u.role = 'team_lead'
+         AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = u.id AND tm.team_id = ? AND tm.is_lead = 1)))
+     ORDER BY u.id`, [exceptUserId, teamId]);
+  return rows.map((row) => row.id);
 }
 
 /** The teams whose content this person may create and change (spec section 4: admin all, lead own teams). */

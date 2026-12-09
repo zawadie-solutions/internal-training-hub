@@ -12,11 +12,14 @@ export class ApiError extends Error {
   }
 }
 
-/** JSON in, JSON out. Throws ApiError with a message that is safe to show. */
-export function api(path, { method = 'GET', body } = {}) {
+/**
+ * JSON in, JSON out. Throws ApiError with a message that is safe to show.
+ * `keepalive` lets a request finish after the page has closed.
+ */
+export function api(path, { method = 'GET', body, keepalive } = {}) {
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  return request(path, method, headers, body === undefined ? undefined : JSON.stringify(body));
+  return request(path, method, headers, body === undefined ? undefined : JSON.stringify(body), keepalive);
 }
 
 /**
@@ -27,12 +30,12 @@ export function upload(path, formData, { method = 'POST' } = {}) {
   return request(path, method, {}, formData);
 }
 
-async function request(path, method, headers, body) {
+async function request(path, method, headers, body, keepalive) {
   if (method !== 'GET' && csrfToken) headers['X-CSRF-Token'] = csrfToken;
 
   let res;
   try {
-    res = await fetch(`/api${path}`, { method, headers, credentials: 'same-origin', body });
+    res = await fetch(`/api${path}`, { method, headers, credentials: 'same-origin', body, keepalive });
   } catch {
     throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
   }

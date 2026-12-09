@@ -3,7 +3,7 @@ import { api } from '../../api.js';
 import Icon from '../Icon.jsx';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import { formatWhen } from './format.js';
-import { primaryButton, secondaryButton, smallDangerButton } from '../ui.js';
+import { inputClass, labelClass, primaryButton, secondaryButton, smallDangerButton } from '../ui.js';
 
 const OPEN = ['draft', 'in_review'];
 const WORDS = { draft: 'Draft', in_review: 'In review', published: 'Published', archived: 'Archived' };
@@ -33,7 +33,8 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [failedProblems, setFailedProblems] = useState([]);
-  const [dialog, setDialog] = useState(null); // 'archive' | 'delete'
+  const [dialog, setDialog] = useState(null); // 'archive' | 'delete' | 'return'
+  const [comment, setComment] = useState('');
   const heading = useRef(null);
 
   const open = lesson.versions.find((v) => OPEN.includes(v.status));
@@ -92,6 +93,16 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
     await onChanged();
   }
 
+  async function returnToDraft() {
+    moveFocus.current = true;
+    try {
+      await api(`/lessons/${lesson.id}/versions/${version.id}/revert`, { method: 'POST', body: { comment } });
+    } catch (err) { moveFocus.current = false; throw err; }
+    setDialog(null);
+    setComment('');
+    await onChanged();
+  }
+
   const who = version.publishedAt
     ? `${version.status === 'archived' ? 'Was published' : 'Published'} by ${version.publishedBy ?? 'a former team member'} on ${formatWhen(version.publishedAt)}`
     : null;
@@ -126,6 +137,14 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
       <div className="mt-4 space-y-4">
         {version.status === 'draft' && (
           <>
+            {version.reviewNote && (
+              <div className="rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+                <p className="font-semibold text-amber-900">
+                  Returned by {version.reviewNote.by ?? 'a former team member'} on {formatWhen(version.reviewNote.at)} with this comment:
+                </p>
+                <p className="mt-1 whitespace-pre-line break-words">{version.reviewNote.comment}</p>
+              </div>
+            )}
             {hasProblems ? <Problems problems={version.problems} /> : (
               <p className="flex items-center gap-2 font-semibold text-success"><Icon name="check_circle" />Ready to publish.</p>
             )}
@@ -153,8 +172,8 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
               <button type="button" onClick={() => transition('publish', 'publish')} disabled={!!busy || hasProblems} aria-describedby={hasProblems ? 'publish-problems' : undefined} className={primaryButton}>
                 <Icon name="publish" />{busy === 'publish' ? 'Publishing…' : 'Publish'}
               </button>
-              <button type="button" onClick={() => transition('revert', 'revert')} disabled={!!busy} className={secondaryButton}>
-                <Icon name="undo" />{busy === 'revert' ? 'Returning…' : 'Return to draft'}
+              <button type="button" onClick={() => setDialog('return')} disabled={!!busy} className={secondaryButton}>
+                <Icon name="undo" />Return to draft
               </button>
             </div>
           </>
@@ -187,6 +206,14 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
         )}
       </div>
 
+      {dialog === 'return' && (
+        <ConfirmDialog title="Return to draft?" confirmLabel="Return to draft" busyLabel="Returning…" danger={false} onConfirm={returnToDraft} onClose={() => setDialog(null)}>
+          <p>The lesson goes back to draft so it can be changed.</p>
+          <label htmlFor="return-comment" className={labelClass}>Comment for the author (optional)</label>
+          <textarea id="return-comment" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} rows={4} className={inputClass} />
+          <p className="text-xs text-ink-soft">Up to 1000 characters. Team leads and administrators see it on the draft until it is submitted again.</p>
+        </ConfirmDialog>
+      )}
       {dialog === 'archive' && (
         <ConfirmDialog title="Archive this version?" confirmLabel="Archive" busyLabel="Archiving…" onConfirm={archive} onClose={() => setDialog(null)}>
           <p>Archiving takes this lesson off the published list for learners.</p>

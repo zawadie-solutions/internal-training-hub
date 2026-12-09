@@ -67,6 +67,11 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
   const maxVideosText = value('MUX_MAX_VIDEOS') || '10';
   if (!/^\d+$/.test(maxVideosText)) throw new ConfigError('MUX_MAX_VIDEOS must be a whole number (0 means no limit).');
 
+  const thresholdText = value('WATCH_THRESHOLD_PERCENT') || '90';
+  if (!/^\d+$/.test(thresholdText) || Number(thresholdText) < 1 || Number(thresholdText) > 100) {
+    throw new ConfigError('WATCH_THRESHOLD_PERCENT must be a whole number from 1 to 100.');
+  }
+
   return {
     production,
     port: Number(value('PORT') || 3000),
@@ -98,5 +103,6 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     allowedOrigins: [new URL(appUrl).origin, ...(production ? [] : ['http://localhost:5173'])],
     mux,
     maxStoredVideos: Number(maxVideosText),
+    watchThresholdPercent: Number(thresholdText),
   };
 }

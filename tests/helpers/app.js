@@ -17,5 +17,5 @@ export async function createTestApp(overrides = {}, { video = fakeVideo() } = {}
   const uploadDir = overrides.uploadDir ?? await mkdtemp(path.join(os.tmpdir(), 'ith-uploads-'));
   const config = testConfig({ ...overrides, uploadDir });
   const appWith = (more = {}) => createApp({ db: scratch.db, config: testConfig({ ...overrides, uploadDir, ...more }), storage, clientDir, video });
-  return { app: appWith(), appWith, db: scratch.db, config, video, drop: scratch.drop };
+  return { app: appWith(), appWith, db: scratch.db, dbConfig: scratch.dbConfig, config, video, drop: scratch.drop };
 }

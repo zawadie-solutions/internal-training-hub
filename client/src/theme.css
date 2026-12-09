@@ -44,3 +44,20 @@ body {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
+
+/* The course progress bar. Each engine names the parts differently, and one unknown name voids a whole rule. */
+progress {
+  appearance: none;
+  border: 0;
+  background: var(--color-surface-high);
+  color: var(--color-primary);
+}
+progress::-webkit-progress-bar {
+  background: var(--color-surface-high);
+}
+progress::-webkit-progress-value {
+  background: var(--color-primary);
+}
+progress::-moz-progress-bar {
+  background: var(--color-primary);
+}

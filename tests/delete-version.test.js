@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { race } from './helpers/race.js';
 import { materialsDir } from '../server/storage.js';
 import { storedVideoCount } from '../server/services/videos.js';
 import { VideoServiceError } from '../server/video/mux.js';
@@ -221,7 +222,10 @@ describe('when Mux fails, and two deletes at once', () => {
   test('two requests sent together both succeed and only one audit entry is written', async () => {
     await addVideo(v1, { mux_asset_id: 'as_parallel' });
     await archivedAndPublished();
-    const [a, b] = await Promise.all([leadA.delete(url(v1), confirm), leadA.delete(url(v1), confirm)]);
+    // The lesson row is held until both are past the permission check and waiting for it, so they really overlap:
+    // otherwise the first can finish before the second is checked, and the second is then answered 404.
+    const send = () => leadA.delete(url(v1), confirm);
+    const [a, b] = await race(t.dbConfig, [['SELECT id FROM lessons WHERE id = ? FOR UPDATE', [lessonId]]], [send, send]);
     expect([a.status, b.status]).toEqual([204, 204]);
     expect(await exists(v1)).toBe(false);
     expect(await audits('version.delete')).toHaveLength(1);

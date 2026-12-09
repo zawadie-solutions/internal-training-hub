@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AppShell from './components/AppShell.jsx';
+import Analytics from './pages/Analytics.jsx';
+import Assignments from './pages/Assignments.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 import { NoAccess } from './components/States.jsx';
 import AcceptInvite from './pages/auth/AcceptInvite.jsx';
@@ -44,6 +46,8 @@ export default function App() {
         <Route path="manage" element={<MediaHub />} />
         <Route path="manage/courses/:courseId" element={<CoursePage />} />
         <Route path="manage/lessons/:lessonId" element={<LessonEditor />} />
+        <Route path="assignments" element={<Assignments />} />
+        <Route path="progress" element={<Analytics />} />
         <Route path="settings/people" element={<People />} />
         <Route path="*" element={<NotFound />} />
       </Route>

@@ -1,6 +1,8 @@
+import { enqueue } from '../jobs.js';
 import { deleteStoredFile } from '../storage.js';
 import { materialJson } from './materialFiles.js';
 import { audit } from './audit.js';
+import { reviewerIds } from './permissions.js';
 import { lockVersionForDeletion } from './versionLock.js';
 import { DELETING_MESSAGE, markVideoDeleting, notBeingDeleted, removeMuxMedia } from './videoRemoval.js';
 import { videoJson } from './videos.js';
@@ -44,7 +46,10 @@ export async function versionDetail(db, versionId) {
   const materials = await db.query('SELECT * FROM materials WHERE lesson_version_id = ? ORDER BY type, position, id', [versionId]);
   const courseMaterials = await db.query(
     'SELECT m.* FROM materials m JOIN lessons l ON l.course_id = m.course_id WHERE l.id = ? ORDER BY m.position, m.id', [v.lesson_id]);
+  const [note] = await db.query(
+    'SELECT n.comment, n.created_at, u.name FROM review_notes n LEFT JOIN users u ON u.id = n.created_by WHERE n.lesson_version_id = ?', [versionId]);
   return {
+    reviewNote: note ? { comment: note.comment, by: note.name ?? null, at: note.created_at } : null,
     id: v.id, lessonId: v.lesson_id, versionNo: v.version_no, title: v.title, summary: v.summary, status: v.status,
     publishedAt: v.published_at ?? null, publishedBy: v.published_by ?? null,
     video: video ? videoJson(video) : null,
@@ -111,8 +116,30 @@ async function move(db, access, userId, { from, to, action, extra }) {
   });
 }
 
-export const submitVersion = (db, access, userId) => move(db, access, userId, { from: 'draft', to: 'in_review', action: 'submit' });
-export const revertVersion = (db, access, userId) => move(db, access, userId, { from: 'in_review', to: 'draft', action: 'revert' });
+const clearNote = (tx, versionId) => tx.query('DELETE FROM review_notes WHERE lesson_version_id = ?', [versionId]);
+
+/** Submitting starts a new review round: the old comment goes and everyone who may review it is emailed (FR-PUB-04). */
+export const submitVersion = (db, access, userId) => move(db, access, userId, {
+  from: 'draft', to: 'in_review', action: 'submit',
+  extra: async (tx) => {
+    await clearNote(tx, access.versionId);
+    // An email from an earlier round that has not gone out yet is replaced, so nobody is told twice.
+    await tx.query("DELETE FROM jobs WHERE type = 'send_email' AND status = 'queued' AND payload LIKE ?", [`%"kind":"review"%"versionId":${Number(access.versionId)},%`]);
+    // Queued in the same transaction, so a refused or failed submission sends nothing.
+    for (const reviewer of await reviewerIds(tx, access.teamId, userId)) {
+      await enqueue(tx, 'send_email', { kind: 'review', userId: reviewer, versionId: access.versionId, submittedBy: userId });
+    }
+  },
+});
+
+export const revertVersion = (db, access, userId, comment = '') => move(db, access, userId, {
+  from: 'in_review', to: 'draft', action: 'revert',
+  extra: async (tx) => {
+    await clearNote(tx, access.versionId);
+    if (comment) await tx.query('INSERT INTO review_notes (lesson_version_id, comment, created_by) VALUES (?, ?, ?)', [access.versionId, comment, userId]);
+    return { hasComment: Boolean(comment) };          // the text itself stays out of the audit log
+  },
+});
 
 export async function publishVersion(db, access, userId) {
   // Checked first and outside the lock so a draft answers 409 before the list of problems.

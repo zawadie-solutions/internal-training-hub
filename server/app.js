@@ -3,13 +3,16 @@ import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import { loadSession, verifyCsrf, verifyOrigin } from './middleware/auth.js';
+import { assignmentsRouter } from './routes/assignments.js';
 import { authRouter } from './routes/auth.js';
+import { bundlesRouter } from './routes/bundles.js';
 import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
 import { learnRouter } from './routes/learn.js';
 import { lessonsRouter } from './routes/lessons.js';
 import { materialsRouter } from './routes/materials.js';
 import { playbackRouter } from './routes/playback.js';
+import { progressRouter } from './routes/progress.js';
 import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
 import { versionsRouter } from './routes/versions.js';
@@ -86,6 +89,9 @@ export function createApp({ db, config, storage, clientDir, video }) {
   app.use('/api/videos', videosRouter({ db, config, video }));
   app.use('/api/materials', materialsRouter({ db, config }));
   app.use('/api/learn', learnRouter({ db, config, video }));
+  app.use('/api/progress', progressRouter({ db, config }));
+  app.use('/api/assignments', assignmentsRouter({ db }));
+  app.use('/api/bundles', bundlesRouter({ db }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {
