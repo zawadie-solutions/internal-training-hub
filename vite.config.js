@@ -7,6 +7,11 @@ import { defineConfig } from 'vite';
 
 const PDFJS = fileURLToPath(new URL('./node_modules/pdfjs-dist/', import.meta.url));
 const FOLDERS = ['cmaps', 'standard_fonts', 'wasm'];
+// Content types for the dev server (the built app is served by Express, which sets its own).
+const TYPES = {
+  '.js': 'application/javascript', '.mjs': 'application/javascript', '.wasm': 'application/wasm',
+  '.ttf': 'font/ttf', '.pfb': 'application/x-font-type1', '.bcmap': 'application/octet-stream',
+};
 
 /** pdf.js loads fonts, character maps and decoders by address: serve them from our own site (the SOP reader, FR-DOC-01). */
 function pdfjsFiles() {
@@ -24,7 +29,15 @@ function pdfjsFiles() {
         const [, folder, file] = req.url.split('?')[0].split('/');
         if (!FOLDERS.includes(folder) || !/^[\w-][\w.-]*$/.test(file ?? '')) return next();
         const full = path.join(PDFJS, folder, file);
-        return existsSync(full) ? createReadStream(full).pipe(res) : next();
+        if (!existsSync(full)) return next();
+        res.setHeader('Content-Type', TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return createReadStream(full)
+          .on('error', (err) => {
+            if (res.headersSent) res.destroy(err);
+            else next(err);
+          })
+          .pipe(res);
       });
     },
   };

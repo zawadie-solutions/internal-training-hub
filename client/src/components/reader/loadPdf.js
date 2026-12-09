@@ -12,6 +12,10 @@ export async function loadPdf(data) {
     isEvalSupported: false,
     useWasm: false,
     enableXfa: false,
+    // Images larger than this many pixels (width x height) are left out of the page rather than decoded, so one huge
+    // image cannot exhaust the browser's memory. 2^26 is about 67 million pixels: an A4 page scanned at 600 dpi
+    // (4960 x 7016, about 35 million) is drawn normally; a 1200 dpi A4 scan (about 139 million) would be left blank.
+    maxImageSize: 2 ** 26,
     cMapUrl: '/pdfjs/cmaps/',
     cMapPacked: true,
     standardFontDataUrl: '/pdfjs/standard_fonts/',

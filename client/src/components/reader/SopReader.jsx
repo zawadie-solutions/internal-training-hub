@@ -14,7 +14,10 @@ const box = 'rounded-md border border-line bg-surface p-8 text-center';
  * Printing shows a line saying it is not available instead of the document.
  */
 export default function SopReader({ src, mime, name, onEnd }) {
-  const [state, setState] = useState({ phase: 'loading' });
+  // The answer is kept with the address it is for: an answer for another address counts as loading, so an old
+  // document is never shown with a new type, and onEnd never fires for the wrong document.
+  const [answer, setAnswer] = useState({ phase: 'loading', src: null });
+  const state = answer.src === src ? answer : { phase: 'loading' };
   const [attempt, setAttempt] = useState(0);
   const region = useRef(null);
   const retryButton = useRef(null);
@@ -32,12 +35,12 @@ export default function SopReader({ src, mime, name, onEnd }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    setState({ phase: 'loading' });
+    setAnswer({ phase: 'loading', src });
     fetchBytes(src, { headers: { 'X-ITH-Reader': '1' }, signal: controller.signal })
-      .then((data) => setState({ phase: 'ok', data }))
+      .then((data) => setAnswer({ phase: 'ok', src, data }))
       .catch((err) => {
         if (err?.name === 'AbortError') return;
-        setState(err.status === 404 ? { phase: 'missing' } : { phase: 'error', message: err.message });
+        setAnswer(err.status === 404 ? { phase: 'missing', src } : { phase: 'error', src, message: err.message });
       });
     return () => controller.abort();
   }, [src, attempt]);
@@ -45,7 +48,7 @@ export default function SopReader({ src, mime, name, onEnd }) {
   // "Try again" disappears while loading: focus waits on the reader, and comes back to the button if it fails again.
   useEffect(() => {
     if (retried.current && state.phase === 'error') retryButton.current?.focus();
-  }, [state]);
+  }, [state.phase]);
   const retry = () => {
     retried.current = true;
     region.current?.focus();
@@ -74,9 +77,9 @@ export default function SopReader({ src, mime, name, onEnd }) {
       </div>
     );
   } else if (mime === 'application/pdf') {
-    body = <PdfPages data={state.data} onEnd={end} />;
+    body = <PdfPages key={src} data={state.data} onEnd={end} />;
   } else {
-    body = <TextPages data={state.data} onEnd={end} />;
+    body = <TextPages key={src} data={state.data} onEnd={end} />;
   }
 
   return (

@@ -47,7 +47,12 @@ export async function fetchBytes(url, { headers = {}, signal } = {}) {
     if (res.status === 401) onUnauthorized();
     throw new ApiError(res.status, data?.error ?? 'Something went wrong. Try again shortly.', data);
   }
-  return res.arrayBuffer();
+  try {
+    return await res.arrayBuffer();
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw new ApiError(0, 'Could not reach the server. Check your connection and try again.');
+  }
 }
 
 async function request(path, method, headers, body, keepalive) {

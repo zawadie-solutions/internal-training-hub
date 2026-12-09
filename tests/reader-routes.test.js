@@ -69,6 +69,15 @@ describe('the reader address (FR-DOC-01)', () => {
     expect((await admin.get(viewUrl(sop))).status).toBe(404);
   });
 
+  test('an admin and the lead of the course\'s team read it too, with the header', async () => {
+    for (const client of [admin, leadA]) {
+      const res = await view(client, sop);
+      expect(res.status).toBe(200);
+      expect(res.text).toBe(BYTES);
+      expect(res.headers['content-disposition']).toBe('inline');
+    }
+  });
+
   test('a person who cannot open the course gets 404, even with the header', async () => {
     for (const client of [leadB, teamless]) expect((await view(client, sop)).status).toBe(404);
   });
