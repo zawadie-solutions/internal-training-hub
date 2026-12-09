@@ -63,7 +63,7 @@ export default function SopLesson({ sops, onRead, completed, next, courseId }) {
   const nextText = next ? `Next lesson: ${next.title}.` : 'Back to the course is available.';
   // The mark is announced at once; the completion follows when the page has the new figures.
   useEffect(() => {
-    if (marked.size > 0 && completed) say(`Marked as read. Lesson completed. ${nextText}`);
+    if (marked.size > 0 && completed) say(`Marked as read. ${nextText}`);
   }, [marked.size, completed, nextText, say]);
   return (
     <div className="space-y-6">

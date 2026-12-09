@@ -14,7 +14,6 @@ export class DocumentError extends Error {
 
 export const MB = 1024 * 1024;
 export const LIMITS = { sop: 20 * MB, screenshot: 5 * MB };
-const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 export const ALLOWED = {
   sop: { pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown' },
   screenshot: { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' },
