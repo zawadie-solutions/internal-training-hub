@@ -6,13 +6,16 @@ import ProgressBar from '../components/ProgressBar.jsx';
 import RefreshProblem from '../components/RefreshProblem.jsx';
 import { ErrorState, Loading, NoAccess } from '../components/States.jsx';
 import StatusWord from '../components/StatusWord.jsx';
+import KindWord from '../components/lesson/KindWord.jsx';
 import LearnerTranscript from '../components/lesson/LearnerTranscript.jsx';
-import { ScreenshotList, SopList } from '../components/lesson/MaterialLists.jsx';
+import { ScreenshotList } from '../components/lesson/MaterialLists.jsx';
 import PlayerArea from '../components/lesson/PlayerArea.jsx';
-import { card } from '../components/ui.js';
+import SopLesson from '../components/reader/SopLesson.jsx';
+import { card, primaryButton } from '../components/ui.js';
 import { useLearnPage } from '../useLearnPage.js';
 import { useWatchReporting } from '../useWatchReporting.js';
 
+// Screenshots only: an SOP is read through the reader address and never downloaded.
 const fileHref = (id) => `/api/learn/materials/${id}/download`;
 const crumbLink = 'min-w-0 break-words font-semibold text-primary underline-offset-2 hover:underline';
 
@@ -66,6 +69,7 @@ export default function LearnLesson() {
   if (state.phase === 'error') return <ErrorState message={state.message} onRetry={reload} />;
   const { course, lessons, lesson, sops, screenshots } = state.data;
   const completed = lesson.completed || completedByVideo === lesson.id;
+  const next = lessons[lessons.findIndex((l) => l.id === lesson.id) + 1];
 
   // A report that changes a lesson's status brings the list and course progress up to date (FR-PRG-03).
   // It may be the last report of the lesson just left: refresh() then updates the page now shown.
@@ -93,16 +97,27 @@ export default function LearnLesson() {
       <p role="status" className={completed ? 'flex items-center gap-2 rounded-md bg-success-soft p-4 font-bold text-success' : 'sr-only'}>
         {completed && <><Icon name="check_circle" />Lesson completed</>}
       </p>
+      {completed && (
+        <p>
+          {next ? (
+            <Link to={`/lessons/${next.id}`} className={`${primaryButton} max-w-full break-words`}>
+              <span className="min-w-0 break-words">Next lesson: {next.title}</span><Icon name="arrow_forward" />
+            </Link>
+          ) : (
+            <Link to={`/courses/${course.id}`} className={primaryButton}>Back to the course</Link>
+          )}
+        </p>
+      )}
       {state.refreshError && (
         <RefreshProblem message={state.refreshError} onRetry={async () => { if (await refresh()) heading.current?.focus(); }} />
       )}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="min-w-0 space-y-6">
           {/* Keyed by lesson, so a player, its tokens and its record are never carried over to another lesson. */}
-          {lesson.video && <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} />}
-          {lesson.video && <LearnerTranscript key={`transcript-${lesson.id}`} path={`/learn/lessons/${lesson.id}/transcript`} />}
+          {lesson.kind !== 'sop' && lesson.video && <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} />}
+          {lesson.kind !== 'sop' && lesson.video && <LearnerTranscript key={`transcript-${lesson.id}`} path={`/learn/lessons/${lesson.id}/transcript`} />}
           {lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
-          <SopList sops={sops} href={fileHref} onRead={onRead} />
+          {lesson.kind === 'sop' && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} />}
           <ScreenshotList shots={screenshots} href={fileHref} />
         </div>
         <nav aria-labelledby="lesson-list" className={`${card} min-w-0 self-start`}>
@@ -115,6 +130,7 @@ export default function LearnLesson() {
                   className={`block break-words rounded-sm border-l-4 px-3 py-2 ${l.id === lesson.id ? 'border-primary bg-surface-high font-bold' : 'border-transparent hover:bg-surface-low'}`}>
                   {i + 1}. {l.title}
                   <span className="mt-1 flex flex-wrap items-center gap-2">
+                    <KindWord kind={l.kind} />
                     {/* The current lesson's word follows the banner even if the refresh has not arrived. */}
                     <StatusWord status={l.id === lesson.id && completed ? 'completed' : l.status} />
                     {l.id === lesson.id && <span className="text-xs font-normal text-ink-soft">You are here</span>}
