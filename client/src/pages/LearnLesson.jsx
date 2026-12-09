@@ -11,6 +11,7 @@ import NextStep from '../components/lesson/NextStep.jsx';
 import LearnerTranscript from '../components/lesson/LearnerTranscript.jsx';
 import { ScreenshotList } from '../components/lesson/MaterialLists.jsx';
 import PlayerArea from '../components/lesson/PlayerArea.jsx';
+import LessonQuiz from '../components/quiz/LessonQuiz.jsx';
 import SopLesson from '../components/reader/SopLesson.jsx';
 import { card } from '../components/ui.js';
 import { useLearnPage } from '../useLearnPage.js';
@@ -56,6 +57,8 @@ export default function LearnLesson() {
   const [completedByVideo, setCompletedByVideo] = useState(null);
   // The lesson in which a mark was saved, so that a failed refresh can say the mark is not lost.
   const [markedLesson, setMarkedLesson] = useState(null);
+  // What may have just unlocked the lesson's quiz: the best percent reported and the marks saved, for this lesson only.
+  const [live, setLive] = useState({ id: null, percent: 0, marks: 0 });
 
   // Choosing another lesson from the list moves focus to its heading; the first page load and a refresh do not.
   const heading = useRef(null);
@@ -72,6 +75,9 @@ export default function LearnLesson() {
   if (state.phase === 'error') return <ErrorState message={state.message} onRetry={reload} />;
   const { course, lessons, lesson, sops, screenshots } = state.data;
   const completed = lesson.completed || completedByVideo === lesson.id;
+  const liveNow = live.id === lesson.id ? live : { percent: 0, marks: 0 };
+  const watchedEnough = lesson.video ? Math.max(lesson.video.percent, liveNow.percent) >= lesson.video.threshold : false;
+  const unlockKey = `${watchedEnough}:${liveNow.marks}:${sops.filter((x) => x.read).length}`;
   // A lesson missing from the list has no "next": the person is offered the course instead.
   const at = lessons.findIndex((l) => l.id === lesson.id);
   const next = at < 0 ? undefined : lessons[at + 1];
@@ -80,12 +86,14 @@ export default function LearnLesson() {
   // It may be the last report of the lesson just left: refresh() then updates the page now shown.
   const onWatched = (id, result) => {
     if (result.completed) setCompletedByVideo(id);
+    setLive((old) => (old.id === id ? { ...old, percent: Math.max(old.percent, result.percent) } : { id, percent: result.percent, marks: 0 }));
     const status = lessons.find((l) => l.id === id)?.status;
     if (result.completed ? status !== 'completed' : status === 'not_started' && result.percent > 0) refresh();
   };
   const onRead = async (material) => {
     await api(`/progress/materials/${material.id}/read`, { method: 'POST' });
     setMarkedLesson(lesson.id);
+    setLive((old) => (old.id === lesson.id ? { ...old, marks: old.marks + 1 } : { id: lesson.id, percent: 0, marks: 1 }));
     refresh();
   };
 
@@ -117,6 +125,10 @@ export default function LearnLesson() {
           {lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
           {lesson.kind === 'sop' && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} completed={completed} next={next} courseId={course.id} />}
           <ScreenshotList shots={screenshots} href={fileHref} />
+          {lesson.hasQuiz && (
+            <LessonQuiz key={`quiz-${lesson.id}`} lessonId={lesson.id} unlockKey={unlockKey} next={next} courseId={course.id}
+              onPassed={() => { setCompletedByVideo(lesson.id); refresh(); }} />
+          )}
         </div>
         <nav aria-labelledby="lesson-list" className={`${card} min-w-0 self-start`}>
           <h2 id="lesson-list" className="mb-3 text-lg font-bold">Lessons</h2>
