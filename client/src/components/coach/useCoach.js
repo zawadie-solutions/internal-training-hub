@@ -1,0 +1,99 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, ApiError } from '../../api.js';
+
+/**
+ * The lesson coach's state for one lesson (C3, C4; FR-AI-04, FR-AI-05). Kept by the page, not by the panel, so that
+ * moving the panel between the columns (at 1024 px) loses nothing.
+ * state.phase: loading, hidden (the server answers 404: the coach is off for this person or the lesson cannot be
+ * opened), error (with message), ok (with coach and messages).
+ */
+export function useCoach(lessonId) {
+  const [state, setState] = useState({ phase: 'loading', lessonId });
+  const [draft, setDraft] = useState('');
+  const [asking, setAsking] = useState(false);
+  // The last ask that failed: { kind: 'limit' | 'unavailable' | 'error', message }. Cleared by the next ask.
+  const [problem, setProblem] = useState(null);
+  // What screen readers are told when an answer or a status arrives.
+  const [said, setSaid] = useState('');
+  const seq = useRef(0);
+  const shown = useRef(lessonId);
+  shown.current = lessonId;
+
+  const load = useCallback(async () => {
+    const mine = ++seq.current;
+    const id = lessonId;
+    try {
+      const data = await api(`/coach/lessons/${encodeURIComponent(id)}`);
+      if (mine === seq.current) setState({ phase: 'ok', lessonId: id, coach: data.coach, messages: data.messages });
+    } catch (err) {
+      if (mine !== seq.current) return;
+      if (err instanceof ApiError && err.status === 404) setState({ phase: 'hidden', lessonId: id });
+      else setState({ phase: 'error', lessonId: id, message: err.message });
+    }
+  }, [lessonId]);
+
+  useEffect(() => {
+    setState({ phase: 'loading', lessonId });
+    setDraft('');
+    setProblem(null);
+    setSaid('');
+    setAsking(false);
+    load();
+    return () => { seq.current += 1; };
+  }, [lessonId, load]);
+
+  const ask = useCallback(async () => {
+    if (asking || state.phase !== 'ok') return false;
+    const id = state.lessonId;
+    if (!draft.trim()) {
+      setProblem({ kind: 'error', message: 'Write a question first.' });
+      return false;
+    }
+    setAsking(true);
+    setProblem(null);
+    setSaid('Asking the coach…');
+    try {
+      const data = await api(`/coach/lessons/${encodeURIComponent(id)}/ask`, { method: 'POST', body: { question: draft } });
+      if (shown.current !== id) return false;
+      setState((old) => (old.lessonId === id && old.phase === 'ok'
+        ? { ...old, coach: { ...old.coach, remaining: data.remaining }, messages: [...old.messages, data.question, data.answer] }
+        : old));
+      setDraft('');
+      setSaid(`The coach answered: ${data.answer.text}`);
+      return true;
+    } catch (err) {
+      if (shown.current !== id) return false;
+      // The question is kept: nothing was stored.
+      if (err.status === 429) {
+        setProblem({ kind: 'limit', message: err.message });
+        setState((old) => (old.lessonId === id && old.phase === 'ok' ? { ...old, coach: { ...old.coach, remaining: 0 } } : old));
+      } else if (err.status === 503) setProblem({ kind: 'unavailable', message: err.message });
+      else if (err.status === 404) setState({ phase: 'hidden', lessonId: id });
+      else setProblem({ kind: 'error', message: err.message });
+      setSaid('');
+      return false;
+    } finally {
+      if (shown.current === id) setAsking(false);
+    }
+  }, [asking, state, draft]);
+
+  /** Sends an answer the lesson did not cover to the team lead. Resolves to an error message, or null. */
+  const escalate = useCallback(async (messageId) => {
+    const id = state.lessonId;
+    try {
+      const data = await api(`/coach/messages/${messageId}/escalate`, { method: 'POST' });
+      setState((old) => (old.lessonId === id && old.phase === 'ok'
+        ? { ...old, messages: old.messages.map((m) => (m.id === messageId ? { ...m, canEscalate: false, escalation: data.escalation } : m)) }
+        : old));
+      setSaid('Your question was sent to your team lead.');
+      return null;
+    } catch (err) {
+      // Already sent, or no longer possible: show the history as it is now.
+      if (err.status === 409 || err.status === 404) load();
+      return err.message;
+    }
+  }, [state.lessonId, load]);
+
+  const current = state.lessonId === lessonId ? state : { phase: 'loading', lessonId };
+  return { state: current, reload: load, draft, setDraft, ask, asking, problem, said, escalate };
+}

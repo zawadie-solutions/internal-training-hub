@@ -10,8 +10,11 @@ const MAX_REFRESHES = 3;
 // Mux Player's muxCode values for token problems: missing, malformed, expired, audience missing or mismatched, subject mismatch.
 const TOKEN_ERRORS = [2403201, 2412202, 2403210, 2403221, 2403222, 2403232];
 
-/** Asks `path` for signed tokens when it opens, and again if the player reports a token error. */
-export default function PlayerArea({ path, ready, title, notReadyText, startTime, events }) {
+/**
+ * Asks `path` for signed tokens when it opens, and again if the player reports a token error. `playerRef` (optional)
+ * receives the player element once it is shown.
+ */
+export default function PlayerArea({ path, ready, title, notReadyText, startTime, events, playerRef }) {
   const [state, setState] = useState({ phase: ready ? 'loading' : 'none' }); // loading | ok | notice | error | none
   const refreshes = useRef(0);
   const seq = useRef(0);
@@ -56,7 +59,7 @@ export default function PlayerArea({ path, ready, title, notReadyText, startTime
   if (state.phase !== 'ok') return null;
   return (
     <Suspense fallback={<Loading label="Loading the player…" />}>
-      <LessonPlayer playback={state.playback} title={title} startTime={stoppedAt ?? startTime} events={events}
+      <LessonPlayer playback={state.playback} title={title} startTime={stoppedAt ?? startTime} events={events} playerRef={playerRef}
         onError={onPlayerError} onPlaying={() => { refreshes.current = 0; }} />
     </Suspense>
   );

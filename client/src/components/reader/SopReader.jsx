@@ -13,9 +13,9 @@ const box = 'rounded-md border border-line bg-surface p-8 text-center';
  * are shown as plain text. `onEnd` (optional) is called once, when the end of the document has been shown.
  * `onFailed(failed)` (optional) is called with true when the document cannot be shown (missing, not loaded, or an
  * unreadable file) and with false when it is loading or shown again; never for a document that is still loading.
- * Printing shows a line saying it is not available instead of the document.
+ * Printing shows a line saying it is not available instead of the document. `anchor` (optional): see PdfPages.
  */
-export default function SopReader({ src, mime, name, onEnd, onFailed }) {
+export default function SopReader({ src, mime, name, onEnd, onFailed, anchor }) {
   // The answer is kept with the address it is for: an answer for another address counts as loading, so an old
   // document is never shown with a new type, and onEnd never fires for the wrong document.
   const [answer, setAnswer] = useState({ phase: 'loading', src: null });
@@ -87,7 +87,7 @@ export default function SopReader({ src, mime, name, onEnd, onFailed }) {
       </div>
     );
   } else if (mime === 'application/pdf') {
-    body = <PdfPages key={src} data={state.data} onEnd={end} onUnreadable={markUnreadable} />;
+    body = <PdfPages key={src} data={state.data} onEnd={end} onUnreadable={markUnreadable} anchor={anchor} />;
   } else {
     body = <TextPages key={src} data={state.data} onEnd={end} />;
   }

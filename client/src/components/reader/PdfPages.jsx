@@ -36,7 +36,7 @@ function drawScale(width, height, shownWidth, pixelRatio) {
  * comes within 600px of the screen, once per zoom level, and shrunk back (with pdf.js's page resources freed) when it
  * is far away again. The canvas is hidden from screen readers; its text is beside it.
  */
-function PdfPage({ doc, page, total, zoom, onShown }) {
+function PdfPage({ doc, page, total, zoom, onShown, anchor }) {
   const canvas = useRef(null);
   const pdfPage = useRef(null);
   const [nearRef, near] = useSeen({ rootMargin: '600px' });
@@ -92,7 +92,8 @@ function PdfPage({ doc, page, total, zoom, onShown }) {
   }, [near, zoom, drawnAt, doc, page, onShown]);
 
   return (
-    <div ref={nearRef} className="rounded-sm border border-line bg-white">
+    <div ref={nearRef} id={anchor ? `${anchor}-page-${page.number}` : undefined} tabIndex={anchor ? -1 : undefined}
+      className="scroll-mt-20 rounded-sm border border-line bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
       <h3 className="sr-only">Page {page.number} of {total}</h3>
       <canvas ref={canvas} width={PLACEHOLDER_WIDTH} height={placeholderHeight(page)} className="block h-auto w-full rounded-sm" aria-hidden="true" />
       {failed && <p className="border-t border-line p-3 text-danger" role="alert">Page {page.number} could not be shown.</p>}
@@ -104,8 +105,9 @@ function PdfPage({ doc, page, total, zoom, onShown }) {
 /**
  * The pages of a PDF, drawn by pdf.js, in the page flow (no inner vertical scroll). `onEnd` is called when the last
  * page has been drawn and the end of the document is on screen. `onUnreadable` (optional) is called when the file cannot be opened. Links inside the PDF are not clickable (R6).
+ * `anchor` (optional) gives each page the id `<anchor>-page-<number>`, so the coach's sources can go to a page.
  */
-export default function PdfPages({ data, onEnd, onUnreadable }) {
+export default function PdfPages({ data, onEnd, onUnreadable, anchor }) {
   const [state, setState] = useState({ phase: 'loading' });
   const [zoom, setZoom] = useState(0);
   const [lastShown, setLastShown] = useState(false);
@@ -192,7 +194,7 @@ export default function PdfPages({ data, onEnd, onUnreadable }) {
         aria-label={zoom > 0 ? 'Document pages, scroll sideways' : undefined}>
         <div className={`${ZOOMS[zoom].width} space-y-4`}>
           {state.pages.map((page) => (
-            <PdfPage key={page.number} doc={state.doc} page={page} total={total} zoom={zoom} onShown={onShown} />
+            <PdfPage key={page.number} doc={state.doc} page={page} total={total} zoom={zoom} onShown={onShown} anchor={anchor} />
           ))}
         </div>
       </div>

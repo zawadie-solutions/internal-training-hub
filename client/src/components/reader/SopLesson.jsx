@@ -21,8 +21,8 @@ function SopDocument({ sop, reads, completed, next, courseId }) {
   const busy = reads.saving.has(sop.id);
   const hintId = `read-hint-${sop.id}`;
   return (
-    <section aria-label={`SOP: ${sop.originalName}`} className="space-y-3">
-      <SopReader src={viewHref(sop.id)} mime={sop.mime} name={sop.originalName} onFailed={setFailed}
+    <section id={`sop-${sop.id}`} tabIndex={-1} aria-label={`SOP: ${sop.originalName}`} className="scroll-mt-20 space-y-3 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+      <SopReader src={viewHref(sop.id)} mime={sop.mime} name={sop.originalName} onFailed={setFailed} anchor={`sop-${sop.id}`}
         onEnd={() => { setEnded(true); if (!read) say('You can now mark it as read'); }} />
       <div className={`${card} space-y-3`}>
         <div className="flex flex-wrap items-center gap-3">

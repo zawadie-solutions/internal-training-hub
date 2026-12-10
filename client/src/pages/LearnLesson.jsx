@@ -11,10 +11,13 @@ import NextStep from '../components/lesson/NextStep.jsx';
 import LearnerTranscript from '../components/lesson/LearnerTranscript.jsx';
 import { ScreenshotList } from '../components/lesson/MaterialLists.jsx';
 import PlayerArea from '../components/lesson/PlayerArea.jsx';
+import CoachPanel from '../components/coach/CoachPanel.jsx';
+import { useCoach } from '../components/coach/useCoach.js';
 import LessonQuiz from '../components/quiz/LessonQuiz.jsx';
 import SopLesson from '../components/reader/SopLesson.jsx';
 import { card } from '../components/ui.js';
 import { useLearnPage } from '../useLearnPage.js';
+import { useMediaQuery } from '../useMediaQuery.js';
 import { useWatchReporting } from '../useWatchReporting.js';
 
 // Screenshots only: an SOP is read through the reader address and never downloaded.
@@ -25,7 +28,7 @@ const crumbLink = 'min-w-0 break-words font-semibold text-primary underline-offs
  * The video, recording what is watched and starting where the person stopped (FR-PRG-01, FR-LRN-01).
  * Key it by lesson: the record belongs to one lesson. `onSaved(lessonId, answer)` hears of each accepted report.
  */
-function WatchedVideo({ lesson, onSaved }) {
+function WatchedVideo({ lesson, onSaved, playerRef }) {
   const { ready, threshold } = lesson.video;
   // Where to start is decided once: a background refresh must not move a player that is in use.
   const [resumeAt] = useState(lesson.video.resumeAt);
@@ -38,7 +41,7 @@ function WatchedVideo({ lesson, onSaved }) {
 
   return (
     <div className="space-y-2">
-      <PlayerArea path={`/learn/lessons/${lesson.id}/playback`} ready={ready} title={lesson.title} startTime={resumeAt} events={events}
+      <PlayerArea path={`/learn/lessons/${lesson.id}/playback`} ready={ready} title={lesson.title} startTime={resumeAt} events={events} playerRef={playerRef}
         notReadyText="This video is not available yet. Tell your team lead if it stays like this." />
       {ready && (
         <p className="text-sm text-ink-soft">
@@ -49,10 +52,23 @@ function WatchedVideo({ lesson, onSaved }) {
   );
 }
 
-/** The published version of a lesson, with the course's lesson list beside it (FR-LRN-01, FR-PUB-01). */
+/** Brings a place on the page into view and gives it focus (the coach's sources). */
+function show(element, focus = element) {
+  element.scrollIntoView({ block: 'start' });
+  focus.focus({ preventScroll: true });
+}
+
+/**
+ * The published version of a lesson, with the course's lesson list beside it (FR-LRN-01, FR-PUB-01). Where the coach
+ * is open (C3), it takes the right column on desktop and the lesson list moves under the lesson; below 1024 px the
+ * coach comes under the video or the reader.
+ */
 export default function LearnLesson() {
   const { lessonId } = useParams();
   const [state, reload, refresh] = useLearnPage(`/learn/lessons/${encodeURIComponent(lessonId)}`);
+  const coach = useCoach(lessonId);
+  const desktop = useMediaQuery('(min-width: 1024px)');
+  const player = useRef(null);
   // The lesson a video report has just completed, so that it shows before (or without) the refresh.
   const [completedByVideo, setCompletedByVideo] = useState(null);
   // The lesson in which a mark was saved, so that a failed refresh can say the mark is not lost.
@@ -97,6 +113,78 @@ export default function LearnLesson() {
     refresh();
   };
 
+  // A source the coach cited: the video at that time, the SOP at that page, or the screenshot. False if it is not here.
+  const goTo = (link) => {
+    if (link?.type === 'video') {
+      const area = document.getElementById('lesson-video');
+      if (!area) return false;
+      if (player.current) player.current.currentTime = link.seconds;
+      show(area);
+      return true;
+    }
+    if (link?.type === 'sop') {
+      const section = document.getElementById(`sop-${link.materialId}`);
+      if (!section) return false;
+      show((link.page && document.getElementById(`sop-${link.materialId}-page-${link.page}`)) || section);
+      return true;
+    }
+    if (link?.type === 'screenshot') {
+      const shot = document.getElementById(`shot-${link.materialId}`);
+      if (!shot) return false;
+      show(shot);
+      return true;
+    }
+    return false;
+  };
+
+  const coachShown = coach.state.phase !== 'hidden' && coach.state.phase !== 'loading';
+  const coachPanel = coachShown && <CoachPanel coach={coach} onSource={goTo} sticky={desktop} />;
+  // Keyed by lesson, so a player, its tokens and its record are never carried over to another lesson.
+  const media = (
+    <>
+      {lesson.kind !== 'sop' && lesson.video && (
+        <div id="lesson-video" tabIndex={-1} className="scroll-mt-20 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} playerRef={player} />
+        </div>
+      )}
+      {lesson.kind === 'sop' && lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
+      {lesson.kind === 'sop' && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} completed={completed} next={next} courseId={course.id} />}
+    </>
+  );
+  const rest = (
+    <>
+      {lesson.kind !== 'sop' && lesson.video && <LearnerTranscript key={`transcript-${lesson.id}`} path={`/learn/lessons/${lesson.id}/transcript`} />}
+      {lesson.kind !== 'sop' && lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
+      <ScreenshotList shots={screenshots} href={fileHref} anchors />
+      {lesson.hasQuiz && (
+        <LessonQuiz key={`quiz-${lesson.id}`} lessonId={lesson.id} unlockKey={unlockKey} next={next} courseId={course.id}
+          onPassed={() => { setCompletedByVideo(lesson.id); refresh(); }} />
+      )}
+    </>
+  );
+  const lessonList = (
+    <nav aria-labelledby="lesson-list" className={`${card} min-w-0 self-start`}>
+      <h2 id="lesson-list" className="mb-3 text-lg font-bold">Lessons</h2>
+      <div className="mb-3"><ProgressBar progress={course.progress} /></div>
+      <ol className="space-y-1">
+        {lessons.map((l, i) => (
+          <li key={l.id}>
+            <Link to={`/lessons/${l.id}`} aria-current={l.id === lesson.id ? 'page' : undefined}
+              className={`block break-words rounded-sm border-l-4 px-3 py-2 ${l.id === lesson.id ? 'border-primary bg-surface-high font-bold' : 'border-transparent hover:bg-surface-low'}`}>
+              {i + 1}. {l.title}
+              <span className="mt-1 flex flex-wrap items-center gap-2">
+                <KindWord kind={l.kind} />
+                {/* The current lesson's word follows the banner even if the refresh has not arrived. */}
+                <StatusWord status={l.id === lesson.id && completed ? 'completed' : l.status} />
+                {l.id === lesson.id && <span className="text-xs font-normal text-ink-soft">You are here</span>}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+
   return (
     <div className="space-y-6">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm text-ink-soft">
@@ -117,40 +205,25 @@ export default function LearnLesson() {
       {state.refreshError && (
         <RefreshProblem message={state.refreshError} saved={markedLesson === lesson.id ? 'Your mark was saved.' : undefined} onRetry={async () => { if (await refresh()) heading.current?.focus(); }} />
       )}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
-        <div className="min-w-0 space-y-6">
-          {/* Keyed by lesson, so a player, its tokens and its record are never carried over to another lesson. */}
-          {lesson.kind !== 'sop' && lesson.video && <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} />}
-          {lesson.kind !== 'sop' && lesson.video && <LearnerTranscript key={`transcript-${lesson.id}`} path={`/learn/lessons/${lesson.id}/transcript`} />}
-          {lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
-          {lesson.kind === 'sop' && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} completed={completed} next={next} courseId={course.id} />}
-          <ScreenshotList shots={screenshots} href={fileHref} />
-          {lesson.hasQuiz && (
-            <LessonQuiz key={`quiz-${lesson.id}`} lessonId={lesson.id} unlockKey={unlockKey} next={next} courseId={course.id}
-              onPassed={() => { setCompletedByVideo(lesson.id); refresh(); }} />
-          )}
+      {coachShown ? (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <div className="min-w-0 space-y-6">
+            {media}
+            {!desktop && coachPanel}
+            {rest}
+            {lessonList}
+          </div>
+          {desktop && <div className="min-w-0">{coachPanel}</div>}
         </div>
-        <nav aria-labelledby="lesson-list" className={`${card} min-w-0 self-start`}>
-          <h2 id="lesson-list" className="mb-3 text-lg font-bold">Lessons</h2>
-          <div className="mb-3"><ProgressBar progress={course.progress} /></div>
-          <ol className="space-y-1">
-            {lessons.map((l, i) => (
-              <li key={l.id}>
-                <Link to={`/lessons/${l.id}`} aria-current={l.id === lesson.id ? 'page' : undefined}
-                  className={`block break-words rounded-sm border-l-4 px-3 py-2 ${l.id === lesson.id ? 'border-primary bg-surface-high font-bold' : 'border-transparent hover:bg-surface-low'}`}>
-                  {i + 1}. {l.title}
-                  <span className="mt-1 flex flex-wrap items-center gap-2">
-                    <KindWord kind={l.kind} />
-                    {/* The current lesson's word follows the banner even if the refresh has not arrived. */}
-                    <StatusWord status={l.id === lesson.id && completed ? 'completed' : l.status} />
-                    {l.id === lesson.id && <span className="text-xs font-normal text-ink-soft">You are here</span>}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ol>
-        </nav>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
+          <div className="min-w-0 space-y-6">
+            {media}
+            {rest}
+          </div>
+          {lessonList}
+        </div>
+      )}
     </div>
   );
 }

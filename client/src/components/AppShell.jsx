@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
+import { loadOpenQuestions, useOpenQuestions } from '../openQuestions.js';
 import { ROLE_WORDS } from '../roles.js';
 import Icon from './Icon.jsx';
 
 const GROUPS = [
   { label: 'Learn', items: [{ to: '/', label: 'Dashboard', icon: 'dashboard', end: true }, { to: '/courses', label: 'Courses', icon: 'school' }, { to: '/teams', label: 'Teams', icon: 'groups' }] },
-  { label: 'Leads and admins', roles: ['admin', 'team_lead'], items: [{ to: '/manage', label: 'Media Hub', icon: 'video_library' }, { to: '/assignments', label: 'Assignments', icon: 'assignment_ind' }, { to: '/progress', label: 'Analytics', icon: 'monitoring' }] },
+  { label: 'Leads and admins', roles: ['admin', 'team_lead'], items: [{ to: '/manage', label: 'Media Hub', icon: 'video_library' }, { to: '/assignments', label: 'Assignments', icon: 'assignment_ind' }, { to: '/progress', label: 'Analytics', icon: 'monitoring' }, { to: '/questions', label: 'Questions', icon: 'contact_support', questions: true }] },
   { label: 'Administration', roles: ['admin'], items: [{ to: '/settings/people', label: 'People', icon: 'badge' }, { to: '/settings/ai-usage', label: 'AI usage', icon: 'smart_toy' }] },
 ];
 
@@ -20,6 +21,18 @@ export default function AppShell() {
   const [open, setOpen] = useState(false);
   const menuButton = useRef(null);
   const sidebar = useRef(null);
+  const leadOrAdmin = user.role === 'admin' || user.role === 'team_lead';
+  const questions = useOpenQuestions();
+
+  // The Questions entry and its open count (C4), shown only once the server has let this person see the list.
+  // Asked again when the tab comes back into view.
+  useEffect(() => {
+    if (!leadOrAdmin) return undefined;
+    loadOpenQuestions();
+    const onVisible = () => { if (document.visibilityState === 'visible') loadOpenQuestions(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [leadOrAdmin, user.id]);
 
   function close() {
     setOpen(false);
@@ -90,11 +103,16 @@ export default function AppShell() {
             <div key={group.label} className="mt-4">
               <h2 className="px-3 pb-1 text-xs font-bold uppercase tracking-wider text-ink-soft">{group.label}</h2>
               <ul className="space-y-1">
-                {group.items.map((item) => (
+                {group.items.filter((item) => !item.questions || (leadOrAdmin && questions.allowed)).map((item) => (
                   <li key={item.to}>
                     <NavLink to={item.to} end={item.end} className={linkClass} onClick={() => { if (open) close(); }}>
                       <Icon name={item.icon} />
                       {item.label}
+                      {item.questions && questions.count > 0 && (
+                        <span className="ml-auto rounded-full border border-line bg-surface px-2 text-xs font-bold text-ink">
+                          <span className="sr-only">, </span>{questions.count}<span className="sr-only"> open</span>
+                        </span>
+                      )}
                     </NavLink>
                   </li>
                 ))}
