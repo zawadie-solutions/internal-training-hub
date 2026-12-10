@@ -17,6 +17,7 @@ const cleanDescription = (text) => text.replace(/\r\n?/g, '\n').trim();
 function Description({ material, index, canEdit, busy, onSave, onDirty }) {
   const saved = material.description ?? '';
   const [text, setText] = useState(saved);
+  const [justSaved, setJustSaved] = useState(false);
   useEffect(() => { setText(saved); }, [saved]);
   const changed = cleanDescription(text) !== saved;
   const key = `d${material.id}`;
@@ -33,13 +34,18 @@ function Description({ material, index, canEdit, busy, onSave, onDirty }) {
   return (
     <div>
       <label htmlFor={id} className={labelClass}>Description for the AI coach</label>
-      <textarea id={id} value={text} onChange={(e) => setText(e.target.value)} maxLength={DESCRIPTION_MAX} rows={3} aria-describedby={`${id}-hint`} className={inputClass} />
+      <textarea id={id} value={text} onChange={(e) => { setText(e.target.value); setJustSaved(false); }} maxLength={DESCRIPTION_MAX} rows={3} aria-describedby={`${id}-hint`} className={inputClass} />
       <p id={`${id}-hint`} className="mt-1 text-xs text-ink-soft">
         Say in words what the screenshot shows (fields, buttons, values). The coach reads this text, never the image. Learners do not see it. No customer or personal data. Up to {DESCRIPTION_MAX.toLocaleString('en-US')} characters.
       </p>
-      <button type="button" onClick={() => onSave(material, text)} disabled={!!busy || !changed} className={`mt-2 ${smallButton}`}>
-        {busy === `desc-${material.id}` ? 'Saving…' : 'Save description'}<span className="sr-only"> for screenshot {index + 1}</span>
-      </button>
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={async () => setJustSaved(await onSave(material, text))} disabled={!!busy || !changed} className={smallButton}>
+          {busy === `desc-${material.id}` ? 'Saving…' : 'Save description'}<span className="sr-only"> for screenshot {index + 1}</span>
+        </button>
+        {justSaved && !changed && (
+          <span className="flex items-center gap-1 text-sm font-semibold text-success" aria-hidden="true"><Icon name="check_circle" className="!text-base" />Saved</span>
+        )}
+      </div>
     </div>
   );
 }
@@ -184,8 +190,10 @@ function ScreenshotSection({ version, isDraft, canDescribe, onChanged, onGuard }
       await api(`/materials/${material.id}/description`, { method: 'PUT', body: { description: text } });
       setMessage('Description saved.');
       await onChanged();
+      return true;
     } catch (err) {
       setError(err.message);
+      return false;
     } finally {
       setBusy('');
     }

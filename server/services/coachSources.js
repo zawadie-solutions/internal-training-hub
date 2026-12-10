@@ -1,4 +1,3 @@
-import { toId } from '../validate.js';
 import { openLesson } from './learning.js';
 import { clock, TRANSCRIPT_BLOCK_CHARS } from './quizSources.js';
 
@@ -23,7 +22,8 @@ const pageOf = (heading) => {
 
 /** Every passage of the version, in lesson order, with its full-text score against the question. */
 async function passages(db, versionId, question) {
-  const q = String(question ?? '').slice(0, QUESTION_CHARS);
+  // Words only: InnoDB parses some operators (a lone ") even in natural language mode, and fails on them.
+  const q = String(question ?? '').slice(0, QUESTION_CHARS).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const segments = await db.query(
     `SELECT s.start_ms, s.text, MATCH(s.text) AGAINST(? IN NATURAL LANGUAGE MODE) AS score
      FROM transcript_segments s JOIN videos v ON v.id = s.video_id
@@ -46,7 +46,7 @@ async function passages(db, versionId, question) {
       list.push(block);
     }
     block.text = block.text ? `${block.text} ${s.text.trim()}` : s.text.trim();
-    block.score += Number(s.score) || 0;
+    block.score = Math.max(block.score, Number(s.score) || 0);     // its best segment: many weak matches do not add up
   }
   for (const c of chunks) {
     const heading = c.heading_or_page.trim();
@@ -97,25 +97,12 @@ async function build(db, row, question, { charBudget = KB_CHAR_BUDGET } = {}) {
 }
 
 /**
- * The knowledge base of a lesson this person can open (the learner rule in learning.js), or null. `question` chooses
+ * The knowledge base of a lesson this person can open (the learner rule in learning.js, which also covers admins and
+ * the leads of the course's team, who are its members), or null. There is no other way in. `question` chooses
  * the passages when the lesson is over the limit. opts.charBudget is for tests.
  */
 export async function lessonKnowledge(db, user, rawLessonId, question, opts) {
   const row = await openLesson(db, user, rawLessonId);
-  return row ? build(db, row, question, opts) : null;
-}
-
-/**
- * The knowledge base of a lesson's published version, or null when it has none. No permission check: call it only
- * after the caller has checked the person may manage the lesson (permissions.js).
- */
-export async function publishedKnowledge(db, rawLessonId, question, opts) {
-  const id = toId(rawLessonId);
-  if (!id) return null;
-  const [row] = await db.query(
-    `SELECT l.id AS lesson_id, l.kind, v.id AS version_id FROM lessons l
-     JOIN lesson_versions v ON v.id = l.published_version_id AND v.lesson_id = l.id
-     WHERE l.id = ? AND v.status = 'published'`, [id]);
   return row ? build(db, row, question, opts) : null;
 }
 

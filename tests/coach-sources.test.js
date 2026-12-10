@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import {
-  KB_CHAR_BUDGET, KB_TOKEN_LIMIT, keepKnownSources, lessonKnowledge, publicSources, publishedKnowledge, sourcesForPrompt,
+  KB_CHAR_BUDGET, KB_TOKEN_LIMIT, keepKnownSources, lessonKnowledge, publicSources, sourcesForPrompt,
 } from '../server/services/coachSources.js';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
@@ -110,8 +110,6 @@ describe('FR-AI-01: the knowledge base holds only the published version', () => 
       expect(texts(kb)).toContain('Published description.');
       expect(texts(kb)).not.toMatch(/Secret/);
     }
-    const lead = await publishedKnowledge(t.db, lesson.lessonId, 'secret');
-    expect(texts(lead)).not.toMatch(/Secret/);
   });
 
   test('a published SOP still being read or that failed adds nothing; a transcript that is not ready adds nothing', async () => {
@@ -136,7 +134,8 @@ describe('FR-AI-01: the knowledge base holds only the published version', () => 
     expect(await lessonKnowledge(t.db, asUser(teamlessUser), lesson.lessonId, 'x')).toBeNull();
     expect(await lessonKnowledge(t.db, asUser(w.leadB), lesson.lessonId, 'x')).toBeNull();
     expect(await lessonKnowledge(t.db, asUser(w.learner), draftOnly.lessonId, 'x')).toBeNull();
-    expect(await publishedKnowledge(t.db, draftOnly.lessonId, 'x')).toBeNull();
+    expect(await lessonKnowledge(t.db, asUser(w.admin), draftOnly.lessonId, 'x')).toBeNull();
+    expect(await lessonKnowledge(t.db, asUser(w.leadA), draftOnly.lessonId, 'x')).toBeNull();
     for (const bad of ['abc', '0', '-1', null, '999999']) expect(await lessonKnowledge(t.db, asUser(w.learner), bad, 'x')).toBeNull();
 
     await assign(t.db, outsiderUser.id, courseId);
@@ -197,6 +196,41 @@ describe('FR-AI-01: over the size limit, passages are chosen with full-text sear
     expect(kb.sources.find((s) => s.type === 'screenshot')).toBeTruthy();
     const hit = kb.sources.find((s) => s.text.includes('reconcile the escrow ledger'));
     expect(hit).toMatchObject({ type: 'video', label: 'Video 20:00', link: { type: 'video', seconds: 1200 } });
+  });
+
+  test('a question of only full-text operator characters, or an empty one, is harmless and keeps the start of the lesson', async () => {
+    const lesson = await createLesson(t.db, courseId, 'Read the SOP', 'sop');
+    const chunks = [];
+    for (let i = 1; i <= 10; i += 1) chunks.push([`Page ${i}`, `Paragraph ${i} about routine paperwork. `.repeat(4)]);
+    await addMaterial(lesson.versionId, 'sop', { chunks });
+    await publish(t.db, lesson);
+    for (const question of ['+-()*~<>@"', '"', '*', '', '   ', null, undefined, 'x'.repeat(5000)]) {
+      const kb = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, question, { charBudget: 400 });
+      expect(kb.selected).toBe(true);
+      expect(kb.sources.length).toBeGreaterThan(0);
+      expect(kb.sources[0].link.page).toBe(1);
+      expect(kb.usedChars).toBeLessThanOrEqual(400);
+    }
+  });
+
+  test('a transcript block is ranked by its best segment, not by how many weak matches it has', async () => {
+    const lesson = await createLesson(t.db, courseId, 'Watch', 'video');
+    const segments = [];
+    // Block 1: twenty segments, each with one of the ten question words (every word twice): a large sum of weak matches.
+    // Block 2 starts with one segment that has all ten words: the best single match.
+    const words = ['alphaq', 'bravoq', 'charlieq', 'deltaq', 'echoq', 'foxtrotq', 'golfq', 'hotelq', 'indiaq', 'julietq'];
+    for (let i = 0; i < 20; i += 1) segments.push([i * 1000, `Note about ${words[i % 10]} only.`.padEnd(76, '.')]);
+    segments.push([120_000, `Reconcile using ${words.join(' ')} together.`]);
+    segments.push([125_000, 'Then sign off.'.padEnd(1500, ' end')]);
+    await addVideo(lesson.versionId, segments);
+    await publish(t.db, lesson);
+    const question = words.join(' ');
+    const all = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, question);
+    expect(all.sources).toHaveLength(2);
+    const strong = all.sources.find((s) => s.text.includes('Reconcile using'));
+    expect(all.sources[0].text.length).toBeLessThan(strong.text.length);    // the weak block alone would also fit
+    const kb = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, question, { charBudget: strong.text.length + 10 });
+    expect(kb.sources.map((s) => s.label)).toEqual([strong.label]);
   });
 
   test('the number of queries does not grow with the material', async () => {
@@ -286,6 +320,48 @@ describe('C1: a lead describes a screenshot (PUT /api/materials/:id/description)
     await q("UPDATE lesson_versions SET status = 'archived' WHERE id = ?", [lesson.versionId]);
     expect((await leadA.put(url(), { description: 'Archived.' })).status).toBe(409);
     expect((await q('SELECT description FROM materials WHERE id = ?', [shot]))[0].description).toBe('In review.');
+  });
+
+  test('a correction on the published version reaches a newer draft or version in review that still has the old text', async () => {
+    await leadA.put(url(), { description: 'Old words.' });
+    await publish(t.db, lesson);
+    const draft = (await leadA.post(`/api/lessons/${lesson.lessonId}/versions`)).body.version;
+    const copy = draft.materials.find((m) => m.type === 'screenshot').id;
+    const res = await leadA.put(url(), { description: 'Corrected words.' });
+    expect(res.status).toBe(200);
+    expect((await q('SELECT description FROM materials WHERE id = ?', [copy]))[0].description).toBe('Corrected words.');
+    await q("UPDATE lesson_versions SET status = 'in_review' WHERE id = ?", [draft.id]);
+    await leadA.put(url(), { description: 'Corrected again.' });
+    expect((await q('SELECT description FROM materials WHERE id = ?', [copy]))[0].description).toBe('Corrected again.');
+    const audits = await q("SELECT details FROM audit_log WHERE action = 'material.update' AND target_id = ? ORDER BY id DESC LIMIT 1", [shot]);
+    expect(JSON.parse(audits[0].details)).toMatchObject({ field: 'description', alsoChanged: [copy] });
+  });
+
+  test("a correction on the published version never overwrites a draft's own edit, an archived or older version, or another file", async () => {
+    await leadA.put(url(), { description: 'Old words.' });
+    await addMaterial(lesson.versionId, 'screenshot', { caption: 'Other', description: 'Old words.' });
+    await publish(t.db, lesson);
+    const draft = (await leadA.post(`/api/lessons/${lesson.lessonId}/versions`)).body.version;
+    const copies = await q('SELECT id FROM materials WHERE lesson_version_id = ? ORDER BY position, id', [draft.id]);
+    // The draft's copy of the first screenshot gets its own edit, differing only in case, which MySQL's collation calls equal.
+    await leadA.put(url(copies[0].id), { description: 'old words.' });
+    const older = await copyVersion(lesson.lessonId, 0, 'archived');
+    const archivedCopy = await q(
+      `INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, caption, description, position, status)
+       SELECT ?, type, stored_name, original_name, mime, size, caption, description, position, status FROM materials WHERE id = ?`, [older, shot]);
+    await leadA.put(url(), { description: 'Corrected words.' });
+    expect((await q('SELECT description FROM materials WHERE id = ?', [copies[0].id]))[0].description).toBe('old words.');
+    expect((await q('SELECT description FROM materials WHERE id = ?', [copies[1].id]))[0].description).toBe('Old words.');   // another file
+    expect((await q('SELECT description FROM materials WHERE id = ?', [archivedCopy.insertId]))[0].description).toBe('Old words.');
+  });
+
+  test('a correction on a draft changes only that draft', async () => {
+    await leadA.put(url(), { description: 'Old words.' });
+    await publish(t.db, lesson);
+    const draft = (await leadA.post(`/api/lessons/${lesson.lessonId}/versions`)).body.version;
+    const copy = draft.materials.find((m) => m.type === 'screenshot').id;
+    await leadA.put(url(copy), { description: 'Draft words.' });
+    expect((await q('SELECT description FROM materials WHERE id = ?', [shot]))[0].description).toBe('Old words.');
   });
 
   test('only screenshots, only text up to 2,000 characters; clearing is allowed', async () => {

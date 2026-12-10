@@ -139,7 +139,10 @@ export function materialsRouter({ db, config }) {
 
   // A screenshot's description for the coach (C1, FR-AI-01): written by a lead, never by the AI from the image. Like a
   // transcript correction it may change on a version in review or published, without a new draft; not when archived.
-  // The UPDATE checks the state, so a version archived meanwhile is not changed.
+  // Lock order as in publishing: the lesson row, then the version row (whose state is checked under the lock).
+  // A correction on the published version also reaches newer drafts and versions in review that copied the old text
+  // (same file, same text, compared exactly), so publishing one of them does not bring the old text back. A draft's
+  // own edit is kept.
   router.put('/:id/description', loadAccess('material'), async (req, res) => {
     const raw = req.body?.description;
     if (typeof raw !== 'string') return bad(res, 'Enter a description.');
@@ -148,11 +151,24 @@ export function materialsRouter({ db, config }) {
     const row = await readMaterial(db, req.access.materialId);
     if (row.type !== 'screenshot' || !row.lesson_version_id) return bad(res, 'Only a screenshot has a description.');
     const changed = await db.transaction(async (tx) => {
-      const result = await tx.query(
-        `UPDATE materials m JOIN lesson_versions v ON v.id = m.lesson_version_id SET m.description = ?
-         WHERE m.id = ? AND v.status <> 'archived'`, [description, row.id]);
-      if (result.affectedRows !== 1) return false;
-      await audit(tx, req.auth.user.id, 'material.update', 'material', row.id, { field: 'description', versionId: row.lesson_version_id });
+      await tx.query('SELECT id FROM lessons WHERE id = ? FOR UPDATE', [req.access.lessonId]);
+      const [version] = await tx.query('SELECT status, version_no FROM lesson_versions WHERE id = ? FOR UPDATE', [row.lesson_version_id]);
+      if (!version || version.status === 'archived') return false;
+      const [current] = await tx.query('SELECT description FROM materials WHERE id = ? FOR UPDATE', [row.id]);
+      if (!current) return false;
+      await tx.query('UPDATE materials SET description = ? WHERE id = ?', [description, row.id]);
+      let alsoChanged = [];
+      if (version.status === 'published' && current.description !== description) {
+        const copies = await tx.query(
+          `SELECT m.id, m.description FROM materials m JOIN lesson_versions v ON v.id = m.lesson_version_id
+           WHERE v.lesson_id = ? AND v.version_no > ? AND v.status IN ('draft', 'in_review')
+             AND m.type = 'screenshot' AND m.stored_name = ? FOR UPDATE`, [req.access.lessonId, version.version_no, row.stored_name]);
+        alsoChanged = copies.filter((c) => c.description === current.description).map((c) => c.id);
+        if (alsoChanged.length) await tx.query(`UPDATE materials SET description = ? WHERE id IN (${alsoChanged.map(() => '?').join(',')})`, [description, ...alsoChanged]);
+      }
+      await audit(tx, req.auth.user.id, 'material.update', 'material', row.id, {
+        field: 'description', versionId: row.lesson_version_id, ...(alsoChanged.length ? { alsoChanged } : {}),
+      });
       return true;
     });
     if (!changed) return res.status(409).json({ error: 'An archived version cannot change.' });
