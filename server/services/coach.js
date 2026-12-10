@@ -20,6 +20,7 @@ const MAX_OUTPUT_TOKENS = 1000;
 // Outcomes where nothing was billed: no attempt was sent, or none came back. Only then is the request given back, so
 // a billed answer that could not be used (cut off, refused, unreadable) cannot be repeated for free.
 const NOTHING_BILLED = new Set(['budget', 'quota', 'connection', 'timeout', 'rate_limited', 'server_error']);
+export { NOTHING_BILLED };
 
 export const COACH_BUDGET_USED = 'The coach is unavailable: the AI budget for this month is used up. Try again next month, or ask your team lead.';
 export const COACH_UNAVAILABLE = 'The coach is unavailable right now. Try again in a few minutes.';

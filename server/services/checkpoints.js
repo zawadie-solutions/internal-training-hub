@@ -4,7 +4,7 @@ import { enqueue } from '../jobs.js';
 import { toId } from '../validate.js';
 import { audit } from './audit.js';
 import { ANSWER_MAX_CHARS, CHECKPOINT_LIMITS, cleanAnswer, cleanCheckpoint } from './checkpointRules.js';
-import { requestsLeft, useRequest } from './coach.js';
+import { giveBackRequest, NOTHING_BILLED, requestsLeft, useRequest } from './coach.js';
 import { openLesson } from './learning.js';
 import { AI_DRAFTS_PER_DAY } from './quizzes.js';
 import { clock, currentFingerprint, draftSourceProblem, draftSources, sourceFingerprint } from './quizSources.js';
@@ -138,14 +138,17 @@ export async function addCheckpoint(db, access, userId, body) {
   });
 }
 
-/** Changes a checkpoint's time, question or expected answer. Any change takes the approval away. */
+/**
+ * Changes a checkpoint's time, question or expected answer. Any change takes the approval away, and the checkpoint
+ * becomes the lead's own (ai_drafted 0), so a later AI draft never replaces it or the answers given to it.
+ */
 export async function updateCheckpoint(db, access, userId, rawId, body) {
   await db.transaction(async (tx) => {
     const facts = await lockForChange(tx, access.versionId);
     const row = await lockCheckpoint(tx, access.versionId, rawId);
     const value = cleanOrRefuse(body, facts.duration);
     await tx.query(
-      "UPDATE checkpoints SET video_seconds = ?, question = ?, expected_answer = ?, status = 'draft', approved_by = NULL, approved_at = NULL WHERE id = ?",
+      "UPDATE checkpoints SET video_seconds = ?, question = ?, expected_answer = ?, ai_drafted = 0, status = 'draft', approved_by = NULL, approved_at = NULL WHERE id = ?",
       [value.seconds, value.question, value.expectedAnswer, row.id]);
     await audit(tx, userId, 'checkpoint.update', 'version', access.versionId,
       { lessonId: access.lessonId, checkpointId: row.id, ...(row.status === 'approved' ? { unapproved: true } : {}) });
@@ -275,7 +278,7 @@ export async function learnCheckpoints(db, config, user, rawLessonId) {
 }
 
 /** An approved checkpoint of the published version of a video lesson this person can open, or null. */
-async function openCheckpoint(db, user, rawId) {
+export async function openCheckpoint(db, user, rawId) {
   const id = toId(rawId);
   if (!id) return null;
   const [row] = await db.query(
@@ -334,21 +337,47 @@ export async function assessAnswer(db, ai, answerId) {
   // Only the ids that were supplied, once each (spec section 9).
   const ids = new Set(result.sourceIds.filter((id) => typeof id === 'string'));
   const cited = sources.filter((s) => ids.has(s.id)).map(({ id, type, label, link }) => ({ id, type, label, link }));
+  // No valid source is not covered (spec section 9): a "correct" the model cannot support counts as partial.
+  const verdict = result.verdict === 'correct' && !cited.length ? 'partial' : result.verdict;
   await db.query(
     `UPDATE checkpoint_answers SET status = 'assessed', pending_key = NULL, verdict = ?, feedback = ?, sources = ?, error = NULL,
        assessed_at = UTC_TIMESTAMP(3) WHERE id = ? AND status = 'pending'`,
-    [result.verdict, result.feedback, JSON.stringify(cited), row.id]);
+    [verdict, result.feedback, JSON.stringify(cited), row.id]);
   return true;
 }
 
-/** Ends a pending answer that cannot be assessed; the learner may answer again. */
-export const failAnswer = (db, answerId, message = NOT_ASSESSED) => db.query(
-  "UPDATE checkpoint_answers SET status = 'failed', pending_key = NULL, error = ? WHERE id = ? AND status = 'pending'", [message.slice(0, 500), answerId]);
+/** Ends a pending answer that cannot be assessed; the learner may answer again. True when it was still pending. */
+export async function failAnswer(db, answerId, message = NOT_ASSESSED) {
+  const result = await db.query(
+    "UPDATE checkpoint_answers SET status = 'failed', pending_key = NULL, error = ? WHERE id = ? AND status = 'pending'", [message.slice(0, 500), answerId]);
+  return result.affectedRows === 1;
+}
+
+/**
+ * Ends a pending answer for which nothing was billed (NOTHING_BILLED in coach.js: AI off, budget or quota, busy,
+ * unreachable, access lost) and gives back the coach request it used, on the day it was given. Only once.
+ */
+export async function abandonAnswer(db, answerId) {
+  const [row] = await db.query('SELECT user_id, created_at FROM checkpoint_answers WHERE id = ?', [answerId]);
+  if (row && await failAnswer(db, answerId)) await giveBackRequest(db, row.user_id, new Date(row.created_at));
+}
+
+/**
+ * True while the answer may still be assessed: its author is active and can still open the lesson, and the checkpoint
+ * is still approved on the lesson's current published version (openCheckpoint). The job asks before every call.
+ */
+export async function answerStillOpen(db, answerId) {
+  const [row] = await db.query(
+    `SELECT a.checkpoint_id, u.id, u.role, u.status FROM checkpoint_answers a JOIN users u ON u.id = a.user_id WHERE a.id = ?`, [answerId]);
+  if (!row || row.status !== 'active') return false;
+  return Boolean(await openCheckpoint(db, { id: row.id, role: row.role, status: row.status }, row.checkpoint_id));
+}
 
 /**
  * POST /api/learn/checkpoints/:id/answers. Uses one of the person's daily coach requests (shared with the coach, C3).
  * With the AI unavailable or the budget used up the answer waits as pending and an assess_checkpoint job assesses it
- * later; the request stays used, so the job makes no second one. One pending answer per person and checkpoint.
+ * later; the request stays used, so the job makes no second one (it is given back if the answer ends with nothing
+ * billed, abandonAnswer). One pending answer per person and checkpoint.
  */
 export async function answerCheckpoint(db, { config, ai, now = () => new Date() }, user, rawId, text) {
   const checkpoint = await openCheckpoint(db, user, rawId);
@@ -361,6 +390,7 @@ export async function answerCheckpoint(db, { config, ai, now = () => new Date() 
       [checkpoint.id, user.id, text, checkpoint.id])).insertId;
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') throw new CheckpointError(409, 'Your last answer to this checkpoint is still being assessed. Wait for its feedback.');
+    if (err.code === 'ER_NO_REFERENCED_ROW_2') throw new CheckpointError(404, 'Not found.');      // deleted meanwhile
     throw err;
   }
   if (!(await useRequest(db, user.id, limit, now()))) {
@@ -368,15 +398,22 @@ export async function answerCheckpoint(db, { config, ai, now = () => new Date() 
     throw new CheckpointError(429, `You have used today's ${limit} coach requests. Try again tomorrow; you can go on watching.`);
   }
 
-  let assessedNow = false;
+  // Queued for later only when nothing was billed (budget, quota, busy, unreachable). A billed answer that cannot be
+  // used (unreadable, refused, cut off) fails at once and keeps the request, so it cannot be repeated for free.
+  let later = true;
   if (!(await ai.budgetUsed(db))) {
     try {
-      assessedNow = await assessAnswer(db, ai, answerId);
+      await assessAnswer(db, ai, answerId);
+      later = false;
     } catch (err) {
       if (!(err instanceof AiError)) console.error(`[checkpoints] answer ${answerId} not assessed: ${err.message}`);
+      else if (!NOTHING_BILLED.has(err.outcome)) {
+        await failAnswer(db, answerId);
+        later = false;
+      }
     }
   }
-  if (!assessedNow) await enqueue(db, 'assess_checkpoint', { answerId });
+  if (later) await enqueue(db, 'assess_checkpoint', { answerId });
 
   const answers = await answersOf(db, user.id, [checkpoint.id]);
   const mine = answers.find((a) => a.id === answerId);
