@@ -1,8 +1,8 @@
 # Design: SOP lessons, on-screen reading and lesson quizzes
 
-Approved by the developer on 8 December 2026. **The reading half is built** on branch `sop-reader` (plan `2026-12-08-sop-reader.md`, not merged): SOP lessons, the on-screen reader and Mark as read. **The quizzes are not built** and have no implementation plan yet.
+Approved by the developer on 8 December 2026. **The reading half is built** on branch `sop-reader` (plan `2026-12-08-sop-reader.md`, not merged): SOP lessons, the on-screen reader and Mark as read. **The quizzes are built** on branch `lesson-quizzes` (plan `2026-12-09-lesson-quizzes.md`, decisions Q1 to Q11, not merged; it follows `sop-reader`).
 
-`docs/requirements.md` was changed for the reading half (FR-DOC-01, FR-PUB-02, FR-LRN-01, FR-PRG-02, sections 7, 10 and 11). It still says nothing about quizzes beyond the V2 checkpoints; change it in the same work that builds them.
+`docs/requirements.md` was changed for the reading half (FR-DOC-01, FR-PUB-02, FR-LRN-01, FR-PRG-02, sections 7, 10 and 11). It was changed again for the quizzes (FR-PRG-02, FR-AI-02, FR-AI-03, FR-PUB-02, sections 5, 7, 9, 10, 11 and 15).
 
 ## Why
 
