@@ -59,22 +59,23 @@ export function useCoach(lessonId, { onRemaining } = {}) {
     setSaid('Asking the coach…');
     try {
       const data = await api(`/coach/lessons/${encodeURIComponent(id)}/ask`, { method: 'POST', body: { question: draft } });
+      // The request was used whichever lesson is on screen now, so the shared count hears it first (as in useCheckpoints).
+      remainingHeard.current?.(data.remaining);
       const added = [data.question, data.answer];
       setState((old) => (old.lessonId === id && old.phase === 'ok'
         ? { ...old, coach: { ...old.coach, remaining: data.remaining }, messages: [...old.messages, ...added.filter((m) => !old.messages.some((o) => o.id === m.id))] }
         : old));
       if (generation.current !== mine) return false;
-      remainingHeard.current?.(data.remaining);
       setDraft('');
       setSaid(`The coach answered: ${data.answer.text}`);
       return true;
     } catch (err) {
+      if (err.status === 429) remainingHeard.current?.(0);
       if (generation.current !== mine) return false;
       // The question is kept: nothing was stored.
       if (err.status === 429) {
         setProblem({ kind: 'limit', message: err.message });
         setState((old) => (old.lessonId === id && old.phase === 'ok' ? { ...old, coach: { ...old.coach, remaining: 0 } } : old));
-        remainingHeard.current?.(0);
       } else if (err.status === 503) setProblem({ kind: 'unavailable', message: err.message });
       else if (err.status === 404) setState({ phase: 'hidden', lessonId: id });
       else setProblem({ kind: 'error', message: err.message });

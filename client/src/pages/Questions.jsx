@@ -175,6 +175,8 @@ export default function Questions() {
     }
   }, [tab]);
   useEffect(() => { if (allowed) load(); }, [allowed, load]);
+  // Leaving the page (signing out included) drops an answer still on its way, so it cannot set the sidebar count.
+  useEffect(() => () => { seq.current += 1; }, []);
   useEffect(() => { if (done) doneRef.current?.focus(); }, [done]);
 
   if (!allowed || state.phase === 'denied') return <NoAccess />;

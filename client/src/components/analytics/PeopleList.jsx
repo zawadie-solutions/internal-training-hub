@@ -6,7 +6,7 @@ import { smallButton } from '../ui.js';
 import Overdue from './Overdue.jsx';
 
 // Each result in words; colour is not used for it.
-const RESULTS = { passed: 'Passed', failed: 'Not passed yet', not_tried: 'Not tried', not_needed: 'Completed before the quiz' };
+const RESULTS = { passed: 'Passed', failed: 'Not passed yet', not_tried: 'Not tried', not_needed: 'Completed earlier' };
 
 /** Quizzes passed out of those asked for, and the average best score (C7). */
 const quizSummary = ({ passed, required, average }) => (required === 0 ? 'none required'
