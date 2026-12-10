@@ -59,7 +59,7 @@ test('a new hire completes an assigned course, and every screen agrees (M4 exit 
     }
     const words = { overdue: 'Overdue', completed: 'Completed' }[status];
     expect((await admin.get('/api/progress/report.csv').expect(200)).text.split('\r\n').slice(1)).toEqual([
-      `"Nia Newhire","${email}","Active","First week","${w.teamA.name}","${lessons}","2","${words}","${due}"`, '',
+      `"Nia Newhire","${email}","Active","First week","${w.teamA.name}","${lessons}","2","${words}","${due}","0","0",""`, '',
     ]);
     expect((await get(lead, '/api/progress/teams')).teams).toEqual({
       [w.teamA.id]: { kind: 'team', people: 1, percent: lessons * 50 },

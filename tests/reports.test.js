@@ -1,9 +1,10 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { courseStates } from '../server/services/progress.js';
 import { overview, report, teamProgress } from '../server/services/reports.js';
 import { addMember, createTeam, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
-import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { approveQuiz, createCourse, createLesson, seedWorld } from './helpers/content.js';
 import { addVideo, assign, day, publish, watch } from './helpers/training.js';
 
 let t, w, admin, learner, leadA, leadB;
@@ -33,6 +34,7 @@ const teamsFor = async (client) => (await get(client, '/api/progress/teams')).te
 /** "person: course" for every row of a report, sorted. */
 const rows = (body) => body.people.flatMap((p) => p.courses.map((c) => `${p.name}: ${c.title}`)).sort();
 const summary = (people, enrolments, completed, overdue, percent) => ({ people, enrolments, completed, overdue, percent });
+const NO_QUIZ = { passed: 0, required: 0, average: null, lessons: [] };
 
 async function named(user, name) {
   await q('UPDATE users SET name = ? WHERE id = ?', [name, user.id]);
@@ -124,8 +126,8 @@ describe('a lead\'s view (N1)', () => {
     const body = await reportFor(leadA);
     expect(rows(body)).toEqual(LEAD_A_ROWS);
     const one = { completed: 0, total: 1, percent: 0 };
-    const inAlpha = { id: alpha.id, title: 'Alpha', teamName: 'Accounts', progress: one, dueDate: null, status: 'not_started' };
-    const inBravo = { id: bravo.id, title: 'Bravo', teamName: 'Builders', progress: one, dueDate: null, status: 'not_started' };
+    const inAlpha = { id: alpha.id, title: 'Alpha', teamName: 'Accounts', progress: one, dueDate: null, status: 'not_started', quiz: NO_QUIZ };
+    const inBravo = { id: bravo.id, title: 'Bravo', teamName: 'Builders', progress: one, dueDate: null, status: 'not_started', quiz: NO_QUIZ };
     expect(body).toEqual({
       people: [
         { id: invited.id, name: invited.email, email: invited.email, invited: true, ...summary(1, 1, 0, 0, 0), courses: [inAlpha] },
@@ -332,7 +334,7 @@ describe('filters (N8)', () => {
   });
 });
 
-const HEADER = '"Name","Email","Account","Course","Team","Required lessons completed","Required lessons","Status","Due date"';
+const HEADER = '"Name","Email","Account","Course","Team","Required lessons completed","Required lessons","Status","Due date","Quizzes passed","Quizzes required","Average quiz score"';
 const BOM = '﻿';
 const csv = (query = '') => admin.get(`/api/progress/report.csv${query}`).expect(200);
 
@@ -345,18 +347,18 @@ describe('CSV export (FR-PRG-04)', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.text).toBe(`${BOM}${[
       HEADER,
-      `"ivy.invited@example.com","ivy.invited@example.com","Invited","Alpha","Accounts","0","1","Overdue","${day(-1)}"`,
-      `"Lena Learner","${w.learner.email}","Active","Alpha","Accounts","1","1","Completed",""`,
+      `"ivy.invited@example.com","ivy.invited@example.com","Invited","Alpha","Accounts","0","1","Overdue","${day(-1)}","0","0",""`,
+      `"Lena Learner","${w.learner.email}","Active","Alpha","Accounts","1","1","Completed","","0","0",""`,
     ].join('\r\n')}\r\n`);
   });
 
   test('the filters apply', async () => {
     const { alpha } = await mixed();
-    const otto = `"Otto Outsider","otto@elsewhere.example","Active","Alpha","Accounts","0","1","Not started",""`;
+    const otto = `"Otto Outsider","otto@elsewhere.example","Active","Alpha","Accounts","0","1","Not started","","0","0",""`;
     expect((await csv(`?courseId=${alpha.id}&q=otto`)).text).toBe(`${BOM}${HEADER}\r\n${otto}\r\n`);
     expect((await csv(`?teamId=${w.teamA.id}&q=otto`)).text).toBe(`${BOM}${HEADER}\r\n${otto}\r\n`);
     expect((await csv('?status=overdue')).text).toBe(
-      `${BOM}${HEADER}\r\n"Bea Lead","${w.leadB.email}","Active","Secret","Builders","0","1","Overdue","${day(-5)}"\r\n`);
+      `${BOM}${HEADER}\r\n"Bea Lead","${w.leadB.email}","Active","Secret","Builders","0","1","Overdue","${day(-5)}","0","0",""\r\n`);
     expect((await csv('?status=completed')).text).toBe(`${BOM}${HEADER}\r\n`);
   });
 
@@ -409,6 +411,120 @@ describe('CSV export (FR-PRG-04)', () => {
       for (const user of [...people, sign]) await q("UPDATE users SET status = 'deactivated' WHERE id = ?", [user.id]);
       await q("UPDATE teams SET name = 'Builders' WHERE id = ?", [w.teamB.id]);
     }
+  });
+});
+
+/**
+ * Quizzed (team A): First and Second have a quiz and are required, Plain has none, Extra has a quiz but is optional.
+ * Lena (member) tried First twice and passed, Second once and failed, Extra once. Otto (assigned) completed Second
+ * before it had a quiz, so it is never asked of him (FR-PRG-02). Ivy (invited member) did nothing.
+ */
+async function quizCourse(teamId = w.teamA.id, title = 'Quizzed') {
+  const id = await createCourse(t.db, teamId, title);
+  const make = async (name, { quiz = true, required = true } = {}) => {
+    n += 1;
+    const lesson = await createLesson(t.db, id, name);
+    await addVideo(t.db, lesson.versionId, `as_${n}`);
+    if (quiz) await approveQuiz(t.db, lesson.versionId);
+    await publish(t.db, lesson);
+    if (!required) await q('UPDATE lessons SET is_required = 0 WHERE id = ?', [lesson.lessonId]);
+    return { ...lesson, assetId: `as_${n}` };
+  };
+  return { id, first: await make('First'), second: await make('Second'), plain: await make('Plain', { quiz: false }), extra: await make('Extra', { required: false }) };
+}
+const attempt = (user, lesson, score) => q(
+  "INSERT INTO quiz_attempts (user_id, lesson_version_id, score_percent, passed, answers) VALUES (?, ?, ?, ?, '[]')",
+  [user.id, lesson.versionId, score, score >= 80 ? 1 : 0]);
+
+async function quizTakers() {
+  const quizzed = await quizCourse();
+  await attempt(w.learner, quizzed.first, 60);
+  await attempt(w.learner, quizzed.first, 90);
+  await attempt(w.learner, quizzed.second, 45);
+  await attempt(w.learner, quizzed.extra, 100);
+  await assign(t.db, outsider.id, quizzed.id);
+  await q('INSERT INTO lesson_progress (user_id, lesson_id, lesson_version_id) VALUES (?, ?, ?)', [outsider.id, quizzed.second.lessonId, quizzed.second.versionId]);
+  return quizzed;
+}
+
+describe('quiz results (C7, FR-PRG-04, FR-AI-02)', () => {
+  const quizOf = (body, userId, courseId) => body.people.find((p) => p.id === userId).courses.find((c) => c.id === courseId).quiz;
+
+  test('per person and course: passed out of required, the average best score, and each lesson\'s best, attempts and result', async () => {
+    const quizzed = await quizTakers();
+    const lesson = (l, title, required, best, attempts, result) => ({ id: l.lessonId, title, required, best, attempts, result });
+    for (const client of [admin, leadA]) {
+      const body = await reportFor(client);
+      // 90 and 45 average to 67.5, rounded down. Extra is optional, so it is listed but not counted.
+      expect(quizOf(body, w.learner.id, quizzed.id)).toEqual({
+        passed: 1, required: 2, average: 67,
+        lessons: [lesson(quizzed.first, 'First', true, 90, 2, 'passed'), lesson(quizzed.second, 'Second', true, 45, 1, 'failed'),
+          lesson(quizzed.extra, 'Extra', false, 100, 1, 'passed')],
+      });
+      expect(quizOf(body, outsider.id, quizzed.id)).toEqual({
+        passed: 0, required: 1, average: null,
+        lessons: [lesson(quizzed.first, 'First', true, null, 0, 'not_tried'), lesson(quizzed.second, 'Second', true, null, 0, 'not_needed'),
+          lesson(quizzed.extra, 'Extra', false, null, 0, 'not_tried')],
+      });
+      expect(quizOf(body, invited.id, quizzed.id)).toMatchObject({ passed: 0, required: 2, average: null });
+    }
+  });
+
+  test('agrees with the completion rule for every person and course (judgeCourse)', async () => {
+    const quizzed = await quizTakers();
+    await watch(t.db, w.learner.id, quizzed.first.assetId, 100);
+    const body = await reportFor(admin);
+    let checked = 0;
+    for (const person of body.people) {
+      for (const c of person.courses) {
+        const { lessons } = await courseStates(t.db, person.id, c.id, 90);
+        const quizzedStates = [...lessons.entries()].filter(([, s]) => s.hasQuiz);
+        expect(c.quiz.lessons.map((l) => l.id)).toEqual(quizzedStates.map(([id]) => id));
+        for (const [id, s] of quizzedStates) {
+          const shown = c.quiz.lessons.find((l) => l.id === id);
+          expect(shown).toMatchObject({ best: s.quizBest, attempts: s.quizAttempts, required: s.isRequired });
+          expect(shown.result === 'passed').toBe(s.quizPassed);
+          expect(shown.result === 'not_needed').toBe(s.completed && !s.quizPassed);
+        }
+        const counted = quizzedStates.filter(([, s]) => s.isRequired && !(s.completed && !s.quizPassed));
+        expect(c.quiz.required).toBe(counted.length);
+        expect(c.quiz.passed).toBe(counted.filter(([, s]) => s.quizPassed).length);
+        checked += 1;
+      }
+    }
+    expect(checked).toBe(3);
+    // The pass the report shows is the one that completes the lesson.
+    expect((await courseStates(t.db, w.learner.id, quizzed.id, 90)).lessons.get(quizzed.first.lessonId).completed).toBe(true);
+  });
+
+  test('follow the same scope: no other team\'s lessons or people', async () => {
+    const quizzed = await quizTakers();
+    const bravo = await quizCourse(w.teamB.id, 'Bravo quiz');
+    await q("UPDATE lesson_versions SET title = 'Hidden lesson' WHERE id = ?", [bravo.plain.versionId]);
+    await attempt(memberB, bravo.first, 30);
+    await assign(t.db, w.learner.id, bravo.id);
+    const forB = await reportFor(leadB);
+    expect(JSON.stringify(forB)).not.toContain('Quizzed');
+    expect(forB.people.map((p) => p.id)).not.toContain(outsider.id);
+    expect(quizOf(forB, memberB.id, bravo.id)).toMatchObject({ passed: 0, required: 2, average: 30 });
+    const forA = await reportFor(leadA);
+    // Lead A sees their member on a team B course, with its lessons, but not team B's own people there.
+    expect(forA.people.find((p) => p.id === w.learner.id).courses.map((c) => c.title).sort()).toEqual(['Bravo quiz', 'Quizzed']);
+    expect(forA.people.map((p) => p.id)).not.toContain(memberB.id);
+    // Only lessons with a quiz are listed.
+    expect(JSON.stringify(forA)).not.toContain('Hidden lesson');
+    expect(quizOf(forA, w.learner.id, quizzed.id).average).toBe(67);
+  });
+
+  test('are in the CSV: quizzes passed, required and the average score', async () => {
+    const quizzed = await quizTakers();
+    const { text } = await csv(`?courseId=${quizzed.id}`);
+    expect(text).toBe(`${BOM}${[
+      HEADER,
+      `"ivy.invited@example.com","ivy.invited@example.com","Invited","Quizzed","Accounts","0","3","Not started","","0","2",""`,
+      `"Lena Learner","${w.learner.email}","Active","Quizzed","Accounts","0","3","In progress","","1","2","67"`,
+      `"Otto Outsider","otto@elsewhere.example","Active","Quizzed","Accounts","1","3","In progress","","0","1",""`,
+    ].join('\r\n')}\r\n`);
   });
 });
 
@@ -500,5 +616,9 @@ test('the number of queries does not grow with the people and courses', async ()
   await course(w.teamA.id, 'And more', ['One', 'Two']);
   await assign(t.db, w.learner.id, more.id);
   await assign(t.db, outsider.id, (await course(w.teamA.id, 'Third')).id);
+  const quizzed = await quizCourse();
+  await attempt(w.learner, quizzed.first, 50);
+  await attempt(outsider, quizzed.second, 90);
+  await assign(t.db, outsider.id, quizzed.id);
   expect(await count()).toBe(few);
 });

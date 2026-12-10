@@ -85,7 +85,8 @@ function judgeCourse({ lessons, sops }, person, threshold) {
     const recorded = person.done.has(lesson.id);
     const done = recorded || meets;
     states.set(lesson.id, {
-      completed: done, recorded, meets, unlocked, versionId: lesson.versionId, videoPercent, sopsRead, sopsTotal: own.length,
+      completed: done, recorded, meets, unlocked, versionId: lesson.versionId, title: lesson.title, isRequired: lesson.isRequired,
+      videoPercent, sopsRead, sopsTotal: own.length,
       hasQuiz: lesson.hasQuiz, quizBest, quizPassed, quizAttempts: tried?.attempts ?? 0,
     });
     if (lesson.isRequired) {
