@@ -4,7 +4,7 @@ import { enqueue } from '../jobs.js';
 import { toId } from '../validate.js';
 import { audit } from './audit.js';
 import { ANSWER_MAX_CHARS, CHECKPOINT_LIMITS, cleanAnswer, cleanCheckpoint } from './checkpointRules.js';
-import { giveBackRequest, NOTHING_BILLED, requestsLeft, useRequest } from './coach.js';
+import { coachOpenFor, giveBackRequest, nothingBilled, requestsLeft, useRequest } from './coach.js';
 import { openLesson } from './learning.js';
 import { AI_DRAFTS_PER_DAY } from './quizzes.js';
 import { clock, currentFingerprint, draftSourceProblem, draftSources, sourceFingerprint } from './quizSources.js';
@@ -33,6 +33,11 @@ export const CHECKPOINT_AI_OFF = 'AI drafting is turned off on this server. Writ
 export const DRAFT_CHANGED = 'The transcript changed while the AI was writing, so the draft was not stored. Start the draft again.';
 export const DRAFT_NOT_EDITABLE = 'The version is no longer a draft or the published version, so the AI draft was not stored.';
 export const NOT_ASSESSED = 'Your answer could not be assessed. Answer again.';
+/** The provider's public messages speak of quiz questions; on the checkpoint draft path they speak of checkpoints. */
+export const checkpointWording = (message) => String(message ?? '')
+  .replace('write the questions by hand', 'write the checkpoints by hand')
+  .replace('draft questions from this material', 'draft checkpoints from this transcript');
+export const CHECKPOINT_BUDGET_USED = checkpointWording(BUDGET_USED);
 const STALLED = 'The AI draft stopped before it finished. Try again or write the checkpoints by hand.';
 const WAIT_FOR_DRAFT = 'Wait until the AI draft is ready.';
 // Transcript sent with an answer: the passages up to the checkpoint's time, the latest ones first, within this many characters.
@@ -62,7 +67,7 @@ async function draftRunning(db, versionId) {
 async function draftBlockedReason(db, versionId, ai, kind) {
   if (kind !== 'video') return VIDEO_ONLY;
   if (!ai?.available) return CHECKPOINT_AI_OFF;
-  if (await ai.budgetUsed?.(db)) return BUDGET_USED;
+  if (await ai.budgetUsed?.(db)) return CHECKPOINT_BUDGET_USED;
   return draftSourceProblem(db, versionId);
 }
 
@@ -354,7 +359,7 @@ export async function failAnswer(db, answerId, message = NOT_ASSESSED) {
 }
 
 /**
- * Ends a pending answer for which nothing was billed (NOTHING_BILLED in coach.js: AI off, budget or quota, busy,
+ * Ends a pending answer for which nothing was billed (nothingBilled in coach.js: AI off, budget or quota, busy,
  * unreachable, access lost) and gives back the coach request it used, on the day it was given. Only once.
  */
 export async function abandonAnswer(db, answerId) {
@@ -363,14 +368,17 @@ export async function abandonAnswer(db, answerId) {
 }
 
 /**
- * True while the answer may still be assessed: its author is active and can still open the lesson, and the checkpoint
- * is still approved on the lesson's current published version (openCheckpoint). The job asks before every call.
+ * True while the answer may still be assessed: the coach is still open to its author (AI on, AI_COACH_ENABLED,
+ * coachOpenFor), the author is active and can still open the lesson, and the checkpoint is still approved on the
+ * lesson's current published version (openCheckpoint). The job asks before every call.
  */
-export async function answerStillOpen(db, answerId) {
+export async function answerStillOpen(db, { config, ai }, answerId) {
   const [row] = await db.query(
     `SELECT a.checkpoint_id, u.id, u.role, u.status FROM checkpoint_answers a JOIN users u ON u.id = a.user_id WHERE a.id = ?`, [answerId]);
   if (!row || row.status !== 'active') return false;
-  return Boolean(await openCheckpoint(db, { id: row.id, role: row.role, status: row.status }, row.checkpoint_id));
+  const user = { id: row.id, role: row.role, status: row.status };
+  if (!coachOpenFor(config, ai, user)) return false;
+  return Boolean(await openCheckpoint(db, user, row.checkpoint_id));
 }
 
 /**
@@ -407,7 +415,7 @@ export async function answerCheckpoint(db, { config, ai, now = () => new Date() 
       later = false;
     } catch (err) {
       if (!(err instanceof AiError)) console.error(`[checkpoints] answer ${answerId} not assessed: ${err.message}`);
-      else if (!NOTHING_BILLED.has(err.outcome)) {
+      else if (!nothingBilled(err.outcome)) {
         await failAnswer(db, answerId);
         later = false;
       }

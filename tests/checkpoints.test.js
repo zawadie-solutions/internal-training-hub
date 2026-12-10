@@ -2,14 +2,14 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { createAi, BUDGET_USED } from '../server/ai/provider.js';
+import { createAi } from '../server/ai/provider.js';
 import { ASSESS_INSTRUCTIONS, CHECKPOINT_DRAFT_INSTRUCTIONS } from '../server/ai/checkpoints.js';
 import { createApp } from '../server/app.js';
 import { assessCheckpointHandler } from '../server/handlers/assessCheckpoint.js';
 import { draftCheckpointsHandler } from '../server/handlers/draftCheckpoints.js';
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import { AI_DRAFTS_PER_DAY } from '../server/services/quizzes.js';
-import { ANSWER_MAX_CHARS, CHECKPOINT_LIMITS } from '../server/services/checkpoints.js';
+import { ANSWER_MAX_CHARS, CHECKPOINT_BUDGET_USED, CHECKPOINT_LIMITS } from '../server/services/checkpoints.js';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { testConfig } from './helpers/config.js';
@@ -56,7 +56,8 @@ const assessed = (over = {}) => aiAnswer({ verdict: 'correct', feedback: 'Well d
 const drafted = (items) => aiAnswer({ checkpoints: items });
 const draftItem = (over = {}) => ({ question: 'Why check the escrow figures?', expected_answer: 'They must match the statement.', source_ids: ['S1'], video_seconds: 70, ...over });
 const runDraft = (versionId = lesson.versionId, attempt = 1, payload = {}) => draftCheckpointsHandler({ ai })({ versionId, ...payload }, { db: t.db, attempt });
-const runAssess = (answerId, attempt = 1, withAi = ai) => assessCheckpointHandler({ ai: withAi })({ answerId }, { db: t.db, attempt });
+const runAssess = (answerId, attempt = 1, withAi = ai, coach = ON) =>
+  assessCheckpointHandler({ ai: withAi, config: testConfig({ coach }) })({ answerId }, { db: t.db, attempt });
 const jobs = (type) => q('SELECT payload, status, run_after > UTC_TIMESTAMP(3) + INTERVAL 1 HOUR AS later FROM jobs WHERE type = ? ORDER BY id', [type]);
 
 beforeAll(async () => {
@@ -294,8 +295,8 @@ describe('AI draft from the transcript (C5, C6)', () => {
     await q("INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome) VALUES ('coach_answer', 'm', 1, 1, 2, 1, 'ok')");
     const res = await start();
     expect(res.status).toBe(503);
-    expect(res.body.error).toBe(BUDGET_USED);
-    expect((await (await as(w.leadA)).get(leadUrl())).body.draftBlocked).toBe(BUDGET_USED);
+    expect(res.body.error).toBe(CHECKPOINT_BUDGET_USED);
+    expect((await (await as(w.leadA)).get(leadUrl())).body.draftBlocked).toBe(CHECKPOINT_BUDGET_USED);
     // Permission is still checked first.
     expect((await start(w.learner)).status).toBe(403);
     expect((await start(w.leadB)).status).toBe(404);
@@ -391,13 +392,14 @@ describe('AI draft from the transcript (C5, C6)', () => {
     client.answerNext(errors.server(), errors.server());
     await runDraft(lesson.versionId, 3);
     expect((await q('SELECT status, error FROM checkpoint_drafts'))[0]).toMatchObject({ status: 'failed', error: expect.stringMatching(/busy/) });
+    expect((await q('SELECT error FROM checkpoint_drafts'))[0].error).toMatch(/write the checkpoints by hand/);   // not "questions"
 
     await q("UPDATE checkpoint_drafts SET status = 'pending', error = NULL");
     spend.monthlyBudgetUsd = 0.01;
     await q("INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome) VALUES ('coach_answer', 'm', 1, 1, 1, 1, 'ok')");
     const calls = client.calls.length;
     await runDraft(lesson.versionId, 1);
-    expect((await q('SELECT status, error FROM checkpoint_drafts'))[0]).toMatchObject({ status: 'failed', error: BUDGET_USED });
+    expect((await q('SELECT status, error FROM checkpoint_drafts'))[0]).toMatchObject({ status: 'failed', error: CHECKPOINT_BUDGET_USED });
     expect(client.calls).toHaveLength(calls);
   });
 
@@ -764,6 +766,29 @@ describe('review fixes: edits, requests given back, access re-checked', () => {
     }
   });
 
+  test.each([
+    ['the coach was switched off (AI_COACH_ENABLED=false)', { mode: 'off', dailyLimit: 50 }],
+    ['the coach is for leads only and the author is a learner', { mode: 'leads', dailyLimit: 50 }],
+  ])('the job re-checks AI_COACH_ENABLED: %s fails the answer, frees it and gives the request back', async (_name, coach) => {
+    const id = await addCheckpoint(lesson.versionId);
+    const answerId = await pendingAnswer(id);
+    const calls = client.calls.length;
+    await runAssess(answerId, 1, ai, coach);
+    expect(client.calls).toHaveLength(calls);
+    expect((await q('SELECT status, pending_key FROM checkpoint_answers WHERE id = ?', [answerId]))[0]).toEqual({ status: 'failed', pending_key: null });
+    expect(await used()).toBe(0);
+    expect((await (await as(w.learner)).post(answerUrl(id), { answer: 'Again.' })).status).toBe(201);   // not blocked
+  });
+
+  test('with the coach for leads only, a lead\'s pending answer is still assessed', async () => {
+    const id = await addCheckpoint(lesson.versionId);
+    client.answerNext(errors.server(), errors.server());
+    const res = await (await as(w.leadA)).post(answerUrl(id), { answer: 'The figures.' });
+    expect(res.body.answer.status).toBe('pending');
+    await runAssess(res.body.answer.id, 1, ai, { mode: 'leads', dailyLimit: 50 });
+    expect((await q('SELECT status FROM checkpoint_answers WHERE id = ?', [res.body.answer.id]))[0].status).toBe('assessed');
+  });
+
   test('access is re-checked after a budget wait too', async () => {
     const id = await addCheckpoint(lesson.versionId);
     spend.monthlyBudgetUsd = 0.01;
@@ -811,7 +836,7 @@ describe('worker', () => {
   test('has both checkpoint handlers registered', async () => {
     const source = await readFile(new URL('../scripts/worker.js', import.meta.url), 'utf8');
     expect(source).toMatch(/draft_checkpoints: draftCheckpointsHandler\(\{ ai: createAi\(config\) \}\)/);
-    expect(source).toMatch(/assess_checkpoint: assessCheckpointHandler\(\{ ai: createAi\(config\) \}\)/);
+    expect(source).toMatch(/assess_checkpoint: assessCheckpointHandler\(\{ ai: createAi\(config\), config \}\)/);
   });
 });
 

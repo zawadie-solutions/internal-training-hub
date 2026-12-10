@@ -1,9 +1,8 @@
 import { Router } from 'express';
 import { loadAccess } from '../middleware/content.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
-import { BUDGET_USED } from '../ai/provider.js';
 import {
-  addCheckpoint, answerCheckpoint, approveCheckpoint, CHECKPOINT_AI_OFF, checkpointDetail, CheckpointError, cleanAnswer,
+  addCheckpoint, answerCheckpoint, approveCheckpoint, CHECKPOINT_AI_OFF, CHECKPOINT_BUDGET_USED, checkpointDetail, CheckpointError, cleanAnswer,
   deleteCheckpoint, learnCheckpoints, startCheckpointDraft, updateCheckpoint,
 } from '../services/checkpoints.js';
 import { coachOpenFor } from '../services/coach.js';
@@ -35,7 +34,7 @@ export function checkpointsRouter({ db, ai }) {
   // AI draft from the transcript: queued, answered 202; the screen polls GET until draftStatus is ready or failed.
   router.post('/:id/checkpoints/draft', loadAccess('version'), async (req, res, next) => {
     if (!ai?.available) return res.status(503).json({ error: CHECKPOINT_AI_OFF });
-    if (await ai.budgetUsed?.(db)) return res.status(503).json({ error: BUDGET_USED });   // before any daily draft is used (C6)
+    if (await ai.budgetUsed?.(db)) return res.status(503).json({ error: CHECKPOINT_BUDGET_USED });   // before any daily draft is used (C6)
     return change((r) => startCheckpointDraft(db, r.access, r.auth.user.id), 202)(req, res, next);
   });
 

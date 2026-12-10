@@ -163,6 +163,23 @@ describe('the monthly budget stop, inside the provider before any call', () => {
   });
 });
 
+describe('a used-up budget never changes who may start a draft', () => {
+  test('a learner still gets 403 and a lead of another team 404, not the budget message', async () => {
+    const { ai } = fakeAi({ aiSpend: BUDGET });
+    const app = createApp({ db: t.db, config: testConfig({ uploadDir: t.config.uploadDir, aiSpend: BUDGET }), storage: {}, clientDir: 'none', video: t.video, ai });
+    const { versionId } = await sopLesson();
+    await spent(10);
+    const url = `/api/versions/${versionId}/quiz/draft`;
+    const asLearner = await (await signedIn(app, w.learner.email)).post(url, {});
+    expect(asLearner.status).toBe(403);
+    expect(asLearner.body.error).not.toBe(BUDGET_USED);
+    const asOtherLead = await (await signedIn(app, w.leadB.email)).post(url, {});
+    expect(asOtherLead.status).toBe(404);
+    expect(asOtherLead.body.error).not.toBe(BUDGET_USED);
+    expect((await (await signedIn(app, w.leadA.email)).post(url, {})).status).toBe(503);
+  });
+});
+
 describe('cost rows are never lost', () => {
   test('an estimate too large for the column is capped, so the row is kept and the budget still stops', async () => {
     expect(estimateCost(4e9, 4e9, { inputPerMTok: 1000, outputPerMTok: 1000 })).toBe(999999.999999);
@@ -267,6 +284,9 @@ describe('the budget email (send_email kind ai_budget)', () => {
     await sendEmailHandler({ mailer, config })({ kind: 'ai_budget', userId: w.admin.id, month: month(), level: 100 }, { db: t.db });
     expect(mailer.sent[1].subject).toBe('The AI budget for this month is used up');
     expect(mailer.sent[1].text).toMatch(/All AI work is stopped until the month ends/);
+    expect(mailer.sent[1].text).toMatch(/AI quiz and checkpoint drafts fail/);
+    expect(mailer.sent[1].text).toMatch(/the coach is unavailable/);
+    expect(mailer.sent[1].text).toMatch(/checkpoint answers wait as pending/);
   });
 
   test('skipped for a deactivated admin, a past month, or a budget raised or removed since', async () => {

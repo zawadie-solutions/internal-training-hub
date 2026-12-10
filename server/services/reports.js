@@ -98,7 +98,7 @@ const summarise = (rows) => {
   };
 };
 
-/** What one lesson's quiz shows in a report: passed, failed (tried, below the pass mark), not tried, or not needed. */
+/** What one lesson's quiz shows in a report: passed, failed (tried, below the pass mark), not tried, or not needed (shown as "Completed earlier"). */
 function quizResult(state) {
   if (state.quizPassed) return 'passed';
   // A lesson completed without its quiz (before it had one) is never asked for it (FR-PRG-02).

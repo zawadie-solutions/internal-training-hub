@@ -1,6 +1,6 @@
 import { AiError } from '../ai/provider.js';
 import { CHECKPOINT_DRAFT_INSTRUCTIONS, CHECKPOINT_DRAFT_SCHEMA, DRAFT_TASK, checkpointDraftInput, draftCount, readCheckpointDraft } from '../ai/checkpoints.js';
-import { DRAFT_CHANGED, DRAFT_NOT_EDITABLE, failCheckpointDraft, storeCheckpointDraft } from '../services/checkpoints.js';
+import { checkpointWording, DRAFT_CHANGED, DRAFT_NOT_EDITABLE, failCheckpointDraft, storeCheckpointDraft } from '../services/checkpoints.js';
 import { cutNotice, draftSources, sourceFingerprint } from '../services/quizSources.js';
 import { DRAFT_RUNS } from './draftQuestions.js';
 
@@ -44,7 +44,7 @@ export function draftCheckpointsHandler({ ai }) {
     } catch (err) {
       if (err instanceof AiError && err.transient && attempt < DRAFT_RUNS) throw new Error(`AI checkpoint draft not written yet: ${err.outcome}`);
       if (!(err instanceof AiError)) console.error(`[worker] AI checkpoint draft for version ${versionId} failed: ${err.message}`);
-      return failCheckpointDraft(db, versionId, err instanceof AiError ? err.publicMessage : FAILED);
+      return failCheckpointDraft(db, versionId, err instanceof AiError ? checkpointWording(err.publicMessage) : FAILED);
     }
 
     if ((await storeCheckpointDraft(db, versionId, items, source, cutNotice(cut))) === 'not_editable') {

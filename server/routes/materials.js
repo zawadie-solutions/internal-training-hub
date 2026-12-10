@@ -139,7 +139,7 @@ export function materialsRouter({ db, config }) {
 
   // A screenshot's description for the coach (C1, FR-AI-01): written by a lead, never by the AI from the image. Like a
   // transcript correction it may change on a version in review or published, without a new draft; not when archived.
-  // Lock order as in publishing: the lesson row, then the version row (whose state is checked under the lock).
+  // Lock order as in publishing: the lesson row, then the version rows (state checked under the lock), then materials.
   // A correction on the published version also reaches newer drafts and versions in review that copied the old text
   // (same file, same text, compared exactly), so publishing one of them does not bring the old text back. A draft's
   // own edit is kept.
@@ -154,15 +154,20 @@ export function materialsRouter({ db, config }) {
       await tx.query('SELECT id FROM lessons WHERE id = ? FOR UPDATE', [req.access.lessonId]);
       const [version] = await tx.query('SELECT status, version_no FROM lesson_versions WHERE id = ? FOR UPDATE', [row.lesson_version_id]);
       if (!version || version.status === 'archived') return false;
+      // Every version row before any material row, as a draft edit locks them (lesson, version, then its materials).
+      const newer = version.status === 'published'
+        ? (await tx.query(
+          "SELECT id FROM lesson_versions WHERE lesson_id = ? AND version_no > ? AND status IN ('draft', 'in_review') ORDER BY id FOR UPDATE",
+          [req.access.lessonId, version.version_no])).map((v) => v.id)
+        : [];
       const [current] = await tx.query('SELECT description FROM materials WHERE id = ? FOR UPDATE', [row.id]);
       if (!current) return false;
       await tx.query('UPDATE materials SET description = ? WHERE id = ?', [description, row.id]);
       let alsoChanged = [];
-      if (version.status === 'published' && current.description !== description) {
+      if (newer.length && current.description !== description) {
         const copies = await tx.query(
-          `SELECT m.id, m.description FROM materials m JOIN lesson_versions v ON v.id = m.lesson_version_id
-           WHERE v.lesson_id = ? AND v.version_no > ? AND v.status IN ('draft', 'in_review')
-             AND m.type = 'screenshot' AND m.stored_name = ? FOR UPDATE`, [req.access.lessonId, version.version_no, row.stored_name]);
+          `SELECT id, description FROM materials WHERE lesson_version_id IN (${newer.map(() => '?').join(',')})
+             AND type = 'screenshot' AND stored_name = ? ORDER BY id FOR UPDATE`, [...newer, row.stored_name]);
         alsoChanged = copies.filter((c) => c.description === current.description).map((c) => c.id);
         if (alsoChanged.length) await tx.query(`UPDATE materials SET description = ? WHERE id IN (${alsoChanged.map(() => '?').join(',')})`, [description, ...alsoChanged]);
       }

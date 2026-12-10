@@ -382,12 +382,13 @@ describe('the draft_questions job', () => {
   });
 
   test('the whole call stays under its deadline even when retrying', async () => {
-    const slow = fakeAi({ attemptMs: 150, totalMs: 200, retryWaitMs: 5 });
+    // Two full attempts would take over 1,200 ms; the deadline is 800 ms. The bound leaves room for a loaded run.
+    const slow = fakeAi({ attemptMs: 600, totalMs: 800, retryWaitMs: 5 });
     await queue();
     slow.client.fallback = () => new Promise(() => {});
     const started = Date.now();
     await expect(draftQuestionsHandler({ ai: slow.ai })({ versionId }, { db: t.db, attempt: 1 })).rejects.toThrow(/timeout/);
-    expect(Date.now() - started).toBeLessThan(400);
+    expect(Date.now() - started).toBeLessThan(1150);
   });
 
   test('a reached budget (429 insufficient_quota) is not retried, by the call or the worker: the lead is told at once', async () => {

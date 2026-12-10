@@ -7,7 +7,8 @@ import { COACH_INSTRUCTIONS } from '../server/ai/coachAnswer.js';
 import { createApp } from '../server/app.js';
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import { sendEmailHandler } from '../server/handlers/sendEmail.js';
-import { COACH_BUDGET_USED, COACH_UNAVAILABLE, NOT_COVERED } from '../server/services/coach.js';
+import { AuthenticationError, BadRequestError, NotFoundError } from 'openai';
+import { COACH_BUDGET_USED, COACH_UNAVAILABLE, NOT_COVERED, nothingBilled } from '../server/services/coach.js';
 import { addMember, createUser, queuedEmails, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { testConfig } from './helpers/config.js';
@@ -305,6 +306,26 @@ describe('daily limit, budget and failures (C3, C6)', () => {
     expect((await q('SELECT outcome FROM ai_usage ORDER BY id')).map((r) => r.outcome)).toEqual(['quota', 'server_error', 'server_error', 'timeout', 'rate_limited']);
   });
 
+  test('OpenAI refusing the request itself (a 4xx such as a wrong key or model) is never billed: 503 and the request is given back', async () => {
+    client.answerNext(new AuthenticationError(401, { message: 'bad key' }, 'Unauthorized', new Headers()));
+    expect((await askAs(w.learner)).status).toBe(503);
+    client.answerNext(new NotFoundError(404, { message: 'no such model' }, 'Not found', new Headers()));
+    expect((await askAs(w.learner)).status).toBe(503);
+    client.answerNext(new BadRequestError(400, { message: 'bad request' }, 'Bad request', new Headers()));
+    expect((await askAs(w.learner)).status).toBe(503);
+    expect((await (await as(t.app, w.learner)).get(`/api/coach/lessons/${lessonId}`)).body.coach.remaining).toBe(50);
+    expect((await q('SELECT outcome FROM ai_usage ORDER BY id')).map((r) => r.outcome)).toEqual(['api_401', 'api_404', 'api_400']);
+  });
+
+  test('nothingBilled: the unbilled outcomes and OpenAI 4xx refusals, never a billed failure', () => {
+    for (const outcome of ['budget', 'quota', 'connection', 'timeout', 'rate_limited', 'server_error', 'api_400', 'api_401', 'api_403', 'api_404', 'api_422']) {
+      expect(nothingBilled(outcome)).toBe(true);
+    }
+    for (const outcome of ['ok', 'incomplete', 'refused', 'invalid_json', 'invalid_output', 'error', 'status_failed', 'api_429', 'api_500', 'api_4000', 'xapi_401', undefined, null]) {
+      expect(nothingBilled(outcome)).toBe(false);
+    }
+  });
+
   test('an answer that was billed (unreadable, cut off, refused) keeps the request, so failures cannot be forced for free', async () => {
     client.answerNext(aiAnswer({ covered: 'yes' }));
     expect((await askAs(w.learner)).status).toBe(503);
@@ -406,6 +427,7 @@ describe('FR-AI-05: not covered, sent on to the team lead, who replies', () => {
     expect(await queuedEmails(t.db)).toEqual([{ kind: 'escalation', userId: w.admin.id, escalationId: id }]);
     const lead = await as(t.app, w.leadA);
     expect((await lead.get('/api/escalations')).body).toEqual({ escalations: [], openCount: 0 });
+    expect((await lead.get('/api/escalations?count=1')).body).toEqual({ openCount: 0 });          // the sidebar badge leaves it out too
     expect((await lead.post(`/api/escalations/${id}/reply`, { reply: 'Self answer' })).status).toBe(404);
     expect((await lead.post(`/api/escalations/${id}/close`)).status).toBe(404);
     const admin = await as(t.app, w.admin);

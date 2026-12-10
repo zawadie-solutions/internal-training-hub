@@ -28,7 +28,7 @@ try {
     cleanup: cleanupHandler({ uploadDir: config.uploadDir }),
     draft_questions: draftQuestionsHandler({ ai: createAi(config) }),
     draft_checkpoints: draftCheckpointsHandler({ ai: createAi(config) }),
-    assess_checkpoint: assessCheckpointHandler({ ai: createAi(config) }),
+    assess_checkpoint: assessCheckpointHandler({ ai: createAi(config), config }),
   };
   // A failure here must not stop the worker from sending the emails that are waiting.
   // One rule at a time: a failing rule must not keep the others from being queued.

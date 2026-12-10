@@ -17,10 +17,11 @@ export const REPLY_MAX_CHARS = 2000;
 export const HISTORY_TURNS = 6;          // messages sent back to the model, learner and coach together
 const HISTORY_SHOWN = 100;
 const MAX_OUTPUT_TOKENS = 1000;
-// Outcomes where nothing was billed: no attempt was sent, or none came back. Only then is the request given back, so
-// a billed answer that could not be used (cut off, refused, unreadable) cannot be repeated for free.
+// Outcomes where nothing was billed: no attempt was sent, none came back, or OpenAI refused the request itself (a 4xx
+// such as a wrong key or model, never billed). Only then is the request given back, so a billed answer that could not
+// be used (cut off, refused, unreadable) cannot be repeated for free.
 const NOTHING_BILLED = new Set(['budget', 'quota', 'connection', 'timeout', 'rate_limited', 'server_error']);
-export { NOTHING_BILLED };
+export const nothingBilled = (outcome) => NOTHING_BILLED.has(outcome) || (/^api_4\d\d$/.test(outcome ?? '') && outcome !== 'api_429');
 
 export const COACH_BUDGET_USED = 'The coach is unavailable: the AI budget for this month is used up. Try again next month, or ask your team lead.';
 export const COACH_UNAVAILABLE = 'The coach is unavailable right now. Try again in a few minutes.';
@@ -184,7 +185,7 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
         answer = { covered: true, answer: data.answer || NOT_COVERED, sourceIds, conflict: data.conflict && types.size >= 2 };
       }
     } catch (err) {
-      if (!(err instanceof AiError) || NOTHING_BILLED.has(err.outcome)) await giveBackRequest(db, user.id, at);
+      if (!(err instanceof AiError) || nothingBilled(err.outcome)) await giveBackRequest(db, user.id, at);
       if (err instanceof AiError) {
         throw new CoachError(503, err.outcome === 'budget' || err.publicMessage === BUDGET_USED ? COACH_BUDGET_USED : COACH_UNAVAILABLE);
       }
