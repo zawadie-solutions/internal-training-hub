@@ -47,11 +47,11 @@ export const DRAFT_SCHEMA = {
  * The sources reach the model escaped, so it may copy "R&amp;D" into a question. Questions are stored as plain text
  * (the screens escape on render), so the entities are turned back; &amp; last, so "&amp;lt;" stays "&lt;".
  */
-const unescapeText = (value) => (typeof value === 'string'
+export const unescapeText = (value) => (typeof value === 'string'
   ? value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0*39;|&apos;/g, "'").replace(/&amp;/g, '&')
   : value);
 
-const escapeText = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const escapeText = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * The request text: the task, then every source labelled with its id and place (page, heading or video time). Source

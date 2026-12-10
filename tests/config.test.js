@@ -32,7 +32,24 @@ describe('configuration (spec section 13)', () => {
       watchThresholdPercent: 90,
       ai: null,
       aiSpend: { inputPerMTok: 0.1, outputPerMTok: 0.5, monthlyBudgetUsd: null },
+      coach: { mode: 'off', dailyLimit: 50 },
     });
+  });
+
+  test('the coach is hidden by default; AI_COACH_ENABLED is false, leads or true; AI_DAILY_USER_LIMIT is 50 by default (C1, C3)', () => {
+    const ai = { AI_ENABLED: 'true', OPENAI_API_KEY: 'sk-x' };
+    expect(load(ai).coach).toEqual({ mode: 'off', dailyLimit: 50 });
+    expect(load({ ...ai, AI_COACH_ENABLED: 'false' }).coach.mode).toBe('off');
+    expect(load({ ...ai, AI_COACH_ENABLED: 'leads' }).coach.mode).toBe('leads');
+    expect(load({ ...ai, AI_COACH_ENABLED: 'TRUE' }).coach.mode).toBe('on');
+    expect(() => load({ AI_COACH_ENABLED: 'yes' })).toThrow(/AI_COACH_ENABLED must be true, leads or false/);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(load({ AI_COACH_ENABLED: 'true' }).ai).toBeNull();
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/AI_COACH_ENABLED is set but AI_ENABLED is not true/));
+    } finally { warn.mockRestore(); }
+    expect(load({ AI_DAILY_USER_LIMIT: '5' }).coach.dailyLimit).toBe(5);
+    for (const bad of ['0', '-1', '2.5', 'many', '10001']) expect(() => load({ AI_DAILY_USER_LIMIT: bad })).toThrow(/AI_DAILY_USER_LIMIT must be a whole number/);
   });
 
   test('AI is off by default; AI_ENABLED=true needs OPENAI_API_KEY; the authoring model falls back to OPENAI_MODEL (Q1, Q10)', () => {

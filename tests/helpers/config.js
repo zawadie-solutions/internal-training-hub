@@ -14,5 +14,6 @@ export const testConfig = (overrides = {}) => ({
   watchThresholdPercent: 90,
   ai: null,
   aiSpend: { inputPerMTok: 0.1, outputPerMTok: 0.5, monthlyBudgetUsd: null },
+  coach: { mode: 'off', dailyLimit: 50 },
   ...overrides,
 });

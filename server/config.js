@@ -86,6 +86,17 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     ai = { apiKey: value('OPENAI_API_KEY'), model, authoringModel: value('OPENAI_MODEL_AUTHORING') || model };
   }
 
+  // The ask-the-coach chat (plan 2026-12-10, C1, C3): false (default) hides it, leads shows it to team leads and admins
+  // only (for the evaluation in spec section 9), true shows it to everyone. It also needs AI_ENABLED=true.
+  const coachText = value('AI_COACH_ENABLED').toLowerCase();
+  if (!['', 'false', 'leads', 'true'].includes(coachText)) throw new ConfigError('AI_COACH_ENABLED must be true, leads or false.');
+  const coachMode = { true: 'on', leads: 'leads' }[coachText] ?? 'off';
+  if (coachMode !== 'off' && !ai) console.warn('[config] AI_COACH_ENABLED is set but AI_ENABLED is not true, so the coach stays hidden.');
+  const dailyText = value('AI_DAILY_USER_LIMIT') || '50';
+  if (!/^\d+$/.test(dailyText) || Number(dailyText) < 1 || Number(dailyText) > 10000) {
+    throw new ConfigError('AI_DAILY_USER_LIMIT must be a whole number from 1 to 10000.');
+  }
+
   // AI cost estimate and monthly budget (plan 2026-12-10, C6). Read even with AI off, so the AI usage screen can show
   // past months. Defaults: gpt-6-luna standard prices, OpenAI pricing page, checked 10 December 2026.
   const dollars = (name, fallback) => {
@@ -142,5 +153,6 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     watchThresholdPercent: Number(thresholdText),
     ai,
     aiSpend,
+    coach: { mode: coachMode, dailyLimit: Number(dailyText) },
   };
 }

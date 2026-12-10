@@ -7,6 +7,7 @@ import { adminRouter } from './routes/admin.js';
 import { assignmentsRouter } from './routes/assignments.js';
 import { authRouter } from './routes/auth.js';
 import { bundlesRouter } from './routes/bundles.js';
+import { coachRouter, escalationsRouter } from './routes/coach.js';
 import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
 import { learnRouter } from './routes/learn.js';
@@ -96,6 +97,8 @@ export function createApp({ db, config, storage, clientDir, video, ai }) {
   app.use('/api/assignments', assignmentsRouter({ db }));
   app.use('/api/bundles', bundlesRouter({ db }));
   app.use('/api/admin', adminRouter({ db, config }));
+  app.use('/api/coach', coachRouter({ db, config, ai }));
+  app.use('/api/escalations', escalationsRouter({ db }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {

@@ -77,6 +77,50 @@ async function sendBudgetAlert({ mailer, config }, payload, db) {
   });
 }
 
+/** Escalation text in a plain-text email: kept as written, on its own indented lines so it reads as a quotation. */
+const quoted = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => `  ${line}`).join('\n');
+
+async function escalationRow(db, id) {
+  const [row] = await db.query(
+    `SELECT e.id, e.type, e.status, e.question, e.answer, e.reply, e.lesson_id, e.user_id, u.name AS learner,
+       c.title AS course, COALESCE(v.title, pv.title) AS lesson
+     FROM escalations e JOIN users u ON u.id = e.user_id JOIN lessons l ON l.id = e.lesson_id JOIN courses c ON c.id = l.course_id
+     LEFT JOIN lesson_versions v ON v.id = e.lesson_version_id LEFT JOIN lesson_versions pv ON pv.id = l.published_version_id
+     WHERE e.id = ?`, [id]);
+  return row ?? null;
+}
+
+/**
+ * Job payload: { kind: 'escalation', userId, escalationId } (plan 2026-12-10, C4; FR-AI-05, FR-AI-06). Skipped when the
+ * person is no longer active, may no longer manage the lesson, or the question is no longer open.
+ */
+async function sendEscalation({ mailer, config }, payload, db) {
+  const [user] = await db.query("SELECT id, email, role FROM users WHERE id = ? AND status = 'active'", [payload.userId]);
+  const row = user ? await escalationRow(db, payload.escalationId) : null;
+  if (!row || row.status !== 'open' || !(await contentAccess(db, user, 'lesson', row.lesson_id))) return;
+  const where = `the lesson "${row.lesson}" in the course "${row.course}"`;
+  const text = row.type === 'conflict'
+    ? `Hello,\n\nWhile answering ${row.learner || 'a learner'} about ${where}, the AI coach found that the lesson material disagrees with itself. The coach followed the SOP.\n\nQuestion:\n${quoted(row.question)}\n\nCoach's answer:\n${quoted(row.answer)}\n\nCheck the material, then close the question with a note:\n\n${config.appUrl}/questions`
+    : `Hello,\n\n${row.learner || 'A learner'} asked the AI coach a question about ${where} that the lesson material does not cover:\n\n${quoted(row.question)}\n\nReply on the Questions page; the learner sees your reply in the coach and by email:\n\n${config.appUrl}/questions`;
+  await mailer.send({
+    to: user.email,
+    subject: row.type === 'conflict' ? 'The AI coach found a conflict in a lesson' : 'A learner has a question for you',
+    text,
+  });
+}
+
+/** Job payload: { kind: 'escalation_reply', userId, escalationId }. Skipped when the learner is no longer active. */
+async function sendEscalationReply({ mailer, config }, payload, db) {
+  const [user] = await db.query("SELECT email FROM users WHERE id = ? AND status = 'active'", [payload.userId]);
+  const row = user ? await escalationRow(db, payload.escalationId) : null;
+  if (!row || row.user_id !== payload.userId || row.type !== 'uncovered' || !row.reply) return;
+  await mailer.send({
+    to: user.email,
+    subject: 'Your team lead replied to your question',
+    text: `Hello,\n\nYour team lead replied to the question you asked about the lesson "${row.lesson}" in the course "${row.course}".\n\nYour question:\n${quoted(row.question)}\n\nReply:\n${quoted(row.reply)}\n\nOpen the lesson:\n\n${config.appUrl}/lessons/${row.lesson_id}`,
+  });
+}
+
 /**
  * Job payload: { kind: 'invite' | 'reset', userId, token }. The worker clears the payload when the job ends.
  * The token goes after "#" so it is never sent to the server in a request.
@@ -86,6 +130,8 @@ export function sendEmailHandler({ mailer, config }) {
     if (payload?.kind === 'review') return sendReviewRequest({ mailer, config }, payload, db);
     if (payload?.kind === 'handover') return sendHandover({ mailer, config }, payload, db);
     if (payload?.kind === 'ai_budget') return sendBudgetAlert({ mailer, config }, payload, db);
+    if (payload?.kind === 'escalation') return sendEscalation({ mailer, config }, payload, db);
+    if (payload?.kind === 'escalation_reply') return sendEscalationReply({ mailer, config }, payload, db);
     const message = Object.hasOwn(MESSAGES, payload?.kind) ? MESSAGES[payload.kind] : null;
     if (!message) throw new Error('send_email needs a known kind');
     const [user] = await db.query('SELECT email, status FROM users WHERE id = ?', [payload.userId]);
