@@ -7,6 +7,7 @@ import { adminRouter } from './routes/admin.js';
 import { assignmentsRouter } from './routes/assignments.js';
 import { authRouter } from './routes/auth.js';
 import { bundlesRouter } from './routes/bundles.js';
+import { checkpointsRouter, learnCheckpointsRouter } from './routes/checkpoints.js';
 import { coachRouter, escalationsRouter } from './routes/coach.js';
 import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
@@ -92,6 +93,8 @@ export function createApp({ db, config, storage, clientDir, video, ai }) {
   app.use('/api/videos', videosRouter({ db, config, video }));
   app.use('/api/materials', materialsRouter({ db, config }));
   app.use('/api/versions', quizzesRouter({ db, ai }));
+  app.use('/api/versions', checkpointsRouter({ db, ai }));
+  app.use('/api/learn', learnCheckpointsRouter({ db, config, ai })); // before learnRouter, which signs every path in
   app.use('/api/learn', learnRouter({ db, config, video }));
   app.use('/api/progress', progressRouter({ db, config }));
   app.use('/api/assignments', assignmentsRouter({ db }));

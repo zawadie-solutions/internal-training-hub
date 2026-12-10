@@ -2,6 +2,7 @@ import { enqueue } from '../jobs.js';
 import { deleteStoredFile } from '../storage.js';
 import { materialJson } from './materialFiles.js';
 import { audit } from './audit.js';
+import { copyCheckpoints } from './checkpoints.js';
 import { reviewerIds } from './permissions.js';
 import { copyQuiz, DRAFT_STOPPED_BY_SUBMIT, failDraft, hasApprovedQuiz } from './quizzes.js';
 import { lockVersionForDeletion } from './versionLock.js';
@@ -104,6 +105,7 @@ export async function createDraft(db, lessonId, userId) {
       await tx.query('INSERT INTO material_chunks (material_id, position, heading_or_page, text) SELECT ?, position, heading_or_page, text FROM material_chunks WHERE material_id = ?', [copy.insertId, m.id]);
     }
     await copyQuiz(tx, source.id, draftId);
+    await copyCheckpoints(tx, source.id, draftId);
     await audit(tx, userId, 'version.create', 'version', draftId, { lessonId, from: source.id });
     return draftId;
   });
@@ -220,7 +222,7 @@ export async function deleteVersion(db, access, userId, { video, uploadDir }) {
     await assertAnotherSurvives(tx, access.lessonId, access.versionId);
     // Read under the locks, so a material added while Mux was being called is in the list (the delete cascades to it).
     files = (await tx.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
-    await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript, materials, chunks and quiz
+    await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript, materials, chunks, quiz and checkpoints
     await audit(tx, userId, 'version.delete', 'version', access.versionId, { lessonId: access.lessonId, status });
   });
   for (const name of files) {
