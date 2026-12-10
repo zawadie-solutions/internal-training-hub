@@ -455,7 +455,7 @@ One script, `scripts/worker.js`, runs every minute (confirm hPanel allows this; 
 | `fetch_transcript` | Download and store captions | V1 |
 | `extract_document` | Extract SOP text | V1 |
 | `reconcile_videos` | Repair missed Mux events | V1 |
-| `cleanup` | Expired tokens and sessions, unused files; the 12-month purge of coach chat, handled escalations, daily coach request counts and finished checkpoint answers (section 15); checkpoint answers left pending over a day with no job to assess them fail and give their request back | V1 |
+| `cleanup` | Expired tokens and sessions, unused files; the 12-month purge of coach data only: coach chat, handled escalations, daily coach request counts and finished checkpoint answers (section 15; quiz attempts, `ai_usage` and `audit_log` are not purged); checkpoint answers left pending over a day with no job to assess them fail and give their request back | V1 |
 | `draft_questions` | AI draft of a lesson quiz | V1 |
 | `draft_checkpoints` | AI draft of a video lesson's checkpoints | V2 |
 | `assess_checkpoint` | Assess a checkpoint answer that waited as pending | V2 |
@@ -594,7 +594,8 @@ The build can start now using the defaults below; confirm them with the project 
 | AI draft retries and long material | Up to 6 calls per draft (section 9). Decided (developer decision, 10 December 2026): material over 240,000 characters is cut and the lead is told why, how much was used and where it was cut | Before AI drafting is turned on (retries) |
 | Spoken language of videos | English | M3 |
 | Pilot team, domain name, app name | Pre-Setup; domain to be confirmed; Internal Training Hub | M1, M5 |
-| How long to keep chat, attempts and logs | 12 months. The daily `cleanup` job deletes coach messages older than 12 months, escalations closed or answered more than 12 months ago (open ones stay), `coach_requests` days older than 12 months and checkpoint answers older than 12 months that are not pending | Before learners get the coach (`AI_COACH_ENABLED=true`) |
+| How long to keep coach data | 12 months, for coach data only. The daily `cleanup` job deletes coach messages older than 12 months, escalations closed or answered more than 12 months ago (open ones stay), `coach_requests` days older than 12 months and checkpoint answers older than 12 months that are not pending | Before learners get the coach (`AI_COACH_ENABLED=true`) |
+| Retention for quiz attempts, `ai_usage` and `audit_log` | Open: nothing deletes them yet (the 12-month purge covers coach data only). Developer to decide how long each is kept | Before go-live (M5) |
 | Learners' own text sent to OpenAI | The coach sends the learner's question, recent coach history and checkpoint answers (no names, emails or IDs). The approval of 9 December names training text, so confirm that it covers this | Before `AI_COACH_ENABLED=true` |
 | Coach evaluation pass mark | At least 18 of 20 covered questions correct with a valid source, and all 5 uncovered declined (section 9); the team lead scores it | Before `AI_COACH_ENABLED=true` |
 | AI prices per model | One price pair for every model, and cached input counted at the full price; a dearer `OPENAI_MODEL_AUTHORING` would be underestimated | Before a second model is used |

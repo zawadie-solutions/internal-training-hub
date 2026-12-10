@@ -176,7 +176,7 @@ describe('cleanup job: checkpoint answers stuck as pending (C5)', () => {
     const young = await pending(c5, 2);                         // less than a day: kept
     await job(young, 'failed');
     await job(orphan, 'queued', 'draft_checkpoints');           // another type naming the same id does not count
-    // The answers' day had two requests used.
+    // The answers' day had 5 requests used; the two abandoned answers give back 2, leaving 3.
     await q('INSERT INTO coach_requests (user_id, day, used) VALUES (?, DATE(UTC_TIMESTAMP(3) - INTERVAL 30 HOUR), 5)', [w.learner.id]);
     await clean();
     expect(await row(given)).toEqual({ status: 'failed', pending_key: null });
