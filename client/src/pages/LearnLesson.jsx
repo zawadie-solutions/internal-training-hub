@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import Icon from '../components/Icon.jsx';
@@ -11,6 +11,8 @@ import NextStep from '../components/lesson/NextStep.jsx';
 import LearnerTranscript from '../components/lesson/LearnerTranscript.jsx';
 import { ScreenshotList } from '../components/lesson/MaterialLists.jsx';
 import PlayerArea from '../components/lesson/PlayerArea.jsx';
+import CheckpointCard from '../components/checkpoints/CheckpointCard.jsx';
+import { useCheckpoints } from '../components/checkpoints/useCheckpoints.js';
 import CoachPanel from '../components/coach/CoachPanel.jsx';
 import { useCoach } from '../components/coach/useCoach.js';
 import LessonQuiz from '../components/quiz/LessonQuiz.jsx';
@@ -24,11 +26,23 @@ import { useWatchReporting } from '../useWatchReporting.js';
 const fileHref = (id) => `/api/learn/materials/${id}/download`;
 const crumbLink = 'min-w-0 break-words font-semibold text-primary underline-offset-2 hover:underline';
 
+/** Player handlers from two sources: each event calls both, the watch record's first. */
+function bothEvents(first, second) {
+  if (!second) return first;
+  const merged = { ...first };
+  for (const [name, handler] of Object.entries(second)) {
+    const before = first[name];
+    merged[name] = before ? (event) => { before(event); handler(event); } : handler;
+  }
+  return merged;
+}
+
 /**
  * The video, recording what is watched and starting where the person stopped (FR-PRG-01, FR-LRN-01).
  * Key it by lesson: the record belongs to one lesson. `onSaved(lessonId, answer)` hears of each accepted report.
+ * `moreEvents` are further player handlers (the checkpoints); they never replace the watch record's.
  */
-function WatchedVideo({ lesson, onSaved, playerRef, onPhase }) {
+function WatchedVideo({ lesson, onSaved, playerRef, onPhase, moreEvents }) {
   const { ready, threshold } = lesson.video;
   // Where to start is decided once: a background refresh must not move a player that is in use.
   const [resumeAt] = useState(lesson.video.resumeAt);
@@ -38,10 +52,11 @@ function WatchedVideo({ lesson, onSaved, playerRef, onPhase }) {
     onSaved(lesson.id, result);
   });
   const percent = Math.max(reported, lesson.video.percent);
+  const playerEvents = useMemo(() => bothEvents(events, moreEvents), [events, moreEvents]);
 
   return (
     <div className="space-y-2">
-      <PlayerArea path={`/learn/lessons/${lesson.id}/playback`} ready={ready} title={lesson.title} startTime={resumeAt} events={events} playerRef={playerRef} onPhase={onPhase}
+      <PlayerArea path={`/learn/lessons/${lesson.id}/playback`} ready={ready} title={lesson.title} startTime={resumeAt} events={playerEvents} playerRef={playerRef} onPhase={onPhase}
         notReadyText="This video is not available yet. Tell your team lead if it stays like this." />
       {ready && (
         <p className="text-sm text-ink-soft">
@@ -67,6 +82,7 @@ export default function LearnLesson() {
   const { lessonId } = useParams();
   const [state, reload, refresh] = useLearnPage(`/learn/lessons/${encodeURIComponent(lessonId)}`);
   const coach = useCoach(lessonId);
+  const checkpoints = useCheckpoints(lessonId, state.phase === 'ok' ? state.data.lesson.video?.resumeAt : 0);
   const desktop = useMediaQuery('(min-width: 1024px)');
   // The player element, and a time a coach source asked for before the player could take it (C3).
   const player = useRef(null);
@@ -116,6 +132,24 @@ export default function LearnLesson() {
     coachWas.current = coachPhase;
     if (was === 'ok' && coachPhase === 'hidden' && (document.activeElement === document.body || !document.activeElement)) heading.current?.focus();
   }, [coachPhase]);
+
+  // Coach questions and checkpoint answers use the same daily requests (C5): each passes on what is left.
+  const { setRemaining: setCoachRemaining } = coach;
+  const { setRemaining: setCheckpointRemaining } = checkpoints;
+  const coachLeft = coach.state.phase === 'ok' ? coach.state.coach.remaining : null;
+  const checkpointLeft = checkpoints.state.phase === 'ok' ? checkpoints.state.data.remaining : null;
+  useEffect(() => { if (coachLeft !== null) setCheckpointRemaining(coachLeft); }, [coachLeft, setCheckpointRemaining]);
+  useEffect(() => { if (checkpointLeft !== null) setCoachRemaining(checkpointLeft); }, [checkpointLeft, setCoachRemaining]);
+  // Checkpoints that disappear (switched off, or the lesson can no longer be opened) leave focus on the video.
+  const checkpointPhase = checkpoints.state.phase;
+  const checkpointWas = useRef(checkpointPhase);
+  useEffect(() => {
+    const was = checkpointWas.current;
+    checkpointWas.current = checkpointPhase;
+    if (was === 'ok' && checkpointPhase === 'hidden' && (document.activeElement === document.body || !document.activeElement)) {
+      (document.getElementById('lesson-video') ?? heading.current)?.focus();
+    }
+  }, [checkpointPhase]);
 
   if (state.phase === 'loading') return <Loading label="Loading lesson…" />;
   if (state.phase === 'denied') return <NoAccess />;
@@ -174,6 +208,14 @@ export default function LearnLesson() {
     return GONE;
   };
 
+  // Closing a checkpoint question: back to the player, playing again if the question stopped it.
+  const continueWatching = () => {
+    const resume = checkpoints.active?.wasPlaying;
+    checkpoints.close();
+    document.getElementById('lesson-video')?.focus();
+    if (resume) player.current?.play?.()?.catch?.(() => {});
+  };
+
   const coachShown = coach.state.phase !== 'hidden' && coach.state.phase !== 'loading';
   const coachPanel = coachShown && <CoachPanel coach={coach} onSource={goTo} sticky={desktop} />;
   // Keyed by lesson, so a player, its tokens and its record are never carried over to another lesson.
@@ -181,9 +223,10 @@ export default function LearnLesson() {
     <>
       {lesson.kind !== 'sop' && lesson.video && (
         <div id="lesson-video" tabIndex={-1} className="scroll-mt-20 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-          <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} playerRef={playerRef} onPhase={onPlayerPhase} />
+          <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} playerRef={playerRef} onPhase={onPlayerPhase} moreEvents={checkpoints.events} />
         </div>
       )}
+      {lesson.kind !== 'sop' && lesson.video && <CheckpointCard cps={checkpoints} onSource={goTo} onContinue={continueWatching} />}
       {lesson.kind === 'sop' && lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
       {lesson.kind === 'sop' && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} completed={completed} next={next} courseId={course.id} />}
     </>

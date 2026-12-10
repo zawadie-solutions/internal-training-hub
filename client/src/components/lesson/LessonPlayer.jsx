@@ -23,7 +23,8 @@ export default function LessonPlayer({ playback, title, onError, onPlaying, star
       disableCookies
       accentColor="#bb0045"
       onError={onError}
-      onPlaying={onPlaying}
+      // The page's own handler for this event (in `events`) runs too.
+      onPlaying={(event) => { events?.onPlaying?.(event); onPlaying?.(event); }}
       style={{ aspectRatio: '16 / 9', width: '100%', borderRadius: 12 }}
     />
   );

@@ -97,6 +97,11 @@ export function useCoach(lessonId) {
     }
   }, [state.lessonId, load]);
 
+  // Checkpoint answers use the same daily requests: the page passes on what they leave.
+  const setRemaining = useCallback((remaining) => {
+    setState((old) => (old.phase === 'ok' && old.coach.remaining !== remaining ? { ...old, coach: { ...old.coach, remaining } } : old));
+  }, []);
+
   const current = state.lessonId === lessonId ? state : { phase: 'loading', lessonId };
-  return { state: current, reload: load, draft, setDraft, ask, asking, problem, said, escalate };
+  return { state: current, reload: load, draft, setDraft, ask, asking, problem, said, escalate, setRemaining };
 }
