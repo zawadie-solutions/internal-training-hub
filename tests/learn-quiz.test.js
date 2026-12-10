@@ -98,7 +98,7 @@ describe('taking the quiz: POST /api/learn/lessons/:id/quiz/attempts (Q7, Q8)', 
     expect(await stored()).toHaveLength(0);
   });
 
-  test(`${QUIZ_PASS_PERCENT}% passes: 4 of 5 right completes the lesson; wrong answers get the right option and the explanation`, async () => {
+  test(`${QUIZ_PASS_PERCENT}% passes: 4 of 5 right completes the lesson; a wrong answer gets the explanation only, never the right option`, async () => {
     await watched(90);
     const ids = await questionIds();
     const res = await attempt(4);
@@ -107,8 +107,9 @@ describe('taking the quiz: POST /api/learn/lessons/:id/quiz/attempts (Q7, Q8)', 
     expect(res.body.courseProgress).toEqual({ completed: 1, total: 1, percent: 100 });
     expect(res.body.results).toEqual([
       ...ids.slice(0, 4).map((id) => ({ questionId: id, correct: true })),
-      { questionId: ids[4], correct: false, correctIndex: 0, explanation: 'Because 5.' },
+      { questionId: ids[4], correct: false, explanation: 'Because 5.' },
     ]);
+    expect(res.text).not.toMatch(/correctIndex|correct_index|Right \d/);
     const [row] = await stored();
     expect(row).toMatchObject({ user_id: w.learner.id, lesson_version_id: lesson.versionId, score_percent: 80, passed: 1 });
     expect(JSON.parse(row.answers)).toEqual(ids.map((id, i) => ({ questionId: id, choice: i < 4 ? 0 : 1 })));
@@ -122,6 +123,19 @@ describe('taking the quiz: POST /api/learn/lessons/:id/quiz/attempts (Q7, Q8)', 
     expect(res.body).toMatchObject({ scorePercent: 75, passed: false, bestScore: 75, completed: false });
     expect(await completions(four)).toHaveLength(0);
     expect((await learner.get(`/api/learn/lessons/${four.lessonId}`)).body.lesson).toMatchObject({ completed: false, hasQuiz: true });
+  });
+
+  test('no attempt ever tells the learner the right option (decision of 10 December): all wrong, some, all right', async () => {
+    await watched(90);
+    for (const right of [0, 2, 5]) {
+      const res = await attempt(right);
+      expect(res.status).toBe(201);
+      expect(res.text).not.toMatch(/correctIndex|correct_index|Right \d/);
+      for (const r of res.body.results) {
+        expect(Object.keys(r).sort()).toEqual(r.correct ? ['correct', 'questionId'] : ['correct', 'explanation', 'questionId']);
+      }
+      expect(res.body.results.filter((r) => !r.correct)).toHaveLength(5 - right);
+    }
   });
 
   test('the best score counts; retries are free and every attempt is stored', async () => {

@@ -1,6 +1,6 @@
 import { AiError } from '../ai/provider.js';
 import { DRAFT_COUNT, DRAFT_INSTRUCTIONS, DRAFT_SCHEMA, draftInput, readDraft } from '../ai/quizDraft.js';
-import { draftSources, sourceFingerprint } from '../services/quizSources.js';
+import { cutNotice, draftSources, sourceFingerprint } from '../services/quizSources.js';
 import { DRAFT_SOURCE_CHANGED, failDraft, storeDraft } from '../services/quizzes.js';
 
 // Runs of the job that may call the AI. A busy or unreachable service is tried again by the worker (after 1, then 5
@@ -21,7 +21,7 @@ export function draftQuestionsHandler({ ai }) {
     const [version] = await db.query('SELECT status FROM lesson_versions WHERE id = ?', [versionId]);
     if (version?.status !== 'draft') return failDraft(db, versionId, 'The version is no longer a draft. Start a new draft to draft questions.');
 
-    const { kind, sources, error } = await draftSources(db, versionId);
+    const { kind, sources, cut, error } = await draftSources(db, versionId);
     if (error) return failDraft(db, versionId, error);
     // The material the lead asked a draft of was replaced before the job ran: the lead starts again on the new one.
     const source = sourceFingerprint(sources);
@@ -46,7 +46,7 @@ export function draftQuestionsHandler({ ai }) {
       return failDraft(db, versionId, err instanceof AiError ? err.publicMessage : FAILED);
     }
 
-    if ((await storeDraft(db, versionId, questions, source)) === 'not_draft') {
+    if ((await storeDraft(db, versionId, questions, source, cutNotice(cut))) === 'not_draft') {
       await failDraft(db, versionId, 'The version is no longer a draft. Start a new draft to draft questions.');
     }
   };

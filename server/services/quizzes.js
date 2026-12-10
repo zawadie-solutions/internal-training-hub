@@ -75,7 +75,7 @@ const questionJson = (row) => ({
  */
 export async function quizDetail(db, versionId, ai) {
   const [quiz] = await db.query(
-    `SELECT q.status, q.draft_status, q.draft_error, q.approved_at, u.name AS approved_by, v.status AS version_status
+    `SELECT q.status, q.draft_status, q.draft_error, q.draft_notice, q.approved_at, u.name AS approved_by, v.status AS version_status
      FROM lesson_versions v LEFT JOIN quizzes q ON q.lesson_version_id = v.id LEFT JOIN users u ON u.id = q.approved_by WHERE v.id = ?`, [versionId]);
   const rows = await db.query('SELECT * FROM quiz_questions WHERE lesson_version_id = ? ORDER BY position', [versionId]);
   // A draft whose job is gone (the worker gave up on it) reads as failed, so a screen that polls stops waiting.
@@ -85,6 +85,7 @@ export async function quizDetail(db, versionId, ai) {
     status: quiz.status ?? 'none',
     draftStatus: stalled ? 'failed' : quiz.draft_status ?? 'none',
     draftError: stalled ? STALLED : quiz.draft_error ?? null,
+    draftNotice: quiz.draft_notice ?? null,
     approvedBy: quiz.status === 'approved' ? quiz.approved_by ?? null : null,
     approvedAt: quiz.status === 'approved' ? quiz.approved_at ?? null : null,
     editable: quiz.version_status === 'draft',
@@ -171,7 +172,7 @@ export async function startDraft(db, access, userId) {
       throw new QuizError(409, `You can start up to ${AI_DRAFTS_PER_DAY} AI drafts a day. Try again tomorrow or write the questions by hand.`);
     }
     if (quiz) {
-      await tx.query("UPDATE quizzes SET draft_status = 'pending', draft_error = NULL WHERE lesson_version_id = ?", [access.versionId]);
+      await tx.query("UPDATE quizzes SET draft_status = 'pending', draft_error = NULL, draft_notice = NULL WHERE lesson_version_id = ?", [access.versionId]);
     } else {
       await tx.query("INSERT INTO quizzes (lesson_version_id, draft_status) VALUES (?, 'pending')", [access.versionId]);
     }
@@ -191,11 +192,12 @@ export async function failDraft(db, versionId, message) {
 
 /**
  * Stores an AI draft in place of the quiz's questions, unapproved and marked ai_drafted (Q9). `questions` comes from
- * cleanQuestions; `source` is the fingerprint of the sources the AI was given. Returns 'stored', or why nothing was:
+ * cleanQuestions; `source` is the fingerprint of the sources the AI was given; `notice` is what the lead is told about
+ * the draft (cutNotice: the material was cut), or null. Returns 'stored', or why nothing was:
  * 'not_draft' (the version left draft), 'not_pending' (the lead moved on) or 'changed' (the material changed while the
  * AI wrote; the draft is then failed here with DRAFT_SOURCE_CHANGED). Material changes take the version lock too.
  */
-export async function storeDraft(db, versionId, questions, source) {
+export async function storeDraft(db, versionId, questions, source, notice = null) {
   return db.transaction(async (tx) => {
     const [version] = await tx.query('SELECT status FROM lesson_versions WHERE id = ? FOR UPDATE', [versionId]);
     if (!version || version.status !== 'draft') return 'not_draft';
@@ -206,8 +208,8 @@ export async function storeDraft(db, versionId, questions, source) {
       return 'changed';
     }
     await tx.query(
-      "UPDATE quizzes SET status = 'draft', approved_by = NULL, approved_at = NULL, draft_status = 'ready', draft_error = NULL WHERE lesson_version_id = ?",
-      [versionId]);
+      "UPDATE quizzes SET status = 'draft', approved_by = NULL, approved_at = NULL, draft_status = 'ready', draft_error = NULL, draft_notice = ? WHERE lesson_version_id = ?",
+      [notice, versionId]);
     await tx.query('DELETE FROM quiz_questions WHERE lesson_version_id = ?', [versionId]);
     for (const [i, x] of questions.entries()) {
       await tx.query(
@@ -233,8 +235,8 @@ export async function approvedQuestions(db, versionId) {
 
 /**
  * Marks a learner's answers (Q8): `answers` is [{ questionId, choice }] with every question once and a choice 0 to 3.
- * Returns { error } or { scorePercent, choices (in question order), results }. Only a wrong answer is told the right
- * option and the explanation. The score is rounded down, so a pass is never rounded up to the pass mark. Answers whose
+ * Returns { error } or { scorePercent, choices (in question order), results }. A wrong answer is told the explanation
+ * only, never the right option (decision of 10 December); a right one is told nothing more. The score is rounded down, so a pass is never rounded up to the pass mark. Answers whose
  * question ids are all numbers and none of them a current question come from a page showing an older quiz:
  * { error: 'changed' }, so the screen can reload it.
  */
@@ -251,7 +253,7 @@ export function scoreAttempt(questions, answers) {
   if (!questions.every((q) => chosen.has(q.id))) return refused;
   const results = questions.map((q) => {
     const correct = chosen.get(q.id) === q.correctIndex;
-    return correct ? { questionId: q.id, correct } : { questionId: q.id, correct, correctIndex: q.correctIndex, explanation: q.explanation };
+    return correct ? { questionId: q.id, correct } : { questionId: q.id, correct, explanation: q.explanation };
   });
   const right = results.filter((r) => r.correct).length;
   return {
@@ -269,10 +271,10 @@ export async function hasApprovedQuiz(db, versionId) {
 
 /**
  * Copies a version's quiz to a new draft, unapproved (Q4): the material may have changed, so the lead approves again.
- * An AI draft in progress on the source is not carried over. Call inside createDraft's transaction.
+ * An AI draft in progress on the source is not carried over; a notice that its material was cut is, as the questions are. Call inside createDraft's transaction.
  */
 export async function copyQuiz(tx, fromVersionId, toVersionId) {
-  const copied = await tx.query('INSERT INTO quizzes (lesson_version_id) SELECT ? FROM quizzes WHERE lesson_version_id = ?', [toVersionId, fromVersionId]);
+  const copied = await tx.query('INSERT INTO quizzes (lesson_version_id, draft_notice) SELECT ?, draft_notice FROM quizzes WHERE lesson_version_id = ?', [toVersionId, fromVersionId]);
   if (copied.affectedRows !== 1) return;
   await tx.query(
     `INSERT INTO quiz_questions (lesson_version_id, position, question, options, correct_index, explanation, source_ref, ai_drafted)

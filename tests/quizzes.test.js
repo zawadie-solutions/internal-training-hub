@@ -50,7 +50,7 @@ describe('reading and writing a quiz', () => {
     expect(res.status).toBe(200);
     // AI is off in this app, so the Draft button says why it cannot start; the pass mark comes from the server.
     expect(res.body.quiz).toEqual({
-      versionId, status: 'none', draftStatus: 'none', draftError: null, approvedBy: null, approvedAt: null, editable: true, questions: [],
+      versionId, status: 'none', draftStatus: 'none', draftError: null, draftNotice: null, approvedBy: null, approvedAt: null, editable: true, questions: [],
       draftBlocked: 'AI drafting is turned off on this server. Write the questions by hand.', passPercent: 80,
     });
   });

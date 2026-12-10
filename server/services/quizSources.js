@@ -7,7 +7,7 @@ import { QUIZ_LIMITS } from './quizzes.js';
  */
 
 // About 60,000 tokens of text: under the 80,000-token mark of spec section 9, so no passage search is needed. Longer
-// material is cut at this point (the first part of the lesson is used).
+// material is cut at this point (the first part of the lesson is used) and the lead is told (cutNotice).
 export const SOURCE_CHAR_BUDGET = 240_000;
 const TRANSCRIPT_BLOCK_CHARS = 1500;
 
@@ -60,15 +60,30 @@ export async function draftSources(db, versionId) {
   }
   const sources = [];
   let used = 0;
+  let total = 0;
+  let cutAt = null;
   for (const p of pieces) {
     const text = p.text.trim();
     if (!text) continue;
-    if (used + text.length > SOURCE_CHAR_BUDGET) break;
+    total += text.length;
+    if (cutAt || used + text.length > SOURCE_CHAR_BUDGET) { cutAt ??= p.ref.slice(0, QUIZ_LIMITS.sourceRef); continue; }
     used += text.length;
     sources.push({ id: `S${sources.length + 1}`, ref: p.ref.slice(0, QUIZ_LIMITS.sourceRef), text });
   }
   if (!sources.length) return { error: kind === 'sop' ? 'No text was found in this document, so the AI cannot draft questions. Write them by hand.' : 'The transcript is empty, so the AI cannot draft questions. Write them by hand.' };
-  return { kind, sources };
+  return { kind, sources, cut: cutAt ? { used, total, at: cutAt } : null };
+}
+
+const thousands = (n) => (Math.max(1, Math.round(n / 1000)) * 1000).toLocaleString('en-US');
+
+/**
+ * What the lead is told when the material was cut at SOURCE_CHAR_BUDGET (decision of 10 December): why, about how much
+ * was used and where the cut is, so they can check the later part. `cut` comes from draftSources; null when not cut.
+ */
+export function cutNotice(cut) {
+  if (!cut) return null;
+  return `The material was too long, so only the first part (about ${thousands(cut.used)} of ${thousands(cut.total)} characters) `
+    + `was used to draft these questions. It was cut at ${cut.at}. Check that the part from there on is covered.`;
 }
 
 /**

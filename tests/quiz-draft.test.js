@@ -560,6 +560,62 @@ describe('the draft_questions job', () => {
     expect((await quizRow()).draft_status).toBe('ready');
   });
 
+  // Decision of 10 December (FR-AI-02, spec section 9): the lead is told, with the reason, when the material was cut.
+  const CUT = 'The material was too long, so only the first part (about 240,000 of 270,000 characters) was used to draft '
+    + 'these questions. It was cut at Page 49. Check that the part from there on is covered.';
+  const longSop = async () => {
+    const page = 'word '.repeat(1000).trim();                                  // 4,999 characters: 48 pages fit
+    await addSop(versionId, Array.from({ length: 54 }, () => page));
+  };
+
+  test('cut material: the lead is told why, how much was used and where it was cut, in GET .../quiz', async () => {
+    await longSop();
+    await startDraft();
+    client.answerNext(aiAnswer(draftedQuestions(10)));
+    await runJob();
+    expect(await quizRow()).toMatchObject({ draft_status: 'ready', draft_notice: CUT });
+    const res = await leadA.get(quizUrl());
+    expect(res.body.quiz).toMatchObject({ draftStatus: 'ready', draftNotice: CUT });
+    // Only the part before the cut was sent.
+    expect(client.calls[0].body.input).not.toMatch(/Page 49\b/);
+  });
+
+  test('the notice is cleared when the next draft starts, and a draft of material that fits leaves none', async () => {
+    await longSop();
+    await startDraft();
+    client.answerNext(aiAnswer(draftedQuestions(10)));
+    await runJob();
+    await q('DELETE FROM materials WHERE lesson_version_id = ?', [versionId]);
+    await addSop();
+    const res = await startDraft();
+    expect(res.status).toBe(202);
+    expect(res.body.quiz).toMatchObject({ draftStatus: 'pending', draftNotice: null });
+    client.answerNext(aiAnswer(draftedQuestions(10)));
+    await runJob();
+    expect(await quizRow()).toMatchObject({ draft_status: 'ready', draft_notice: null });
+    expect((await leadA.get(quizUrl())).body.quiz.draftNotice).toBeNull();
+  });
+
+  test('a long transcript that is cut names the video time it was cut at', async () => {
+    const v = await videoLesson(1);
+    const [{ id: videoId }] = await q('SELECT id FROM videos WHERE lesson_version_id = ?', [v.versionId]);
+    await q('DELETE FROM transcript_segments WHERE video_id = ?', [videoId]);
+    const cue = 'x'.repeat(1500);                                              // one transcript block per cue
+    for (let i = 0; i < 170; i += 1) {
+      await q('INSERT INTO transcript_segments (video_id, position, start_ms, end_ms, text) VALUES (?, ?, ?, ?, ?)', [videoId, i + 1, i * 10_000, i * 10_000 + 10_000, cue]);
+    }
+    await startDraft(leadA, v.versionId);
+    client.answerNext(aiAnswer(draftedQuestions(10)));
+    await runJob(1, v.versionId);
+    // 160 blocks of 1,500 characters fit (240,000); the 161st starts at 1,600 seconds.
+    expect((await quizRow(v.versionId)).draft_notice).toBe('The material was too long, so only the first part (about 240,000 of 255,000 '
+      + 'characters) was used to draft these questions. It was cut at Video 26:40. Check that the part from there on is covered.');
+  });
+
+  test('without a draft the notice is null', async () => {
+    expect((await leadA.get(quizUrl())).body.quiz.draftNotice).toBeNull();
+  });
+
   test('saving or approving by hand waits for a running draft; after it the lead edits as usual', async () => {
     await queue();
     expect((await leadA.put(quizUrl(), { questions: [] })).status).toBe(409);

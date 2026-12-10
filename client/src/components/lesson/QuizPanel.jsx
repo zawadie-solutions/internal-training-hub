@@ -3,6 +3,7 @@ import { api, ApiError } from '../../api.js';
 import { usePolling } from '../../usePolling.js';
 import { useUnsavedWarning } from '../../useUnsavedWarning.js';
 import Icon from '../Icon.jsx';
+import Notice from '../Notice.jsx';
 import { ErrorState, Loading, NoAccess } from '../States.jsx';
 import { card, inputClass, primaryButton, secondaryButton, smallButton, smallDangerButton } from '../ui.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
@@ -35,6 +36,11 @@ function Shell({ children, heading }) {
       {children}
     </section>
   );
+}
+
+/** Why the last AI draft may not cover the whole lesson (the material was cut), as the server words it. */
+function DraftNotice({ notice }) {
+  return notice ? <Notice title="Only part of the material was used">{notice}</Notice> : null;
 }
 
 /** One question as a lead reads it on a version that cannot change. */
@@ -307,6 +313,7 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
         <p className="rounded-sm border border-line bg-surface-low px-3 py-2 text-ink-soft">
           {inReview ? 'Read-only while this version is in review. To change the quiz, return the version to draft.' : 'Read-only: only a draft can change. Start a new draft to change the quiz.'}
         </p>
+        {quiz.questions.length > 0 && <DraftNotice notice={quiz.draftNotice} />}
         {quiz.questions.length === 0
           ? <p className="text-ink-soft">This version has no quiz.{version.status === 'published' ? ' Learners can finish this lesson without one.' : ''}</p>
           : <ReadOnlyList questions={quiz.questions} />}
@@ -346,6 +353,7 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
           <span className="font-semibold">The last AI draft did not work.</span> {quiz.draftError ?? 'Write the questions by hand or try again.'}
         </p>
       )}
+      {!pending && <DraftNotice notice={quiz.draftNotice} />}
       {pending && (
         <p className="flex items-center gap-2 text-ink-soft">
           <Icon name="progress_activity" className="animate-spin text-primary" />The AI is drafting questions. Editing is paused until it finishes.

@@ -14,7 +14,10 @@ function refusalText(err) {
   return 'This quiz is no longer available.';
 }
 
-/** The questions answered wrongly, each with the right option and the explanation the server sent for it. */
+/**
+ * The questions answered wrongly, each with the person's answer and the explanation the server sent for it. The right
+ * option is never shown: the server does not send it (decision of 10 December).
+ */
 function WrongAnswers({ questions, answers, results }) {
   const wrong = results.filter((r) => !r.correct);
   if (wrong.length === 0) return <p className="font-semibold">Every answer was right.</p>;
@@ -29,8 +32,9 @@ function WrongAnswers({ questions, answers, results }) {
             <li key={r.questionId} className="space-y-1 rounded-sm border border-line bg-surface-low p-4">
               <p className="break-words font-semibold">{q.question}</p>
               <p className="break-words"><span className="font-semibold">Your answer:</span> {q.options[answers[r.questionId]]}</p>
-              <p className="break-words"><span className="font-semibold">Right answer:</span> {q.options[r.correctIndex]}</p>
-              {r.explanation && <p className="break-words text-ink-soft">{r.explanation}</p>}
+              {r.explanation
+                ? <p className="break-words"><span className="font-semibold">Explanation:</span> {r.explanation}</p>
+                : <p className="break-words text-ink-soft">Go back over the lesson material for this question.</p>}
             </li>
           );
         })}
@@ -41,7 +45,7 @@ function WrongAnswers({ questions, answers, results }) {
 
 /**
  * The quiz of a lesson (FR-PRG-02, FR-AI-02): locked until the video is watched or the SOP read, then the questions,
- * the score and, for wrong answers, the right option with its explanation. Render it only when `lesson.hasQuiz`; key it
+ * the score and, for wrong answers, the person's answer with the explanation (never the right option). Render it only when `lesson.hasQuiz`; key it
  * by lesson. `unlockKey` changes when the watch or read condition may have just been met, which fetches the quiz again.
  * `onPassed()` hears of a pass, so that the page can show the completion and update course progress.
  * `next` and `courseId` say where to go on after a pass.
