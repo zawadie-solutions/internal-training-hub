@@ -13,5 +13,6 @@ export const testConfig = (overrides = {}) => ({
   maxStoredVideos: 10,
   watchThresholdPercent: 90,
   ai: null,
+  aiSpend: { inputPerMTok: 0.1, outputPerMTok: 0.5, monthlyBudgetUsd: null },
   ...overrides,
 });

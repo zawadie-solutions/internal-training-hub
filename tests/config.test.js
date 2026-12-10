@@ -31,6 +31,7 @@ describe('configuration (spec section 13)', () => {
       maxStoredVideos: 10,
       watchThresholdPercent: 90,
       ai: null,
+      aiSpend: { inputPerMTok: 0.1, outputPerMTok: 0.5, monthlyBudgetUsd: null },
     });
   });
 
@@ -42,6 +43,17 @@ describe('configuration (spec section 13)', () => {
     expect(load({ AI_ENABLED: 'true', OPENAI_API_KEY: 'sk-x' }).ai).toEqual({ apiKey: 'sk-x', model: 'gpt-6-luna', authoringModel: 'gpt-6-luna' });
     expect(load({ AI_ENABLED: 'true', OPENAI_API_KEY: 'sk-x', OPENAI_MODEL: 'm1', OPENAI_MODEL_AUTHORING: 'm2' }).ai)
       .toEqual({ apiKey: 'sk-x', model: 'm1', authoringModel: 'm2' });
+  });
+
+  test('AI prices default to gpt-6-luna list prices and may be changed; the monthly budget is optional and above 0 (C6, FR-ADM-03)', () => {
+    expect(load().aiSpend).toEqual({ inputPerMTok: 0.1, outputPerMTok: 0.5, monthlyBudgetUsd: null });
+    expect(load({ AI_PRICE_INPUT_PER_MTOK: '1.25', AI_PRICE_OUTPUT_PER_MTOK: '10', AI_MONTHLY_BUDGET_USD: '25.50' }).aiSpend)
+      .toEqual({ inputPerMTok: 1.25, outputPerMTok: 10, monthlyBudgetUsd: 25.5 });
+    expect(load({ AI_PRICE_INPUT_PER_MTOK: '0' }).aiSpend.inputPerMTok).toBe(0);
+    expect(() => load({ AI_PRICE_INPUT_PER_MTOK: '-1' })).toThrow(/AI_PRICE_INPUT_PER_MTOK must be a number of US dollars/);
+    expect(() => load({ AI_PRICE_OUTPUT_PER_MTOK: '$0.50' })).toThrow(/AI_PRICE_OUTPUT_PER_MTOK/);
+    expect(() => load({ AI_MONTHLY_BUDGET_USD: 'ten' })).toThrow(/AI_MONTHLY_BUDGET_USD must be a number/);
+    expect(() => load({ AI_MONTHLY_BUDGET_USD: '0' })).toThrow(/AI_MONTHLY_BUDGET_USD must be more than 0/);
   });
 
   test('WATCH_THRESHOLD_PERCENT is a whole number from 1 to 100, 90 by default (FR-PRG-02)', () => {

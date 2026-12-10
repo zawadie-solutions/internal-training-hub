@@ -5,6 +5,7 @@ import Analytics from './pages/Analytics.jsx';
 import Assignments from './pages/Assignments.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 import { NoAccess } from './components/States.jsx';
+import AiUsage from './pages/AiUsage.jsx';
 import AcceptInvite from './pages/auth/AcceptInvite.jsx';
 import ForgotPassword from './pages/auth/ForgotPassword.jsx';
 import Login from './pages/auth/Login.jsx';
@@ -49,6 +50,7 @@ export default function App() {
         <Route path="assignments" element={<Assignments />} />
         <Route path="progress" element={<Analytics />} />
         <Route path="settings/people" element={<People />} />
+        <Route path="settings/ai-usage" element={<AiUsage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />

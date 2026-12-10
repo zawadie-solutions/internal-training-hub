@@ -5,6 +5,9 @@ export const APP_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url
 
 export class ConfigError extends Error {}
 
+/** US dollars per million tokens (https://developers.openai.com/api/docs/pricing, gpt-6-luna standard, 10 December 2026). */
+export const DEFAULT_AI_PRICES = { inputPerMTok: 0.1, outputPerMTok: 0.5 };
+
 const isInside = (parent, child) => {
   const rel = path.relative(parent, child);
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
@@ -82,6 +85,22 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     ai = { apiKey: value('OPENAI_API_KEY'), model, authoringModel: value('OPENAI_MODEL_AUTHORING') || model };
   }
 
+  // AI cost estimate and monthly budget (plan 2026-12-10, C6). Read even with AI off, so the AI usage screen can show
+  // past months. Defaults: gpt-6-luna standard prices, OpenAI pricing page, checked 10 December 2026.
+  const dollars = (name, fallback) => {
+    const text = value(name);
+    if (!text) return fallback;
+    if (!/^\d+(\.\d+)?$/.test(text)) throw new ConfigError(`${name} must be a number of US dollars, for example 0.5.`);
+    return Number(text);
+  };
+  const monthlyBudgetUsd = dollars('AI_MONTHLY_BUDGET_USD', null);
+  if (monthlyBudgetUsd === 0) throw new ConfigError('AI_MONTHLY_BUDGET_USD must be more than 0, or empty for no budget.');
+  const aiSpend = {
+    inputPerMTok: dollars('AI_PRICE_INPUT_PER_MTOK', DEFAULT_AI_PRICES.inputPerMTok),
+    outputPerMTok: dollars('AI_PRICE_OUTPUT_PER_MTOK', DEFAULT_AI_PRICES.outputPerMTok),
+    monthlyBudgetUsd,
+  };
+
   return {
     production,
     port: Number(value('PORT') || 3000),
@@ -115,5 +134,6 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     maxStoredVideos: Number(maxVideosText),
     watchThresholdPercent: Number(thresholdText),
     ai,
+    aiSpend,
   };
 }

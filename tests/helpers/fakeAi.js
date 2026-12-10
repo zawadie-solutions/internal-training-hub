@@ -53,8 +53,9 @@ export const errors = {
 };
 
 /** The provider module on a fake client, with AI turned on and short timings. */
-export function fakeAi({ attemptMs = 200, totalMs = 1000, retryWaitMs = 5 } = {}) {
+export function fakeAi({ attemptMs = 200, totalMs = 1000, retryWaitMs = 5, aiSpend, now } = {}) {
   const client = fakeAiClient();
-  const ai = createAi({ ai: { apiKey: 'test-key', model: 'test-model', authoringModel: 'test-authoring' } }, { client, attemptMs, totalMs, retryWaitMs });
+  const config = { ai: { apiKey: 'test-key', model: 'test-model', authoringModel: 'test-authoring' }, ...(aiSpend ? { aiSpend } : {}) };
+  const ai = createAi(config, { client, attemptMs, totalMs, retryWaitMs, ...(now ? { now } : {}) });
   return { ai, client };
 }

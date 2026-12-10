@@ -1,3 +1,4 @@
+import { monthSpend, percentUsed, spendSettings, utcMonth } from '../ai/budget.js';
 import { hasLead } from '../services/handover.js';
 import { contentAccess } from '../services/permissions.js';
 import { INVITE_HOURS, RESET_HOURS } from '../services/tokens.js';
@@ -48,6 +49,33 @@ async function sendHandover({ mailer, config }, payload, db) {
   });
 }
 
+const usd = (value) => `$${value.toFixed(2)}`;
+
+/**
+ * Job payload: { kind: 'ai_budget', userId, month, level } (plan 2026-12-10, C6). Skipped when the person is no longer
+ * an active admin, the month is over, or the budget was removed or raised so the level is no longer reached.
+ */
+async function sendBudgetAlert({ mailer, config }, payload, db) {
+  const spend = spendSettings(config);
+  const now = new Date();
+  if (!spend.monthlyBudgetUsd || payload.month !== utcMonth(now).month) return;
+  const [user] = await db.query("SELECT email FROM users WHERE id = ? AND role = 'admin' AND status = 'active'", [payload.userId]);
+  if (!user) return;
+  const spent = await monthSpend(db, spend, now);
+  const percent = percentUsed(spent, spend.monthlyBudgetUsd);
+  if (percent < payload.level) return;
+  const used = payload.level >= 100;
+  const monthName = now.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const next = used
+    ? 'All AI work is stopped until the month ends: AI quiz drafts fail with the reason, and leads write questions by hand. Videos, documents and quizzes keep working. To resume sooner, raise AI_MONTHLY_BUDGET_USD in the app settings.'
+    : 'When it reaches 100%, all AI work stops until the month ends. Videos, documents and quizzes keep working.';
+  await mailer.send({
+    to: user.email,
+    subject: used ? 'The AI budget for this month is used up' : `AI spend has reached ${payload.level}% of the monthly budget`,
+    text: `Hello,\n\nThe estimated AI spend for ${monthName} (UTC) is ${usd(spent)} of the ${usd(spend.monthlyBudgetUsd)} monthly budget (${percent}%).\n\n${next}\n\nSee AI usage:\n\n${config.appUrl}/settings/ai-usage`,
+  });
+}
+
 /**
  * Job payload: { kind: 'invite' | 'reset', userId, token }. The worker clears the payload when the job ends.
  * The token goes after "#" so it is never sent to the server in a request.
@@ -56,6 +84,7 @@ export function sendEmailHandler({ mailer, config }) {
   return async (payload, { db }) => {
     if (payload?.kind === 'review') return sendReviewRequest({ mailer, config }, payload, db);
     if (payload?.kind === 'handover') return sendHandover({ mailer, config }, payload, db);
+    if (payload?.kind === 'ai_budget') return sendBudgetAlert({ mailer, config }, payload, db);
     const message = Object.hasOwn(MESSAGES, payload?.kind) ? MESSAGES[payload.kind] : null;
     if (!message) throw new Error('send_email needs a known kind');
     const [user] = await db.query('SELECT email, status FROM users WHERE id = ?', [payload.userId]);

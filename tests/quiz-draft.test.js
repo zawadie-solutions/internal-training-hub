@@ -278,7 +278,7 @@ describe('the draft_questions job', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ task: 'draft_questions', model: 'test-authoring', tokens_in: 1500, tokens_out: 700, outcome: 'ok' });
     expect(rows[0].latency_ms).toBeGreaterThanOrEqual(0);
-    expect(Object.keys(rows[0]).sort()).toEqual(['created_at', 'id', 'latency_ms', 'model', 'outcome', 'task', 'tokens_in', 'tokens_out']);
+    expect(Object.keys(rows[0]).sort()).toEqual(['cost_usd', 'created_at', 'id', 'latency_ms', 'model', 'outcome', 'task', 'tokens_in', 'tokens_out']);
   });
 
   test('no names, emails or user ids go in the request', async () => {
