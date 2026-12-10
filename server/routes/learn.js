@@ -24,7 +24,7 @@ export function learnRouter({ db, config, video }) {
   router.post('/lessons/:id/quiz/attempts', async (req, res) => {
     const result = await takeQuiz(db, req.auth.user, req.params.id, req.body?.answers, threshold);
     if (!result) return missing(res);
-    if (result.error === 'locked') return res.status(409).json({ error: result.message, code: 'locked' });
+    if (result.error === 'locked' || result.error === 'changed') return res.status(409).json({ error: result.message, code: result.error });
     if (result.error) return res.status(400).json({ error: result.message });
     return res.status(201).json(result);
   });

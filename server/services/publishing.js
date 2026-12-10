@@ -3,7 +3,7 @@ import { deleteStoredFile } from '../storage.js';
 import { materialJson } from './materialFiles.js';
 import { audit } from './audit.js';
 import { reviewerIds } from './permissions.js';
-import { copyQuiz, hasApprovedQuiz } from './quizzes.js';
+import { copyQuiz, DRAFT_STOPPED_BY_SUBMIT, failDraft, hasApprovedQuiz } from './quizzes.js';
 import { lockVersionForDeletion } from './versionLock.js';
 import { DELETING_MESSAGE, markVideoDeleting, notBeingDeleted, removeMuxMedia } from './videoRemoval.js';
 import { videoJson } from './videos.js';
@@ -132,6 +132,8 @@ export const submitVersion = (db, access, userId) => move(db, access, userId, {
   from: 'draft', to: 'in_review', action: 'submit',
   extra: async (tx) => {
     await clearNote(tx, access.versionId);
+    // A pending AI draft must not replace the quiz that goes to review (it would land after a return to draft).
+    await failDraft(tx, access.versionId, DRAFT_STOPPED_BY_SUBMIT);
     // An email from an earlier round that has not gone out yet is replaced, so nobody is told twice.
     await tx.query("DELETE FROM jobs WHERE type = 'send_email' AND status = 'queued' AND payload LIKE ?", [`%"kind":"review"%"versionId":${Number(access.versionId)},%`]);
     // Queued in the same transaction, so a refused or failed submission sends nothing.

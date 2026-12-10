@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { takeQuiz } from '../server/services/learning.js';
 import { QUIZ_PASS_PERCENT } from '../server/services/progress.js';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
@@ -140,12 +141,62 @@ describe('taking the quiz: POST /api/learn/lessons/:id/quiz/attempts (Q7, Q8)', 
     ['a choice out of range', async () => { const a = await answers(5); a[0].choice = 4; return a; }],
     ['a choice that is not a number', async () => { const a = await answers(5); a[0].choice = '0'; return a; }],
     ['an unknown question', async () => { const a = await answers(5); a[0].questionId = 999999; return a; }],
+    ['a real question of another lesson\'s quiz', async () => {
+      const other = await videoLesson('Other');
+      const a = await answers(5);
+      a[0].questionId = (await questionIds(other))[0];
+      return a;
+    }],
+    ['a question id sent as text', async () => { const a = await answers(5); a[0].questionId = String(a[0].questionId); return a; }],
+    ['every question id sent as text', async () => (await answers(5)).map((a) => ({ ...a, questionId: String(a.questionId) }))],
   ])('400 for %s, and nothing is stored', async (_name, make) => {
     await watched(90);
     const res = await learner.post(attemptUrl(), { answers: await make() });
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Answer every question once, choosing one of its four options.');
     expect(await stored()).toHaveLength(0);
+  });
+});
+
+describe('a quiz that changed under the learner (409, changed)', () => {
+  /** Publishes a version 2 of the lesson with its own approved quiz, as a lead would. */
+  async function republish() {
+    const v2 = (await q("INSERT INTO lesson_versions (lesson_id, version_no, title) VALUES (?, 2, 'Again')", [lesson.lessonId])).insertId;
+    await addVideo(t.db, v2, lesson.assetId);
+    await approveQuiz(t.db, v2, { count: 5 });
+    await q("UPDATE lesson_versions SET status = 'archived' WHERE id = ?", [lesson.versionId]);
+    await publish(t.db, { lessonId: lesson.lessonId, versionId: v2 });
+    return v2;
+  }
+
+  test('a page still showing the old version\'s questions is told the quiz changed, and nothing is stored', async () => {
+    await watched(90);
+    const old = await answers(5);
+    await republish();
+    const res = await learner.post(attemptUrl(), { answers: old });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'This quiz has changed. Reload it and answer the new questions.', code: 'changed' });
+    expect(await stored()).toHaveLength(0);
+  });
+
+  test('a version published while the attempt was being marked: stored on the version answered, the answer is 409 changed', async () => {
+    await watched(90);
+    const given = await answers(5);
+    let v2;
+    // Publishes version 2 right after the attempt row is written, before the standing is read again.
+    const racing = Object.create(t.db);
+    racing.query = async (sql, params) => {
+      const result = await t.db.query(sql, params);
+      if (/^INSERT INTO quiz_attempts/.test(sql)) v2 = await republish();
+      return result;
+    };
+    const result = await takeQuiz(racing, w.learner, String(lesson.lessonId), given, 90);
+    expect(result).toEqual({ error: 'changed', message: 'This quiz has changed. Reload it and answer the new questions.' });
+    const rows = await stored();
+    expect(rows.map((r) => [r.lesson_version_id, r.score_percent])).toEqual([[lesson.versionId, 100]]);
+    // The attempt counts for the version it was made on only.
+    expect((await learner.get(quizUrl())).body).toMatchObject({ bestScore: null, attempts: 0, passed: false });
+    expect(v2).toBeTruthy();
   });
 });
 

@@ -1,6 +1,6 @@
 import { enqueue } from '../jobs.js';
 import { audit } from './audit.js';
-import { draftSourceProblem } from './quizSources.js';
+import { currentFingerprint, draftSources, sourceFingerprint } from './quizSources.js';
 import { lockDraftVersion } from './versionLock.js';
 
 /** Lesson quizzes (plan 2026-12-09, Q2 to Q5). A lead may keep 3 to 20 approved questions. */
@@ -153,8 +153,8 @@ export async function approveQuiz(db, access, userId) {
 export async function startDraft(db, access, userId) {
   await db.transaction(async (tx) => {
     const quiz = await lockQuiz(tx, access.versionId);
-    const problem = await draftSourceProblem(tx, access.versionId);
-    if (problem) throw new QuizError(422, problem);
+    const { sources, error } = await draftSources(tx, access.versionId);
+    if (error) throw new QuizError(422, error);
     const [{ started }] = await tx.query(
       "SELECT COUNT(*) AS started FROM audit_log WHERE actor_id = ? AND action = 'quiz.draft' AND created_at >= UTC_DATE()", [userId]);
     if (Number(started) >= AI_DRAFTS_PER_DAY) {
@@ -165,10 +165,13 @@ export async function startDraft(db, access, userId) {
     } else {
       await tx.query("INSERT INTO quizzes (lesson_version_id, draft_status) VALUES (?, 'pending')", [access.versionId]);
     }
-    await enqueue(tx, 'draft_questions', { versionId: Number(access.versionId) });
+    await enqueue(tx, 'draft_questions', { versionId: Number(access.versionId), source: sourceFingerprint(sources) });
     await audit(tx, userId, 'quiz.draft', 'version', access.versionId, { lessonId: access.lessonId });
   });
 }
+
+export const DRAFT_SOURCE_CHANGED = 'The lesson material changed while the AI was writing, so the draft was not stored. Start the draft again.';
+export const DRAFT_STOPPED_BY_SUBMIT = 'The version was submitted for review, so the AI draft was stopped. Return it to draft to start another.';
 
 /** Ends a pending draft with a message for the lead. Changes nothing if the draft is no longer pending. */
 export async function failDraft(db, versionId, message) {
@@ -178,14 +181,20 @@ export async function failDraft(db, versionId, message) {
 
 /**
  * Stores an AI draft in place of the quiz's questions, unapproved and marked ai_drafted (Q9). `questions` comes from
- * cleanQuestions. Returns false (nothing stored) when the version is no longer a draft or the draft is no longer pending.
+ * cleanQuestions; `source` is the fingerprint of the sources the AI was given. Returns 'stored', or why nothing was:
+ * 'not_draft' (the version left draft), 'not_pending' (the lead moved on) or 'changed' (the material changed while the
+ * AI wrote; the draft is then failed here with DRAFT_SOURCE_CHANGED). Material changes take the version lock too.
  */
-export async function storeDraft(db, versionId, questions) {
+export async function storeDraft(db, versionId, questions, source) {
   return db.transaction(async (tx) => {
     const [version] = await tx.query('SELECT status FROM lesson_versions WHERE id = ? FOR UPDATE', [versionId]);
-    if (!version || version.status !== 'draft') return false;
+    if (!version || version.status !== 'draft') return 'not_draft';
     const [quiz] = await tx.query('SELECT draft_status FROM quizzes WHERE lesson_version_id = ? FOR UPDATE', [versionId]);
-    if (quiz?.draft_status !== 'pending') return false;
+    if (quiz?.draft_status !== 'pending') return 'not_pending';
+    if ((await currentFingerprint(tx, versionId)) !== source) {
+      await failDraft(tx, versionId, DRAFT_SOURCE_CHANGED);
+      return 'changed';
+    }
     await tx.query(
       "UPDATE quizzes SET status = 'draft', approved_by = NULL, approved_at = NULL, draft_status = 'ready', draft_error = NULL WHERE lesson_version_id = ?",
       [versionId]);
@@ -196,7 +205,7 @@ export async function storeDraft(db, versionId, questions) {
          VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
         [versionId, i + 1, x.question, JSON.stringify(x.options), x.correctIndex, x.explanation, x.sourceRef]);
     }
-    return true;
+    return 'stored';
   });
 }
 
@@ -215,10 +224,14 @@ export async function approvedQuestions(db, versionId) {
 /**
  * Marks a learner's answers (Q8): `answers` is [{ questionId, choice }] with every question once and a choice 0 to 3.
  * Returns { error } or { scorePercent, choices (in question order), results }. Only a wrong answer is told the right
- * option and the explanation. The score is rounded down, so a pass is never rounded up to the pass mark.
+ * option and the explanation. The score is rounded down, so a pass is never rounded up to the pass mark. Answers whose
+ * question ids are all numbers and none of them a current question come from a page showing an older quiz:
+ * { error: 'changed' }, so the screen can reload it.
  */
 export function scoreAttempt(questions, answers) {
   const refused = { error: 'Answer every question once, choosing one of its four options.' };
+  if (Array.isArray(answers) && answers.length && answers.every((a) => Number.isInteger(a?.questionId))
+    && !answers.some((a) => questions.some((q) => q.id === a.questionId))) return { error: 'changed' };
   if (!Array.isArray(answers) || answers.length !== questions.length) return refused;
   const chosen = new Map();
   for (const a of answers) {

@@ -72,7 +72,9 @@ describe('starting a draft: POST /api/versions/:id/quiz/draft', () => {
     expect(res.status).toBe(202);
     expect(res.body.quiz).toMatchObject({ status: 'draft', draftStatus: 'pending', draftError: null, questions: [] });
     const jobs = await q("SELECT type, payload, status FROM jobs");
-    expect(jobs).toEqual([{ type: 'draft_questions', payload: JSON.stringify({ versionId }), status: 'queued' }]);
+    expect(jobs).toEqual([{ type: 'draft_questions', payload: expect.any(String), status: 'queued' }]);
+    // The payload names the material the draft is for (a fingerprint of its text), so a change can be noticed.
+    expect(JSON.parse(jobs[0].payload)).toEqual({ versionId, source: expect.stringMatching(/^[0-9a-f]{64}$/) });
     const [entry] = await q("SELECT actor_id, target_id, details FROM audit_log WHERE action = 'quiz.draft'");
     expect(entry).toMatchObject({ actor_id: w.leadA.id, target_id: versionId });
     expect(JSON.parse(entry.details)).toEqual({ lessonId });
@@ -429,6 +431,63 @@ describe('the draft_questions job', () => {
     await runJob();
     expect(await quizRow()).toMatchObject({ status: 'approved', draft_status: 'failed' });
     expect((await stored()).map((r) => r.question)).toEqual(['Question 1?', 'Question 2?', 'Question 3?']);
+  });
+
+  test('submitting the version stops a pending draft, so it cannot replace the quiz that was reviewed', async () => {
+    await addSop();
+    await approveQuiz(t.db, versionId);
+    await startDraft();
+    expect((await leadA.post(`/api/lessons/${lessonId}/versions/${versionId}/submit`, {})).status).toBe(200);
+    expect(await quizRow()).toMatchObject({ status: 'approved', draft_status: 'failed', draft_error: expect.stringMatching(/submitted for review, so the AI draft was stopped/) });
+    expect((await admin.post(`/api/lessons/${lessonId}/versions/${versionId}/revert`, {})).status).toBe(200);
+    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai }) } });
+    expect(client.calls).toHaveLength(0);
+    expect(await quizRow()).toMatchObject({ status: 'approved', draft_status: 'failed' });
+    expect((await stored()).map((r) => r.question)).toEqual(['Question 1?', 'Question 2?', 'Question 3?']);
+    expect((await leadA.get(quizUrl())).body.quiz).toMatchObject({ draftStatus: 'failed', editable: true });
+  });
+
+  test('submitting with no draft pending leaves the quiz as it was', async () => {
+    await addSop();
+    await approveQuiz(t.db, versionId);
+    expect((await leadA.post(`/api/lessons/${lessonId}/versions/${versionId}/submit`, {})).status).toBe(200);
+    expect(await quizRow()).toMatchObject({ status: 'approved', draft_status: 'none', draft_error: null });
+  });
+
+  test('a document replaced while the AI was writing: nothing is stored and the lead is told why', async () => {
+    await addSop();
+    await approveQuiz(t.db, versionId);
+    await startDraft();
+    client.answerNext(async () => {
+      await q('DELETE FROM materials WHERE lesson_version_id = ?', [versionId]);
+      await addSop(versionId, ['A different procedure.', 'With other steps.']);
+      return aiAnswer(draftedQuestions(10));
+    });
+    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai }) } });
+    expect(client.calls).toHaveLength(1);
+    expect(await quizRow()).toMatchObject({ status: 'approved', draft_status: 'failed', draft_error: expect.stringMatching(/material changed while the AI was writing/) });
+    expect((await stored()).map((r) => r.question)).toEqual(['Question 1?', 'Question 2?', 'Question 3?']);
+  });
+
+  test('a transcript corrected while the AI was writing counts as a change too', async () => {
+    const v = await videoLesson(3);
+    expect((await startDraft(leadA, v.versionId)).status).toBe(202);
+    client.answerNext(async () => {
+      await q("UPDATE transcript_segments s JOIN videos x ON x.id = s.video_id SET s.text = 'Corrected.' WHERE x.lesson_version_id = ? AND s.position = 1", [v.versionId]);
+      return aiAnswer(draftedQuestions(5));
+    });
+    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai }) } });
+    expect(await quizRow(v.versionId)).toMatchObject({ draft_status: 'failed', draft_error: expect.stringMatching(/material changed/) });
+    expect(await stored(v.versionId)).toEqual([]);
+  });
+
+  test('a document replaced after the draft was asked for and before the job ran: nothing is sent', async () => {
+    await queue();
+    await q('DELETE FROM materials WHERE lesson_version_id = ?', [versionId]);
+    await addSop(versionId, ['A newer procedure.']);
+    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai }) } });
+    expect(client.calls).toHaveLength(0);
+    expect(await quizRow()).toMatchObject({ draft_status: 'failed', draft_error: expect.stringMatching(/material changed/) });
   });
 
   test('material that lost its text while waiting (scanned replacement) fails with that reason and sends nothing', async () => {

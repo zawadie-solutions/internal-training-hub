@@ -233,9 +233,13 @@ export async function learnQuiz(db, user, rawId, threshold) {
   };
 }
 
+export const QUIZ_CHANGED = 'This quiz has changed. Reload it and answer the new questions.';
+
 /**
  * Marks and stores an attempt at the published version's approved quiz (Q7, Q8). Retries are free; the best counts.
- * Returns null (not found), { error: 'locked' | 'bad', message } or the result with the completions it earned.
+ * Returns null (not found), { error: 'locked' | 'changed' | 'bad', message } or the result with the completions it
+ * earned. 'changed': the answers are for an older quiz, or a new version was published while this one was marked (the
+ * attempt is then kept on the version answered, where it counts).
  */
 export async function takeQuiz(db, user, rawId, answers, threshold) {
   const row = await openLesson(db, user, rawId);
@@ -246,12 +250,15 @@ export async function takeQuiz(db, user, rawId, answers, threshold) {
   const lockedReason = quizLock(before, threshold);
   if (lockedReason) return { error: 'locked', message: lockedReason };
   const marked = scoreAttempt(questions, answers);
+  if (marked.error === 'changed') return { error: 'changed', message: QUIZ_CHANGED };
   if (marked.error) return { error: 'bad', message: marked.error };
   const passed = marked.scorePercent >= QUIZ_PASS_PERCENT;
   await db.query('INSERT INTO quiz_attempts (user_id, lesson_version_id, score_percent, passed, answers) VALUES (?, ?, ?, ?, ?)',
     [user.id, row.version_id, marked.scorePercent, passed ? 1 : 0, JSON.stringify(marked.choices)]);
   const { lessons, progress } = await recordCompletions(db, user.id, row.course_id, threshold);
-  const after = lessons.get(row.lesson_id) ?? before;
+  const after = lessons.get(row.lesson_id);
+  // Another version was published meanwhile: its standing would not describe this attempt.
+  if (after?.versionId !== row.version_id) return { error: 'changed', message: QUIZ_CHANGED };
   // `passed` here is this attempt; bestScore and completed are where the person stands now.
   return { ...quizStanding(after), scorePercent: marked.scorePercent, passed, courseProgress: progress, results: marked.results };
 }

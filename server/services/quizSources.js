@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { QUIZ_LIMITS } from './quizzes.js';
 
 /**
@@ -68,4 +69,16 @@ export async function draftSources(db, versionId) {
   }
   if (!sources.length) return { error: kind === 'sop' ? 'No text was found in this document, so the AI cannot draft questions. Write them by hand.' : 'The transcript is empty, so the AI cannot draft questions. Write them by hand.' };
   return { kind, sources };
+}
+
+/**
+ * A fingerprint of the sources a draft is written from. The draft job carries it from the request, and storeDraft
+ * compares it under the version lock, so a document replaced or a transcript corrected meanwhile is noticed.
+ */
+export const sourceFingerprint = (sources) => createHash('sha256').update(JSON.stringify(sources.map((x) => [x.ref, x.text]))).digest('hex');
+
+/** The fingerprint of what a draft of this version would be written from now, or null when none can be. */
+export async function currentFingerprint(db, versionId) {
+  const { sources } = await draftSources(db, versionId);
+  return sources ? sourceFingerprint(sources) : null;
 }
