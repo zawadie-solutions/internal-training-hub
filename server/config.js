@@ -7,6 +7,7 @@ export class ConfigError extends Error {}
 
 /** US dollars per million tokens (https://developers.openai.com/api/docs/pricing, gpt-6-luna standard, 10 December 2026). */
 export const DEFAULT_AI_PRICES = { inputPerMTok: 0.1, outputPerMTok: 0.5 };
+export const MAX_AI_PRICE = 1000;
 
 const isInside = (parent, child) => {
   const rel = path.relative(parent, child);
@@ -93,11 +94,17 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     if (!/^\d+(\.\d+)?$/.test(text)) throw new ConfigError(`${name} must be a number of US dollars, for example 0.5.`);
     return Number(text);
   };
+  // A price typo (500000 for 0.5) would make costs too large to record, so the budget would never stop.
+  const price = (name, fallback) => {
+    const amount = dollars(name, fallback);
+    if (amount > MAX_AI_PRICE) throw new ConfigError(`${name} must be at most ${MAX_AI_PRICE} US dollars per million tokens.`);
+    return amount;
+  };
   const monthlyBudgetUsd = dollars('AI_MONTHLY_BUDGET_USD', null);
-  if (monthlyBudgetUsd === 0) throw new ConfigError('AI_MONTHLY_BUDGET_USD must be more than 0, or empty for no budget.');
+  if (monthlyBudgetUsd !== null && monthlyBudgetUsd < 0.01) throw new ConfigError('AI_MONTHLY_BUDGET_USD must be at least 0.01 US dollars, or empty for no budget.');
   const aiSpend = {
-    inputPerMTok: dollars('AI_PRICE_INPUT_PER_MTOK', DEFAULT_AI_PRICES.inputPerMTok),
-    outputPerMTok: dollars('AI_PRICE_OUTPUT_PER_MTOK', DEFAULT_AI_PRICES.outputPerMTok),
+    inputPerMTok: price('AI_PRICE_INPUT_PER_MTOK', DEFAULT_AI_PRICES.inputPerMTok),
+    outputPerMTok: price('AI_PRICE_OUTPUT_PER_MTOK', DEFAULT_AI_PRICES.outputPerMTok),
     monthlyBudgetUsd,
   };
 

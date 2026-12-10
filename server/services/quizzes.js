@@ -1,4 +1,5 @@
 import { enqueue } from '../jobs.js';
+import { BUDGET_USED } from '../ai/provider.js';
 import { audit } from './audit.js';
 import { QUIZ_PASS_PERCENT } from './progress.js';
 import { currentFingerprint, draftSourceProblem, draftSources, sourceFingerprint } from './quizSources.js';
@@ -68,10 +69,17 @@ const questionJson = (row) => ({
   explanation: row.explanation, sourceRef: row.source_ref ?? null, aiDrafted: Boolean(row.ai_drafted),
 });
 
+async function draftBlockedReason(db, versionId, ai) {
+  if (!ai?.available) return AI_OFF;
+  if (await ai.budgetUsed?.(db)) return BUDGET_USED;
+  return draftSourceProblem(db, versionId);
+}
+
 /**
  * The quiz of a version as a lead sees it, answers included. A version without one reads as status "none".
- * `draftBlocked` is why an AI draft cannot start (AI off, or material without usable text), null when it can, so the
- * Draft button can say so before it is pressed. `ai` is the provider module (available or not).
+ * `draftBlocked` is why an AI draft cannot start (AI off, the month's AI budget used up, or material without usable
+ * text), null when it can, so the Draft button can say so before it is pressed. `ai` is the provider module (available
+ * or not).
  */
 export async function quizDetail(db, versionId, ai) {
   const [quiz] = await db.query(
@@ -90,7 +98,7 @@ export async function quizDetail(db, versionId, ai) {
     approvedAt: quiz.status === 'approved' ? quiz.approved_at ?? null : null,
     editable: quiz.version_status === 'draft',
     questions: rows.map(questionJson),
-    draftBlocked: ai?.available ? await draftSourceProblem(db, versionId) : AI_OFF,
+    draftBlocked: await draftBlockedReason(db, versionId, ai),
     passPercent: QUIZ_PASS_PERCENT,
   };
 }

@@ -16,7 +16,8 @@ const taskWord = (task) => TASK_WORDS[task] ?? task;
 const count = (n) => n.toLocaleString('en-GB');
 const usd = (n) => (n > 0 && n < 0.01 ? 'under $0.01' : `$${n.toFixed(2)}`);
 const monthWord = (month) => new Date(`${month}-01T00:00:00Z`).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const price = (n) => `$${n.toFixed(2)}`;
+// Up to 4 decimals, so a price of $0.075 is not shown as $0.08.
+const price = (n) => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 
 /** This month against the budget, in words; the bar only illustrates the percentage. */
 function ThisMonth({ data }) {

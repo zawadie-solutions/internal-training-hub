@@ -53,7 +53,13 @@ describe('configuration (spec section 13)', () => {
     expect(() => load({ AI_PRICE_INPUT_PER_MTOK: '-1' })).toThrow(/AI_PRICE_INPUT_PER_MTOK must be a number of US dollars/);
     expect(() => load({ AI_PRICE_OUTPUT_PER_MTOK: '$0.50' })).toThrow(/AI_PRICE_OUTPUT_PER_MTOK/);
     expect(() => load({ AI_MONTHLY_BUDGET_USD: 'ten' })).toThrow(/AI_MONTHLY_BUDGET_USD must be a number/);
-    expect(() => load({ AI_MONTHLY_BUDGET_USD: '0' })).toThrow(/AI_MONTHLY_BUDGET_USD must be more than 0/);
+    expect(() => load({ AI_MONTHLY_BUDGET_USD: '0' })).toThrow(/AI_MONTHLY_BUDGET_USD must be at least 0.01/);
+    expect(() => load({ AI_MONTHLY_BUDGET_USD: '0.0000001' })).toThrow(/AI_MONTHLY_BUDGET_USD must be at least 0.01/);
+    expect(load({ AI_MONTHLY_BUDGET_USD: '0.01' }).aiSpend.monthlyBudgetUsd).toBe(0.01);
+    // A typo such as 500000 would make costs too large to record: prices are at most 1000 dollars per million tokens.
+    expect(() => load({ AI_PRICE_OUTPUT_PER_MTOK: '500000' })).toThrow(/AI_PRICE_OUTPUT_PER_MTOK must be at most 1000/);
+    expect(() => load({ AI_PRICE_INPUT_PER_MTOK: '1000.01' })).toThrow(/AI_PRICE_INPUT_PER_MTOK must be at most 1000/);
+    expect(load({ AI_PRICE_INPUT_PER_MTOK: '1000' }).aiSpend.inputPerMTok).toBe(1000);
   });
 
   test('WATCH_THRESHOLD_PERCENT is a whole number from 1 to 100, 90 by default (FR-PRG-02)', () => {

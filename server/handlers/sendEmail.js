@@ -1,4 +1,4 @@
-import { monthSpend, percentUsed, spendSettings, utcMonth } from '../ai/budget.js';
+import { BUDGET_ALERT_LEVELS, monthSpend, percentUsed, spendSettings, utcMonth } from '../ai/budget.js';
 import { hasLead } from '../services/handover.js';
 import { contentAccess } from '../services/permissions.js';
 import { INVITE_HOURS, RESET_HOURS } from '../services/tokens.js';
@@ -58,6 +58,7 @@ const usd = (value) => `$${value.toFixed(2)}`;
 async function sendBudgetAlert({ mailer, config }, payload, db) {
   const spend = spendSettings(config);
   const now = new Date();
+  if (!BUDGET_ALERT_LEVELS.includes(payload.level)) return;
   if (!spend.monthlyBudgetUsd || payload.month !== utcMonth(now).month) return;
   const [user] = await db.query("SELECT email FROM users WHERE id = ? AND role = 'admin' AND status = 'active'", [payload.userId]);
   if (!user) return;

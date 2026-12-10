@@ -2,6 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { alertBudget, estimateCost, percentUsed, utcMonth } from '../server/ai/budget.js';
 import { AiError, BUDGET_USED } from '../server/ai/provider.js';
+import { createApp } from '../server/app.js';
 import { draftQuestionsHandler } from '../server/handlers/draftQuestions.js';
 import { sendEmailHandler } from '../server/handlers/sendEmail.js';
 import { createUser, queuedEmails, signedIn } from './helpers/accounts.js';
@@ -25,7 +26,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await t?.drop(); });
 beforeEach(async () => {
-  for (const table of ['ai_usage', 'ai_budget_alerts', 'jobs', 'lessons']) await t.db.query(`DELETE FROM ${table}`);
+  for (const table of ['ai_usage', 'ai_budget_alerts', 'jobs', 'lessons', 'audit_log']) await t.db.query(`DELETE FROM ${table}`);
 });
 
 const q = (sql, params) => t.db.query(sql, params);
@@ -39,6 +40,15 @@ const spent = (cost, { at = null, task = 'draft_questions', outcome = 'ok', toke
   'INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome, created_at) VALUES (?, ?, ?, ?, ?, 10, ?, COALESCE(?, UTC_TIMESTAMP(3)))',
   [task, 'm', tokensIn, tokensOut, cost, outcome, at]);
 const budgetEmails = async () => (await queuedEmails(t.db)).filter((p) => p.kind === 'ai_budget');
+/** An SOP lesson of team A whose draft version has a ready document with text. */
+async function sopLesson() {
+  const course = await createCourse(t.db, w.teamA.id);
+  const made = await createLesson(t.db, course, 'Read it', 'sop');
+  const material = await q("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'sop', ?, 'sop.pdf', 'application/pdf', 1, 1, 'ready')",
+    [made.versionId, `${String(made.versionId).padStart(32, 'b')}.pdf`]);
+  await q("INSERT INTO material_chunks (material_id, position, heading_or_page, text) VALUES (?, 1, 'Page 1', 'Open the file.')", [material.insertId]);
+  return made;
+}
 const ok = (tokensIn = 1000, tokensOut = 100) => aiAnswer({ fine: true }, { tokensIn, tokensOut });
 
 describe('estimated cost of each call', () => {
@@ -50,7 +60,7 @@ describe('estimated cost of each call', () => {
     expect(row).toMatchObject({ tokens_in: 1_000_000, tokens_out: 250_000 });
     expect(Number(row.cost_usd)).toBe(4);
     expect(estimateCost(1234, 567, { inputPerMTok: 0.1, outputPerMTok: 0.5 })).toBe(0.000407);
-    expect([percentUsed(2.4, 3), percentUsed(2.399999, 3), percentUsed(10, 10), percentUsed(5, null)]).toEqual([80, 79, 100, null]);
+    expect([percentUsed(2.4, 3), percentUsed(2.399999, 3), percentUsed(10, 10), percentUsed(5, null), percentUsed(5, 0.0000001)]).toEqual([80, 79, 100, null, null]);
   });
 
   test('a failed attempt is logged with its cost too (tokens may have been used)', async () => {
@@ -123,11 +133,7 @@ describe('the monthly budget stop, inside the provider before any call', () => {
 
   test('a reached budget fails a quiz draft at once with the reason, and the worker does not try it again', async () => {
     const { ai, client } = fakeAi({ aiSpend: BUDGET });
-    const course = await createCourse(t.db, w.teamA.id);
-    const { versionId } = await createLesson(t.db, course, 'Read it', 'sop');
-    const material = await q("INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, position, status) VALUES (?, 'sop', ?, 'sop.pdf', 'application/pdf', 1, 1, 'ready')",
-      [versionId, `${String(versionId).padStart(32, 'b')}.pdf`]);
-    await q("INSERT INTO material_chunks (material_id, position, heading_or_page, text) VALUES (?, 1, 'Page 1', 'Open the file.')", [material.insertId]);
+    const { versionId } = await sopLesson();
     await q("INSERT INTO quizzes (lesson_version_id, draft_status) VALUES (?, 'pending')", [versionId]);
     await spent(10);
     client.fallback = aiAnswer(draftedQuestions(10));
@@ -135,6 +141,51 @@ describe('the monthly budget stop, inside the provider before any call', () => {
     expect(client.calls).toHaveLength(0);
     const [quiz] = await q('SELECT draft_status, draft_error FROM quizzes WHERE lesson_version_id = ?', [versionId]);
     expect(quiz).toEqual({ draft_status: 'failed', draft_error: BUDGET_USED });
+  });
+
+  test('a used-up budget refuses POST /quiz/draft up front (503, the reason in words), uses none of the daily drafts, and the quiz says why', async () => {
+    const { ai, client } = fakeAi({ aiSpend: BUDGET });
+    const app = createApp({ db: t.db, config: testConfig({ uploadDir: t.config.uploadDir, aiSpend: BUDGET }), storage: {}, clientDir: 'none', video: t.video, ai });
+    const leadA = await signedIn(app, w.leadA.email);
+    const { versionId } = await sopLesson();
+    await spent(10);
+    const refused = await leadA.post(`/api/versions/${versionId}/quiz/draft`, {});
+    expect(refused.status).toBe(503);
+    expect(refused.body.error).toBe(BUDGET_USED);
+    expect(await q('SELECT id FROM jobs')).toHaveLength(0);
+    expect(await q("SELECT id FROM audit_log WHERE action = 'quiz.draft'")).toHaveLength(0);   // the daily count is from the audit log
+    expect((await leadA.get(`/api/versions/${versionId}/quiz`)).body.quiz.draftBlocked).toBe(BUDGET_USED);
+    expect(client.calls).toHaveLength(0);
+    // Under the budget again (a new month, or a raised budget): the draft starts.
+    await q('DELETE FROM ai_usage');
+    expect((await leadA.get(`/api/versions/${versionId}/quiz`)).body.quiz.draftBlocked).toBeNull();
+    expect((await leadA.post(`/api/versions/${versionId}/quiz/draft`, {})).status).toBe(202);
+  });
+});
+
+describe('cost rows are never lost', () => {
+  test('an estimate too large for the column is capped, so the row is kept and the budget still stops', async () => {
+    expect(estimateCost(4e9, 4e9, { inputPerMTok: 1000, outputPerMTok: 1000 })).toBe(999999.999999);
+    const { ai, client } = fakeAi({ aiSpend: { inputPerMTok: 1e9, outputPerMTok: 1e9, monthlyBudgetUsd: 10 } });
+    client.fallback = ok(1_000_000, 1_000_000);
+    await call(ai);
+    expect((await q('SELECT cost_usd FROM ai_usage')).map((r) => Number(r.cost_usd))).toEqual([999999.999999]);
+    await expect(call(ai)).rejects.toMatchObject({ outcome: 'budget' });
+  });
+
+  test('if the row cannot be stored with its cost, it is stored without one (estimated later at the current prices)', async () => {
+    let refused = 0;
+    const db = {
+      query: (sql, params) => {
+        if (sql.startsWith('INSERT INTO ai_usage') && params[4] !== null) { refused += 1; return Promise.reject(new Error('Out of range value')); }
+        return t.db.query(sql, params);
+      },
+    };
+    const { ai, client } = fakeAi({ aiSpend: BUDGET });
+    client.answerNext(ok(1_000_000, 0));
+    await ai.structured({ db, task: 'draft_questions', model: 'm', instructions: 'T.', input: 'T.', schemaName: 't', schema: { type: 'object' }, maxOutputTokens: 10, validate: (d) => d });
+    expect(refused).toBe(1);
+    expect(await q('SELECT tokens_in, cost_usd FROM ai_usage')).toEqual([{ tokens_in: 1_000_000, cost_usd: null }]);
   });
 });
 
@@ -227,6 +278,7 @@ describe('the budget email (send_email kind ai_budget)', () => {
     await send({ month: '2020-01' });
     await send({}, testConfig({ aiSpend: { ...PRICES, monthlyBudgetUsd: 50 } }));
     await send({}, testConfig({ aiSpend: { ...PRICES, monthlyBudgetUsd: null } }));
+    for (const level of [50, 0, '80', null, 120]) await send({ level });                 // only exactly 80 or 100
     expect(mailer.sent).toEqual([]);
   });
 });

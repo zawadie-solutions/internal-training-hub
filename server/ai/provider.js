@@ -74,12 +74,22 @@ function readResponse(response) {
   }
 }
 
+/**
+ * Logs one attempt. If the row cannot be stored with its cost, it is stored without one (NULL is estimated at the
+ * current prices), so spend is never left out of the budget.
+ */
 async function logUsage(db, spend, row) {
+  const insert = (cost) => db.query('INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [row.task, row.model.slice(0, 100), row.tokensIn, row.tokensOut, cost, row.latencyMs, row.outcome.slice(0, 50)]);
   try {
-    await db.query('INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [row.task, row.model.slice(0, 100), row.tokensIn, row.tokensOut, estimateCost(row.tokensIn, row.tokensOut, spend), row.latencyMs, row.outcome.slice(0, 50)]);
+    await insert(estimateCost(row.tokensIn, row.tokensOut, spend));
   } catch (err) {
-    console.error(`[ai] usage not logged: ${err.message}`);
+    console.error(`[ai] usage not logged with its cost, trying without: ${err.message}`);
+    try {
+      await insert(null);
+    } catch (again) {
+      console.error(`[ai] usage not logged: ${again.message}`);
+    }
   }
 }
 
@@ -135,5 +145,8 @@ export function createAi(config, { client, attemptMs = AI_ATTEMPT_MS, totalMs = 
     }
   }
 
-  return { available: true, models: { default: config.ai.model, authoring: config.ai.authoringModel }, structured };
+  /** True when this UTC month's budget is used up, so a feature can refuse before queuing AI work. */
+  const budgetUsed = (db) => budgetReached(db, spend, new Date(now()));
+
+  return { available: true, models: { default: config.ai.model, authoring: config.ai.authoringModel }, structured, budgetUsed };
 }

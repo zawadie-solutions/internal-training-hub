@@ -3,6 +3,7 @@ import { loadAccess } from '../middleware/content.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { AI_OFF, approveQuiz, cleanQuestions, QuizError, quizDetail, saveQuestions, startDraft } from '../services/quizzes.js';
 import { DraftRequiredError } from '../services/versionLock.js';
+import { BUDGET_USED } from '../ai/provider.js';
 
 /**
  * A lesson version's quiz, for the people who manage the lesson (plan 2026-12-09, Q2 to Q4). Same rule as materials:
@@ -39,6 +40,8 @@ export function quizzesRouter({ db, ai }) {
   // AI draft (Q9, Q10): queued, answered 202; the screen polls GET until draftStatus is ready or failed.
   router.post('/:id/quiz/draft', loadAccess('version'), async (req, res, next) => {
     if (!ai?.available) return res.status(503).json({ error: AI_OFF });
+    // Refused before startDraft, so it uses none of the person's daily drafts (plan 2026-12-10, C6).
+    if (await ai.budgetUsed?.(db)) return res.status(503).json({ error: BUDGET_USED });
     try {
       await startDraft(db, req.access, req.auth.user.id);
       res.status(202);

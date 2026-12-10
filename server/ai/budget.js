@@ -9,9 +9,12 @@ export const BUDGET_ALERT_LEVELS = [80, 100];
 
 export const spendSettings = (config) => config?.aiSpend ?? { ...DEFAULT_AI_PRICES, monthlyBudgetUsd: null };
 
-/** US dollars, rounded to the column's 6 decimals. */
+/** The largest cost_usd holds (DECIMAL(12,6)). */
+export const MAX_COST_USD = 999_999.999999;
+
+/** US dollars, rounded to the column's 6 decimals and capped to what it holds, so the row is always stored. */
 export const estimateCost = (tokensIn, tokensOut, { inputPerMTok, outputPerMTok }) =>
-  Math.round(((tokensIn * inputPerMTok) + (tokensOut * outputPerMTok))) / 1_000_000;
+  Math.min(Math.round(((tokensIn * inputPerMTok) + (tokensOut * outputPerMTok))) / 1_000_000, MAX_COST_USD);
 
 /** "2026-12" and the first instant of that UTC month. */
 export function utcMonth(at = new Date()) {
@@ -31,10 +34,14 @@ export async function monthSpend(db, spend, at = new Date()) {
   return Number(row.spent);
 }
 
-/** Whole percent of the budget used, rounded down so 100 means the budget is reached. Null without a budget. */
-export const percentUsed = (spent, budget) => (budget
-  ? Math.floor((Math.round(spent * 1_000_000) * 100) / Math.round(budget * 1_000_000))   // in whole micro-dollars: 2.4 of 3 is 80
-  : null);
+/**
+ * Whole percent of the budget used, rounded down so 100 means the budget is reached, counted in whole micro-dollars
+ * (2.4 of 3 is 80). Null without a budget, or one too small to count (config asks for at least 0.01).
+ */
+export function percentUsed(spent, budget) {
+  const micro = Math.round((budget ?? 0) * 1_000_000);
+  return micro > 0 ? Math.floor((Math.round(spent * 1_000_000) * 100) / micro) : null;
+}
 
 /**
  * Queues one email to every active admin when this month's spend first reaches 80% or 100% of the budget. The
