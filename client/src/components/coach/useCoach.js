@@ -16,8 +16,8 @@ export function useCoach(lessonId) {
   // What screen readers are told when an answer or a status arrives.
   const [said, setSaid] = useState('');
   const seq = useRef(0);
-  const shown = useRef(lessonId);
-  shown.current = lessonId;
+  // Counts lesson changes: an ask that started before one (A, then B, then back to A) only adds what is not there yet.
+  const generation = useRef(0);
 
   const load = useCallback(async () => {
     const mine = ++seq.current;
@@ -33,6 +33,7 @@ export function useCoach(lessonId) {
   }, [lessonId]);
 
   useEffect(() => {
+    generation.current += 1;
     setState({ phase: 'loading', lessonId });
     setDraft('');
     setProblem(null);
@@ -45,6 +46,7 @@ export function useCoach(lessonId) {
   const ask = useCallback(async () => {
     if (asking || state.phase !== 'ok') return false;
     const id = state.lessonId;
+    const mine = generation.current;
     if (!draft.trim()) {
       setProblem({ kind: 'error', message: 'Write a question first.' });
       return false;
@@ -54,15 +56,16 @@ export function useCoach(lessonId) {
     setSaid('Asking the coach…');
     try {
       const data = await api(`/coach/lessons/${encodeURIComponent(id)}/ask`, { method: 'POST', body: { question: draft } });
-      if (shown.current !== id) return false;
+      const added = [data.question, data.answer];
       setState((old) => (old.lessonId === id && old.phase === 'ok'
-        ? { ...old, coach: { ...old.coach, remaining: data.remaining }, messages: [...old.messages, data.question, data.answer] }
+        ? { ...old, coach: { ...old.coach, remaining: data.remaining }, messages: [...old.messages, ...added.filter((m) => !old.messages.some((o) => o.id === m.id))] }
         : old));
+      if (generation.current !== mine) return false;
       setDraft('');
       setSaid(`The coach answered: ${data.answer.text}`);
       return true;
     } catch (err) {
-      if (shown.current !== id) return false;
+      if (generation.current !== mine) return false;
       // The question is kept: nothing was stored.
       if (err.status === 429) {
         setProblem({ kind: 'limit', message: err.message });
@@ -73,7 +76,7 @@ export function useCoach(lessonId) {
       setSaid('');
       return false;
     } finally {
-      if (shown.current === id) setAsking(false);
+      if (generation.current === mine) setAsking(false);
     }
   }, [asking, state, draft]);
 

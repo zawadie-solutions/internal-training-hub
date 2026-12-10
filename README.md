@@ -109,6 +109,7 @@ Steps 10 to 15 check progress. Test assets are only 10 seconds long, so for thes
 13. Leave a lesson open past the token lifetime (the video length plus 1 hour, at least 2 hours) and confirm playback continues.
 14. Start the video, switch to another tab for a few minutes while it plays, then come back and reload the lesson: "Watched n%" includes the time played in the background.
 15. Play part of a lesson at 2x speed for a few minutes, then reload it: "Watched n%" includes all of that part.
+16. With the coach on (`AI_COACH_ENABLED=true`), ask a question in a video lesson whose answer cites the video, then press its "Video m:ss" source, both before and after the video has started: the player moves to that time.
 
 | Step | Question | Answer (works / differs / fails) | Details (error text, status codes) | Date and who |
 |---|---|---|---|---|

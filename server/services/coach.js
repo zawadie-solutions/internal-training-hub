@@ -292,10 +292,16 @@ export async function listEscalations(db, user, status) {
   const filter = status ? ' AND e.status = ?' : '';
   const rows = await db.query(`${ESCALATION_SELECT} WHERE ${s.sql}${filter} ORDER BY e.created_at DESC, e.id DESC LIMIT ${LIST_LIMIT}`,
     [...s.params, ...(status ? [status] : [])]);
+  return { escalations: rows.map(escalationJson), openCount: await openEscalationCount(db, user) };
+}
+
+/** Open escalations in this person's scope: the sidebar's count, without the list. */
+export async function openEscalationCount(db, user) {
+  const s = scope(user);
   const [count] = await db.query(
     `SELECT COUNT(*) AS n FROM escalations e JOIN lessons l ON l.id = e.lesson_id JOIN courses c ON c.id = l.course_id
      WHERE ${s.sql} AND e.status = 'open'`, s.params);
-  return { escalations: rows.map(escalationJson), openCount: Number(count.n) };
+  return Number(count.n);
 }
 
 async function oneEscalation(db, user, rawId) {

@@ -27,8 +27,11 @@ const EMPTY = {
 };
 const when = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-/** Reply (to an open uncovered question) or close (with an optional note). `onDone(escalation)` after it worked. */
-function ActDialog({ action, item, onClose, onDone }) {
+/**
+ * Reply (to an open uncovered question) or close (with an optional note). `onDone(message)` after it worked;
+ * `onStale(message)` when the question changed meanwhile (409) or is no longer there (404): the list is out of date.
+ */
+function ActDialog({ action, item, onClose, onDone, onStale }) {
   const reply = action === 'reply';
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -42,9 +45,10 @@ function ActDialog({ action, item, onClose, onDone }) {
     setError('');
     try {
       const body = reply ? { reply: text } : (text.trim() ? { note: text } : {});
-      const data = await api(`/escalations/${item.id}/${reply ? 'reply' : 'close'}`, { method: 'POST', body });
-      onDone(data.escalation, reply ? 'Reply sent. The learner gets an email and sees it in the lesson coach.' : 'Question closed.');
+      await api(`/escalations/${item.id}/${reply ? 'reply' : 'close'}`, { method: 'POST', body });
+      onDone(reply ? 'Reply sent. The learner gets an email and sees it in the lesson coach.' : 'Question closed.');
     } catch (err) {
+      if (err.status === 409 || err.status === 404) { onStale(err.message); return; }
       setBusy(false);
       setError(err.message);
     }
@@ -152,6 +156,7 @@ export default function Questions() {
   const [state, setState] = useState({ phase: 'loading' });
   const [acting, setActing] = useState(null);
   const [done, setDone] = useState('');
+  const [stale, setStale] = useState(false);
   const doneRef = useRef(null);
   const seq = useRef(0);
 
@@ -178,8 +183,9 @@ export default function Questions() {
     setDone('');
     setParams(id === 'open' ? {} : { status: id }, { replace: true });
   };
-  const onDone = async (escalation, message) => {
+  const onDone = async (message, isStale = false) => {
     setActing(null);
+    setStale(isStale);
     setDone(message);
     await load();
   };
@@ -206,12 +212,12 @@ export default function Questions() {
         </p>
         {state.phase === 'ok' && <p className="mt-2 font-semibold">{state.openCount === 1 ? '1 open question' : `${state.openCount} open questions`}</p>}
       </div>
-      <p ref={doneRef} tabIndex={-1} role="status" className={done ? 'mb-4 flex items-center gap-2 rounded-md bg-success-soft p-3 font-semibold text-success focus:outline-none focus-visible:ring-2 focus-visible:ring-primary' : 'sr-only'}>
-        {done && <><Icon name="check_circle" />{done}</>}
+      <p ref={doneRef} tabIndex={-1} role="status" className={done ? `mb-4 flex items-center gap-2 rounded-md p-3 font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${stale ? 'border border-amber-200 bg-amber-50 text-amber-800' : 'bg-success-soft text-success'}` : 'sr-only'}>
+        {done && <><Icon name={stale ? 'warning' : 'check_circle'} className={stale ? 'text-amber-600' : ''} />{done}{stale && ' The list has been updated.'}</>}
       </p>
       <Tabs tabs={TABS} tab={tab} onTab={onTab} label="Show questions" />
       <div id={`panel-${tab}`} role="tabpanel" aria-labelledby={`tab-${tab}`}>{body}</div>
-      {acting && <ActDialog action={acting.action} item={acting.item} onClose={() => setActing(null)} onDone={onDone} />}
+      {acting && <ActDialog action={acting.action} item={acting.item} onClose={() => setActing(null)} onDone={onDone} onStale={(message) => onDone(message, true)} />}
     </>
   );
 }

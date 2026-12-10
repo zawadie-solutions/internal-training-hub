@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import Icon from '../components/Icon.jsx';
@@ -28,7 +28,7 @@ const crumbLink = 'min-w-0 break-words font-semibold text-primary underline-offs
  * The video, recording what is watched and starting where the person stopped (FR-PRG-01, FR-LRN-01).
  * Key it by lesson: the record belongs to one lesson. `onSaved(lessonId, answer)` hears of each accepted report.
  */
-function WatchedVideo({ lesson, onSaved, playerRef }) {
+function WatchedVideo({ lesson, onSaved, playerRef, onPhase }) {
   const { ready, threshold } = lesson.video;
   // Where to start is decided once: a background refresh must not move a player that is in use.
   const [resumeAt] = useState(lesson.video.resumeAt);
@@ -41,7 +41,7 @@ function WatchedVideo({ lesson, onSaved, playerRef }) {
 
   return (
     <div className="space-y-2">
-      <PlayerArea path={`/learn/lessons/${lesson.id}/playback`} ready={ready} title={lesson.title} startTime={resumeAt} events={events} playerRef={playerRef}
+      <PlayerArea path={`/learn/lessons/${lesson.id}/playback`} ready={ready} title={lesson.title} startTime={resumeAt} events={events} playerRef={playerRef} onPhase={onPhase}
         notReadyText="This video is not available yet. Tell your team lead if it stays like this." />
       {ready && (
         <p className="text-sm text-ink-soft">
@@ -68,7 +68,29 @@ export default function LearnLesson() {
   const [state, reload, refresh] = useLearnPage(`/learn/lessons/${encodeURIComponent(lessonId)}`);
   const coach = useCoach(lessonId);
   const desktop = useMediaQuery('(min-width: 1024px)');
+  // The player element, and a time a coach source asked for before the player could take it (C3).
   const player = useRef(null);
+  const playerPhase = useRef('none');
+  const pendingSeek = useRef(null);
+  const applySeek = useCallback((element) => {
+    if (!element || pendingSeek.current === null) return;
+    const seek = () => {
+      if (pendingSeek.current === null || player.current !== element) return;
+      element.currentTime = pendingSeek.current;
+      pendingSeek.current = null;
+    };
+    if (element.readyState >= 1) seek();
+    else element.addEventListener('loadedmetadata', seek, { once: true });
+  }, []);
+  const playerRef = useCallback((element) => {
+    player.current = element;
+    applySeek(element);
+  }, [applySeek]);
+  useEffect(() => { pendingSeek.current = null; }, [lessonId]);
+  const onPlayerPhase = useCallback((phase) => {
+    playerPhase.current = phase;
+    if (phase !== 'loading' && phase !== 'ok') pendingSeek.current = null;
+  }, []);
   // The lesson a video report has just completed, so that it shows before (or without) the refresh.
   const [completedByVideo, setCompletedByVideo] = useState(null);
   // The lesson in which a mark was saved, so that a failed refresh can say the mark is not lost.
@@ -85,6 +107,15 @@ export default function LearnLesson() {
     if (shownBefore.current) heading.current?.focus();
     shownBefore.current = true;
   }, [shownLesson]);
+  // A panel that disappears (the coach was switched off, or the lesson can no longer be opened) must not take focus
+  // with it: focus goes to the lesson's heading.
+  const coachPhase = coach.state.phase;
+  const coachWas = useRef(coachPhase);
+  useEffect(() => {
+    const was = coachWas.current;
+    coachWas.current = coachPhase;
+    if (was === 'ok' && coachPhase === 'hidden' && (document.activeElement === document.body || !document.activeElement)) heading.current?.focus();
+  }, [coachPhase]);
 
   if (state.phase === 'loading') return <Loading label="Loading lesson…" />;
   if (state.phase === 'denied') return <NoAccess />;
@@ -113,28 +144,34 @@ export default function LearnLesson() {
     refresh();
   };
 
-  // A source the coach cited: the video at that time, the SOP at that page, or the screenshot. False if it is not here.
+  // A source the coach cited: the video at that time, the SOP at that page, or the screenshot. Returns null when it
+  // went there (or the video will move there as soon as it has loaded), otherwise what to tell the person.
+  const GONE = 'That part is no longer in this lesson. It may have changed since the answer.';
   const goTo = (link) => {
     if (link?.type === 'video') {
       const area = document.getElementById('lesson-video');
-      if (!area) return false;
-      if (player.current) player.current.currentTime = link.seconds;
+      if (!area) return GONE;
+      const phase = playerPhase.current;
+      if (phase !== 'loading' && phase !== 'ok') return 'The video cannot be played right now, so it cannot go to that time.';
+      // Applied now if the player has loaded the video, otherwise when it does (the lazy player loads once in view).
+      pendingSeek.current = link.seconds;
+      applySeek(player.current);
       show(area);
-      return true;
+      return null;
     }
     if (link?.type === 'sop') {
       const section = document.getElementById(`sop-${link.materialId}`);
-      if (!section) return false;
+      if (!section) return GONE;
       show((link.page && document.getElementById(`sop-${link.materialId}-page-${link.page}`)) || section);
-      return true;
+      return null;
     }
     if (link?.type === 'screenshot') {
       const shot = document.getElementById(`shot-${link.materialId}`);
-      if (!shot) return false;
+      if (!shot) return GONE;
       show(shot);
-      return true;
+      return null;
     }
-    return false;
+    return GONE;
   };
 
   const coachShown = coach.state.phase !== 'hidden' && coach.state.phase !== 'loading';
@@ -144,7 +181,7 @@ export default function LearnLesson() {
     <>
       {lesson.kind !== 'sop' && lesson.video && (
         <div id="lesson-video" tabIndex={-1} className="scroll-mt-20 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-          <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} playerRef={player} />
+          <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} playerRef={playerRef} onPhase={onPlayerPhase} />
         </div>
       )}
       {lesson.kind === 'sop' && lesson.summary && <p className={`${card} whitespace-pre-line break-words`}>{lesson.summary}</p>}
@@ -163,7 +200,8 @@ export default function LearnLesson() {
     </>
   );
   const lessonList = (
-    <nav aria-labelledby="lesson-list" className={`${card} min-w-0 self-start`}>
+    <nav aria-labelledby="lesson-list"
+      className={`${card} min-w-0 self-start ${coachShown ? 'lg:col-start-1 lg:row-start-2' : 'lg:col-start-2 lg:row-start-1'}`}>
       <h2 id="lesson-list" className="mb-3 text-lg font-bold">Lessons</h2>
       <div className="mb-3"><ProgressBar progress={course.progress} /></div>
       <ol className="space-y-1">
@@ -205,25 +243,17 @@ export default function LearnLesson() {
       {state.refreshError && (
         <RefreshProblem message={state.refreshError} saved={markedLesson === lesson.id ? 'Your mark was saved.' : undefined} onRetry={async () => { if (await refresh()) heading.current?.focus(); }} />
       )}
-      {coachShown ? (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-          <div className="min-w-0 space-y-6">
-            {media}
-            {!desktop && coachPanel}
-            {rest}
-            {lessonList}
-          </div>
-          {desktop && <div className="min-w-0">{coachPanel}</div>}
+      {/* One structure whether or not the coach is shown, so that nothing in the lesson remounts when it arrives; CSS
+          places the lesson list. With the coach, the second row is 1fr so the tall coach never stretches the first. */}
+      <div className={`grid grid-cols-1 gap-6 ${coachShown ? 'lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr]' : 'lg:grid-cols-[minmax(0,1fr)_16rem]'}`}>
+        <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-1">
+          {media}
+          {!desktop && coachPanel}
+          {rest}
         </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
-          <div className="min-w-0 space-y-6">
-            {media}
-            {rest}
-          </div>
-          {lessonList}
-        </div>
-      )}
+        {lessonList}
+        {desktop && coachShown && <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">{coachPanel}</div>}
+      </div>
     </div>
   );
 }

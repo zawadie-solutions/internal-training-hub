@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import {
   ask, cleanQuestion, cleanText, closeEscalation, coachLesson, coachOpenFor, CoachError, escalate, ESCALATION_STATUSES,
-  listEscalations, replyEscalation,
+  listEscalations, openEscalationCount, replyEscalation,
 } from '../services/coach.js';
 
 const refuse = (err, res, next) => {
@@ -51,6 +51,8 @@ export function escalationsRouter({ db }) {
   router.use(requireAuth, requireRole('admin', 'team_lead'));
 
   router.get('/', async (req, res) => {
+    // ?count=1: only { openCount }, for the sidebar badge.
+    if (req.query.count === '1') return res.json({ openCount: await openEscalationCount(db, req.auth.user) });
     const status = req.query.status;
     if (status !== undefined && !ESCALATION_STATUSES.includes(status)) {
       return res.status(400).json({ error: 'Status must be open, answered or closed.' });

@@ -28,8 +28,8 @@ export default function AppShell() {
   // Asked again when the tab comes back into view.
   useEffect(() => {
     if (!leadOrAdmin) return undefined;
-    loadOpenQuestions();
-    const onVisible = () => { if (document.visibilityState === 'visible') loadOpenQuestions(); };
+    loadOpenQuestions(user.id);
+    const onVisible = () => { if (document.visibilityState === 'visible') loadOpenQuestions(user.id); };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [leadOrAdmin, user.id]);
@@ -103,7 +103,7 @@ export default function AppShell() {
             <div key={group.label} className="mt-4">
               <h2 className="px-3 pb-1 text-xs font-bold uppercase tracking-wider text-ink-soft">{group.label}</h2>
               <ul className="space-y-1">
-                {group.items.filter((item) => !item.questions || (leadOrAdmin && questions.allowed)).map((item) => (
+                {group.items.filter((item) => !item.questions || (leadOrAdmin && questions.allowed && questions.userId === user.id)).map((item) => (
                   <li key={item.to}>
                     <NavLink to={item.to} end={item.end} className={linkClass} onClick={() => { if (open) close(); }}>
                       <Icon name={item.icon} />

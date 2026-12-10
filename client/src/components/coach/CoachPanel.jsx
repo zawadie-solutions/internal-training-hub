@@ -10,7 +10,7 @@ const amberBox = 'rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-
 
 /** Where an answer came from. Each one goes to that place on this page: a video time, an SOP page, a screenshot. */
 function Sources({ sources, onSource }) {
-  const [gone, setGone] = useState(false);
+  const [note, setNote] = useState('');
   if (!sources.length) return null;
   return (
     <div className="mt-2">
@@ -18,14 +18,14 @@ function Sources({ sources, onSource }) {
       <ul className="mt-1 flex flex-wrap gap-2">
         {sources.map((s) => (
           <li key={s.id} className="min-w-0 max-w-full">
-            <button type="button" className={`${smallButton} max-w-full text-left`} onClick={() => setGone(!onSource(s.link))}>
+            <button type="button" className={`${smallButton} max-w-full text-left`} onClick={() => setNote(onSource(s.link) ?? '')}>
               <Icon name={SOURCE_ICONS[s.type] ?? 'link'} className="!text-base shrink-0" />
               <span className="min-w-0 break-words">{s.label}</span>
             </button>
           </li>
         ))}
       </ul>
-      {gone && <p role="status" className="mt-1 text-sm text-ink-soft">That part is no longer in this lesson. It may have changed since the answer.</p>}
+      {note && <p role="status" className="mt-1 text-sm text-ink-soft">{note}</p>}
     </div>
   );
 }
@@ -43,6 +43,13 @@ function Escalation({ message, onEscalate }) {
 
   useEffect(() => { if (confirming) sendButton.current?.focus(); }, [confirming]);
   useEffect(() => { if (escalation && justSent.current) { justSent.current = false; sentNote.current?.focus(); } }, [escalation]);
+
+  function cancel() {
+    if (sending) return;
+    setConfirming(false);
+    setError('');
+    setTimeout(() => askButton.current?.focus());
+  }
 
   async function send() {
     if (sending) return;
@@ -81,14 +88,16 @@ function Escalation({ message, onEscalate }) {
           </button>
         </>
       ) : (
-        <div role="group" aria-label="Send to your team lead" className="space-y-2">
+        // Escape cancels, as in a dialog.
+        <div role="group" aria-label="Send to your team lead" className="space-y-2"
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); } }}>
           <p>Send this question and the coach&apos;s answer to your team lead? They will see your name and email.</p>
           <FormError>{error}</FormError>
           <div className="flex flex-wrap gap-2">
             <button ref={sendButton} type="button" className={smallButton} aria-disabled={sending || undefined} onClick={send}>
               {sending ? 'Sending…' : 'Send to team lead'}
             </button>
-            <button type="button" className={smallButton} onClick={() => { setConfirming(false); setError(''); setTimeout(() => askButton.current?.focus()); }}>
+            <button type="button" className={smallButton} onClick={cancel}>
               Cancel
             </button>
           </div>
@@ -110,7 +119,7 @@ function Message({ message, onSource, onEscalate }) {
   return (
     <div className="mr-6 rounded-md border border-line bg-surface-low p-3">
       <p className="text-xs font-bold text-ink-soft">Coach <span className="font-normal">· <time dateTime={message.createdAt}>{when(message.createdAt)}</time></span></p>
-      {!message.covered && <p className="mt-1 text-xs font-bold text-amber-800">Not covered by this lesson</p>}
+      {!message.covered && <p className="mt-1"><span className="inline-block rounded-sm border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">Not covered by this lesson</span></p>}
       {/* Plain text: React escapes it. */}
       <p className="mt-1 whitespace-pre-wrap break-words">{message.text}</p>
       <Sources sources={message.sources ?? []} onSource={onSource} />
