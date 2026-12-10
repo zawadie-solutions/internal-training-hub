@@ -6,8 +6,11 @@ import { api, ApiError } from '../../api.js';
  * moving the panel between the columns (at 1024 px) loses nothing.
  * state.phase: loading, hidden (the server answers 404: the coach is off for this person or the lesson cannot be
  * opened), error (with message), ok (with coach and messages).
+ * `onRemaining(n)` (optional) hears what an ask leaves of today's requests, which checkpoint answers share.
  */
-export function useCoach(lessonId) {
+export function useCoach(lessonId, { onRemaining } = {}) {
+  const remainingHeard = useRef(onRemaining);
+  remainingHeard.current = onRemaining;
   const [state, setState] = useState({ phase: 'loading', lessonId });
   const [draft, setDraft] = useState('');
   const [asking, setAsking] = useState(false);
@@ -61,6 +64,7 @@ export function useCoach(lessonId) {
         ? { ...old, coach: { ...old.coach, remaining: data.remaining }, messages: [...old.messages, ...added.filter((m) => !old.messages.some((o) => o.id === m.id))] }
         : old));
       if (generation.current !== mine) return false;
+      remainingHeard.current?.(data.remaining);
       setDraft('');
       setSaid(`The coach answered: ${data.answer.text}`);
       return true;
@@ -70,6 +74,7 @@ export function useCoach(lessonId) {
       if (err.status === 429) {
         setProblem({ kind: 'limit', message: err.message });
         setState((old) => (old.lessonId === id && old.phase === 'ok' ? { ...old, coach: { ...old.coach, remaining: 0 } } : old));
+        remainingHeard.current?.(0);
       } else if (err.status === 503) setProblem({ kind: 'unavailable', message: err.message });
       else if (err.status === 404) setState({ phase: 'hidden', lessonId: id });
       else setProblem({ kind: 'error', message: err.message });

@@ -13,6 +13,7 @@ const POLL_MS = 3000;
 const clock = (seconds) => formatClock(seconds * 1000);
 const blankForm = { time: '', question: '', expectedAnswer: '' };
 const formOf = (c) => ({ time: clock(c.seconds), question: c.question, expectedAnswer: c.expectedAnswer ?? '' });
+const EDIT_GONE = 'The checkpoint you were editing is no longer in this version, so your changes to it were not saved.';
 const same = (a, b) => a.time === b.time && a.question === b.question && a.expectedAnswer === b.expectedAnswer;
 
 function Shell({ children, heading }) {
@@ -146,8 +147,20 @@ export default function CheckpointPanel({ version, onChanged, onGuard }) {
     load();
   }, [sourceKey, load]);
 
-  const original = editing === null ? null : editing === 'new' ? blankForm : formOf(detail?.checkpoints.find((c) => c.id === editing) ?? { seconds: 0, question: '', expectedAnswer: '' });
-  const dirty = editing !== null && !!original && !same(form, original);
+  // A checkpoint being edited that has gone (removed elsewhere, or replaced by an AI draft) cannot be saved: close the form.
+  const editingGone = typeof editing === 'number' && !!detail && !detail.checkpoints.some((c) => c.id === editing);
+  useEffect(() => {
+    if (!editingGone) return;
+    setEditing(null);
+    setFormError('');
+    setNotice('');
+    setError(EDIT_GONE);
+    focusId.current = 'cp-add';
+  }, [editingGone]);
+
+  const editedRow = typeof editing === 'number' ? detail?.checkpoints.find((c) => c.id === editing) : null;
+  const original = editing === 'new' ? blankForm : editedRow ? formOf(editedRow) : null;
+  const dirty = !!original && !same(form, original);
   useUnsavedWarning(dirty);
   useEffect(() => {
     onGuard?.('checkpoints', dirty);
@@ -215,7 +228,12 @@ export default function CheckpointPanel({ version, onChanged, onGuard }) {
         : wasApproved ? 'Checkpoint saved. Saving removed the approval: learners do not see it until you approve it again.' : 'Checkpoint saved.');
     } catch (err) {
       await afterRefusal(err, setFormError);
-      if (err instanceof ApiError && [404, 409].includes(err.status)) setEditing(null);
+      if (err instanceof ApiError && [404, 409].includes(err.status)) {
+        setEditing(null);
+        setFormError('');
+        setError(err.status === 404 && target !== 'new' ? EDIT_GONE : err.message);
+        focusId.current = 'cp-add';
+      }
     } finally {
       setBusy('');
     }
@@ -316,12 +334,12 @@ export default function CheckpointPanel({ version, onChanged, onGuard }) {
     );
   }
 
-  const blocked = pending ? '' : detail.draftBlocked ?? '';
+  const blocked = pending ? '' : detail.draftBlocked ?? (editing !== null ? 'Save or cancel the checkpoint you are editing first.' : '');
   const full = count >= detail.maxCheckpoints;
   const replaced = detail.checkpoints.filter((c) => c.aiDrafted && !c.approved).length;
   const askDraft = () => {
     if (blocked) return;
-    if (replaced > 0 || dirty) setConfirmDraft(true);
+    if (replaced > 0) setConfirmDraft(true);
     else startDraft();
   };
   const formProps = {
@@ -424,7 +442,6 @@ export default function CheckpointPanel({ version, onChanged, onGuard }) {
           onClose={() => { setConfirmDraft(false); draftButton.current?.focus(); }}>
           {replaced > 0 && <p>When it is ready, the AI draft replaces the {replaced} checkpoint{replaced === 1 ? '' : 's'} the AI wrote that you have not approved or changed.</p>}
           <p>Approved checkpoints and those you wrote or changed stay.</p>
-          {dirty && <p className="text-ink-soft">The checkpoint you are editing is not saved; save or cancel it first if you want to keep it.</p>}
         </ConfirmDialog>
       )}
     </Shell>

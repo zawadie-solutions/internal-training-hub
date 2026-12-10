@@ -40,12 +40,15 @@ function bothEvents(first, second) {
 /**
  * The video, recording what is watched and starting where the person stopped (FR-PRG-01, FR-LRN-01).
  * Key it by lesson: the record belongs to one lesson. `onSaved(lessonId, answer)` hears of each accepted report.
- * `moreEvents` are further player handlers (the checkpoints); they never replace the watch record's.
+ * `moreEvents` are further player handlers (the checkpoints); they never replace the watch record's. `onStart(seconds)`
+ * hears where the player starts.
  */
-function WatchedVideo({ lesson, onSaved, playerRef, onPhase, moreEvents }) {
+function WatchedVideo({ lesson, onSaved, playerRef, onPhase, moreEvents, onStart }) {
   const { ready, threshold } = lesson.video;
   // Where to start is decided once: a background refresh must not move a player that is in use.
   const [resumeAt] = useState(lesson.video.resumeAt);
+  const startHeard = useRef(onStart);
+  useEffect(() => { startHeard.current?.(resumeAt); }, [resumeAt]);
   const [reported, setReported] = useState(0);
   const events = useWatchReporting(lesson.id, (result) => {
     setReported((old) => Math.max(old, result.percent));
@@ -81,8 +84,13 @@ function show(element, focus = element) {
 export default function LearnLesson() {
   const { lessonId } = useParams();
   const [state, reload, refresh] = useLearnPage(`/learn/lessons/${encodeURIComponent(lessonId)}`);
-  const coach = useCoach(lessonId);
-  const checkpoints = useCheckpoints(lessonId, state.phase === 'ok' ? state.data.lesson.video?.resumeAt : 0);
+  // Coach questions and checkpoint answers use the same daily requests (C5): what each action leaves is passed to the other.
+  const coachLeft = useRef(null);
+  const checkpointsLeft = useRef(null);
+  const coach = useCoach(lessonId, { onRemaining: (n) => checkpointsLeft.current?.(n) });
+  const checkpoints = useCheckpoints(lessonId, { onRemaining: (n) => coachLeft.current?.(n) });
+  coachLeft.current = coach.setRemaining;
+  checkpointsLeft.current = checkpoints.setRemaining;
   const desktop = useMediaQuery('(min-width: 1024px)');
   // The player element, and a time a coach source asked for before the player could take it (C3).
   const player = useRef(null);
@@ -133,13 +141,6 @@ export default function LearnLesson() {
     if (was === 'ok' && coachPhase === 'hidden' && (document.activeElement === document.body || !document.activeElement)) heading.current?.focus();
   }, [coachPhase]);
 
-  // Coach questions and checkpoint answers use the same daily requests (C5): each passes on what is left.
-  const { setRemaining: setCoachRemaining } = coach;
-  const { setRemaining: setCheckpointRemaining } = checkpoints;
-  const coachLeft = coach.state.phase === 'ok' ? coach.state.coach.remaining : null;
-  const checkpointLeft = checkpoints.state.phase === 'ok' ? checkpoints.state.data.remaining : null;
-  useEffect(() => { if (coachLeft !== null) setCheckpointRemaining(coachLeft); }, [coachLeft, setCheckpointRemaining]);
-  useEffect(() => { if (checkpointLeft !== null) setCoachRemaining(checkpointLeft); }, [checkpointLeft, setCoachRemaining]);
   // Checkpoints that disappear (switched off, or the lesson can no longer be opened) leave focus on the video.
   const checkpointPhase = checkpoints.state.phase;
   const checkpointWas = useRef(checkpointPhase);
@@ -223,7 +224,7 @@ export default function LearnLesson() {
     <>
       {lesson.kind !== 'sop' && lesson.video && (
         <div id="lesson-video" tabIndex={-1} className="scroll-mt-20 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-          <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} playerRef={playerRef} onPhase={onPlayerPhase} moreEvents={checkpoints.events} />
+          <WatchedVideo key={`video-${lesson.id}`} lesson={lesson} onSaved={onWatched} playerRef={playerRef} onPhase={onPlayerPhase} moreEvents={checkpoints.events} onStart={checkpoints.setStart} />
         </div>
       )}
       {lesson.kind !== 'sop' && lesson.video && <CheckpointCard cps={checkpoints} onSource={goTo} onContinue={continueWatching} />}

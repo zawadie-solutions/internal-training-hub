@@ -387,7 +387,7 @@ export default function LessonEditor() {
           </div>
         </div>
         <div className="min-w-0 lg:sticky lg:top-4">
-          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} quizUnsaved={!!guards.quiz} onChanged={refresh} onSelect={select} onOpen={requestSelect} onGuarded={guarded} onRemoved={afterRemoved} />
+          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} quizUnsaved={!!guards.quiz} checkpointsUnsaved={!!guards.checkpoints} onChanged={refresh} onSelect={select} onOpen={requestSelect} onGuarded={guarded} onRemoved={afterRemoved} />
         </div>
       </div>
 

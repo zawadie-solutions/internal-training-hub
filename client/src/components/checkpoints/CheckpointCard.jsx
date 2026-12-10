@@ -9,7 +9,7 @@ const clock = (seconds) => formatClock(seconds * 1000);
 const amberBox = 'rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800';
 const VERDICT_STYLE = {
   correct: { icon: 'check_circle', className: 'border-success bg-success-soft text-success' },
-  partial: { icon: 'adjust', className: 'border-amber-200 bg-amber-50 text-amber-900' },
+  partial: { icon: 'adjust', className: 'border-amber-200 bg-amber-50 text-amber-800' },
   incorrect: { icon: 'cancel', className: 'border-danger bg-danger-soft text-danger' },
 };
 
@@ -85,8 +85,8 @@ function LastAnswer({ answer, onSource }) {
 }
 
 /** The question the video stopped at (or the person chose), with the answer box and the result. */
-function Question({ checkpoint, reason, cps, max, remaining, dailyLimit, onSource, onContinue }) {
-  const { answer, sending, problem } = cps;
+function Question({ checkpoint, reason, takeFocus, cps, max, remaining, dailyLimit, onSource, onContinue }) {
+  const { answer, sending, problem, noteTyping } = cps;
   const latest = checkpoint.latest;
   const [again, setAgain] = useState(false);
   const [draft, setDraft] = useState(latest?.status === 'failed' ? latest.answer : '');
@@ -96,7 +96,13 @@ function Question({ checkpoint, reason, cps, max, remaining, dailyLimit, onSourc
   const used = remaining <= 0;
   const showBox = !latest || latest.status === 'failed' || (again && latest.status !== 'pending');
 
-  useEffect(() => { heading.current?.focus(); }, []);
+  // Focus comes here when the person chose the question or was at the video; otherwise the hook announced it.
+  const focusOnOpen = useRef(takeFocus);
+  useEffect(() => { if (focusOnOpen.current) heading.current?.focus(); }, []);
+  // An answer being typed keeps this question on screen when the video passes another checkpoint.
+  const typed = showBox && draft.trim() !== '';
+  useEffect(() => { noteTyping(typed); }, [typed, noteTyping]);
+  useEffect(() => () => noteTyping(false), [noteTyping]);
   // A failed answer (at once or after waiting) comes back to the box so that it can be sent again.
   const failedId = latest?.status === 'failed' ? latest.id : null;
   const failedText = failedId ? latest.answer : '';
@@ -175,9 +181,20 @@ function Question({ checkpoint, reason, cps, max, remaining, dailyLimit, onSourc
  * closes the question and goes back to the player. Renders nothing while checkpoints are hidden or there are none.
  */
 export default function CheckpointCard({ cps, onSource, onContinue }) {
-  const { state, active, choose, said, reload } = cps;
+  const { said } = cps;
+  return (
+    <>
+      <CardBody cps={cps} onSource={onSource} onContinue={onContinue} />
+      {/* One region, always in the page, so that screen readers hear results and questions whatever the card shows. */}
+      <p role="status" className="sr-only">{said}</p>
+    </>
+  );
+}
+
+function CardBody({ cps, onSource, onContinue }) {
+  const { state, active, choose, reload } = cps;
   const ids = useId();
-  if (state.phase === 'hidden' || state.phase === 'loading') return <p role="status" className="sr-only">{said}</p>;
+  if (state.phase === 'hidden' || state.phase === 'loading') return null;
   if (state.phase === 'error') {
     return (
       <div role="alert" className={`${amberBox} flex flex-wrap items-center justify-between gap-2`}>
@@ -187,7 +204,7 @@ export default function CheckpointCard({ cps, onSource, onContinue }) {
     );
   }
   const { checkpoints, answerMaxChars, remaining, dailyLimit } = state.data;
-  if (!checkpoints.length) return <p role="status" className="sr-only">{said}</p>;
+  if (!checkpoints.length) return null;
   const current = active && checkpoints.find((c) => c.id === active.id);
 
   return (
@@ -197,7 +214,7 @@ export default function CheckpointCard({ cps, onSource, onContinue }) {
         <h2 id={`${ids}-title`} className="text-lg font-bold">Checkpoint questions</h2>
       </div>
       {current ? (
-        <Question key={current.id} checkpoint={current} reason={active.reason} cps={cps} max={answerMaxChars} remaining={remaining} dailyLimit={dailyLimit}
+        <Question key={current.id} checkpoint={current} reason={active.reason} takeFocus={active.focus !== false} cps={cps} max={answerMaxChars} remaining={remaining} dailyLimit={dailyLimit}
           onSource={onSource} onContinue={onContinue} />
       ) : (
         <p className="text-ink-soft">The video pauses at each question you have not answered yet. Answering is optional and does not affect completing the lesson.</p>
@@ -218,8 +235,6 @@ export default function CheckpointCard({ cps, onSource, onContinue }) {
           ))}
         </ol>
       </details>
-      {/* Always in the page, so that screen readers hear results when they arrive. */}
-      <p role="status" className="sr-only">{said}</p>
     </section>
   );
 }
