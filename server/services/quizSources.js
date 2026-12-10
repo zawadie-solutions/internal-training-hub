@@ -9,9 +9,10 @@ import { QUIZ_LIMITS } from './quizzes.js';
 // About 60,000 tokens of text: under the 80,000-token mark of spec section 9, so no passage search is needed. Longer
 // material is cut at this point (the first part of the lesson is used) and the lead is told (cutNotice).
 export const SOURCE_CHAR_BUDGET = 240_000;
-const TRANSCRIPT_BLOCK_CHARS = 1500;
+export const TRANSCRIPT_BLOCK_CHARS = 1500;
 
-const clock = (ms) => {
+/** A video time as m:ss or h:mm:ss. */
+export const clock = (ms) => {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);

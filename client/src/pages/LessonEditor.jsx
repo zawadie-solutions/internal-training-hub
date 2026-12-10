@@ -315,7 +315,7 @@ export default function LessonEditor() {
   if (!version) return <>{live}<Loading label="Loading lesson…" /></>;
 
   const courseTitle = course?.title ?? 'Course';
-  const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions', guards.quiz && 'the quiz'].filter(Boolean);
+  const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions or descriptions', guards.quiz && 'the quiz'].filter(Boolean);
 
   return (
     <>

@@ -7,8 +7,44 @@ import ConfirmDialog from './ConfirmDialog.jsx';
 
 const alertClass = 'rounded-sm border border-danger bg-danger-soft px-3 py-2 text-danger';
 const byPosition = (a, b) => a.position - b.position || a.id - b.id;
+const DESCRIPTION_MAX = 2000;
+const cleanDescription = (text) => text.replace(/\r\n?/g, '\n').trim();
 
-function Screenshot({ material, index, count, isDraft, busy, onMove, onSaveCaption, onDelete, onDirty }) {
+/**
+ * What the screenshot shows, in words, for the AI coach (C1): the coach reads this text, never the image. Like a
+ * transcript, it can be corrected on a version in review or published; an archived version shows it read-only.
+ */
+function Description({ material, index, canEdit, busy, onSave, onDirty }) {
+  const saved = material.description ?? '';
+  const [text, setText] = useState(saved);
+  useEffect(() => { setText(saved); }, [saved]);
+  const changed = cleanDescription(text) !== saved;
+  const key = `d${material.id}`;
+  useEffect(() => {
+    onDirty(key, changed);
+    return () => onDirty(key, false);
+  }, [key, changed, onDirty]);
+  if (!canEdit) {
+    return saved
+      ? <div><p className="text-sm font-semibold">Description for the AI coach</p><p className="whitespace-pre-line break-words">{saved}</p></div>
+      : <p className="text-ink-soft">No description for the AI coach.</p>;
+  }
+  const id = `desc-${material.id}`;
+  return (
+    <div>
+      <label htmlFor={id} className={labelClass}>Description for the AI coach</label>
+      <textarea id={id} value={text} onChange={(e) => setText(e.target.value)} maxLength={DESCRIPTION_MAX} rows={3} aria-describedby={`${id}-hint`} className={inputClass} />
+      <p id={`${id}-hint`} className="mt-1 text-xs text-ink-soft">
+        Say in words what the screenshot shows (fields, buttons, values). The coach reads this text, never the image. Learners do not see it. No customer or personal data. Up to {DESCRIPTION_MAX.toLocaleString('en-US')} characters.
+      </p>
+      <button type="button" onClick={() => onSave(material, text)} disabled={!!busy || !changed} className={`mt-2 ${smallButton}`}>
+        {busy === `desc-${material.id}` ? 'Saving…' : 'Save description'}<span className="sr-only"> for screenshot {index + 1}</span>
+      </button>
+    </div>
+  );
+}
+
+function Screenshot({ material, index, count, isDraft, canDescribe, busy, onMove, onSaveCaption, onSaveDescription, onDelete, onDirty }) {
   const [caption, setCaption] = useState(material.caption);
   useEffect(() => { setCaption(material.caption); }, [material.caption]);
   const changed = caption.trim() !== material.caption;
@@ -55,12 +91,13 @@ function Screenshot({ material, index, count, isDraft, busy, onMove, onSaveCapti
         ) : (
           <p className="break-words font-semibold">{material.caption}</p>
         )}
+        <Description material={material} index={index} canEdit={canDescribe} busy={busy} onSave={onSaveDescription} onDirty={onDirty} />
       </div>
     </li>
   );
 }
 
-function ScreenshotSection({ version, isDraft, onChanged, onGuard }) {
+function ScreenshotSection({ version, isDraft, canDescribe, onChanged, onGuard }) {
   const shots = version.materials.filter((m) => m.type === 'screenshot').sort(byPosition);
   const [dirtyIds, setDirtyIds] = useState(() => new Set());
   const setDirty = useCallback((id, dirty) => setDirtyIds((prev) => {
@@ -139,6 +176,21 @@ function ScreenshotSection({ version, isDraft, onChanged, onGuard }) {
     }
   }
 
+  async function onSaveDescription(material, text) {
+    setBusy(`desc-${material.id}`);
+    setError('');
+    setMessage('');
+    try {
+      await api(`/materials/${material.id}/description`, { method: 'PUT', body: { description: text } });
+      setMessage('Description saved.');
+      await onChanged();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function onMove(index, delta) {
     const target = index + delta;
     if (target < 0 || target >= shots.length) return;
@@ -180,7 +232,7 @@ function ScreenshotSection({ version, isDraft, onChanged, onGuard }) {
       ) : (
         <ol className="mb-4 space-y-3">
           {shots.map((m, i) => (
-            <Screenshot key={m.id} material={m} index={i} count={shots.length} isDraft={isDraft} busy={busy} onMove={onMove} onSaveCaption={onSaveCaption} onDelete={setToDelete} onDirty={setDirty} />
+            <Screenshot key={m.id} material={m} index={i} count={shots.length} isDraft={isDraft} canDescribe={canDescribe} busy={busy} onMove={onMove} onSaveCaption={onSaveCaption} onSaveDescription={onSaveDescription} onDelete={setToDelete} onDirty={setDirty} />
           ))}
         </ol>
       )}
@@ -222,17 +274,21 @@ function ScreenshotSection({ version, isDraft, onChanged, onGuard }) {
   );
 }
 
-/** Step 3: screenshots, for both kinds of lesson. Only a draft can change; other versions are read-only. */
+/**
+ * Step 3: screenshots, for both kinds of lesson. Only a draft can change them; a version in review or published can
+ * still have its descriptions corrected, an archived one is read-only.
+ */
 export default function MaterialsPanel({ version, onChanged, onGuard }) {
   const isDraft = version.status === 'draft';
+  const canDescribe = version.status !== 'archived';
   return (
     <section aria-labelledby="materials-heading" className={`${card} space-y-8`}>
       <div className="flex flex-wrap items-center gap-3">
         <span className="rounded-sm bg-surface-high px-2 py-0.5 text-xs font-bold">Step 3</span>
         <h2 id="materials-heading" className="text-lg font-bold">Screenshots</h2>
-        {!isDraft && <span className="text-ink-soft">Read-only: only a draft can change.</span>}
+        {!isDraft && <span className="text-ink-soft">{canDescribe ? 'Only a draft can change screenshots. Descriptions can still be corrected.' : 'Read-only: only a draft can change.'}</span>}
       </div>
-      <ScreenshotSection version={version} isDraft={isDraft} onChanged={onChanged} onGuard={onGuard} />
+      <ScreenshotSection version={version} isDraft={isDraft} canDescribe={canDescribe} onChanged={onChanged} onGuard={onGuard} />
     </section>
   );
 }

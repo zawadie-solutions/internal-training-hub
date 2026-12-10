@@ -97,9 +97,9 @@ export async function createDraft(db, lessonId, userId) {
     }
     for (const m of await tx.query('SELECT * FROM materials WHERE lesson_version_id = ?', [source.id])) {
       const copy = await tx.query(
-        `INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, caption, position, status, extract_error,
-           pii_confirmed_at, ai_description, description_approved_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [draftId, m.type, m.stored_name, m.original_name, m.mime, m.size, m.caption, m.position, m.status, m.extract_error,
+        `INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, caption, description, position, status, extract_error,
+           pii_confirmed_at, ai_description, description_approved_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [draftId, m.type, m.stored_name, m.original_name, m.mime, m.size, m.caption, m.description, m.position, m.status, m.extract_error,
           m.pii_confirmed_at, m.ai_description, m.description_approved_at, userId]);
       await tx.query('INSERT INTO material_chunks (material_id, position, heading_or_page, text) SELECT ?, position, heading_or_page, text FROM material_chunks WHERE material_id = ?', [copy.insertId, m.id]);
     }

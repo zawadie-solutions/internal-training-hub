@@ -5,7 +5,7 @@ import { resolveStoredPath } from '../storage.js';
 
 export const materialJson = (row) => ({
   id: row.id, versionId: row.lesson_version_id ?? null, courseId: row.course_id ?? null, type: row.type, originalName: row.original_name,
-  mime: row.mime, size: row.size, caption: row.caption, position: row.position, status: row.status, extractError: row.extract_error ?? null,
+  mime: row.mime, size: row.size, caption: row.caption, description: row.description ?? '', position: row.position, status: row.status, extractError: row.extract_error ?? null,
 });
 
 /**

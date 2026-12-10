@@ -13,6 +13,7 @@ import { lockDraftVersion } from '../services/versionLock.js';
 import { toId } from '../validate.js';
 
 const TYPES = Object.keys(ALLOWED);
+const DESCRIPTION_MAX = 2000;
 const bad = (res, error) => res.status(400).json({ error });
 const needsDraft = (res) => res.status(409).json({ error: 'Only a draft can be changed. Start a new draft first.' });
 
@@ -133,6 +134,28 @@ export function materialsRouter({ db, config }) {
       await tx.query('UPDATE materials SET caption = ? WHERE id = ?', [caption, row.id]);
       await audit(tx, req.auth.user.id, 'material.update', 'material', row.id, { field: 'caption' });
     });
+    return res.json({ material: materialJson(await readMaterial(db, row.id)) });
+  });
+
+  // A screenshot's description for the coach (C1, FR-AI-01): written by a lead, never by the AI from the image. Like a
+  // transcript correction it may change on a version in review or published, without a new draft; not when archived.
+  // The UPDATE checks the state, so a version archived meanwhile is not changed.
+  router.put('/:id/description', loadAccess('material'), async (req, res) => {
+    const raw = req.body?.description;
+    if (typeof raw !== 'string') return bad(res, 'Enter a description.');
+    const description = raw.replace(/\r\n?/g, '\n').trim();
+    if (description.length > DESCRIPTION_MAX) return bad(res, `The description can have up to ${DESCRIPTION_MAX.toLocaleString('en-US')} characters.`);
+    const row = await readMaterial(db, req.access.materialId);
+    if (row.type !== 'screenshot' || !row.lesson_version_id) return bad(res, 'Only a screenshot has a description.');
+    const changed = await db.transaction(async (tx) => {
+      const result = await tx.query(
+        `UPDATE materials m JOIN lesson_versions v ON v.id = m.lesson_version_id SET m.description = ?
+         WHERE m.id = ? AND v.status <> 'archived'`, [description, row.id]);
+      if (result.affectedRows !== 1) return false;
+      await audit(tx, req.auth.user.id, 'material.update', 'material', row.id, { field: 'description', versionId: row.lesson_version_id });
+      return true;
+    });
+    if (!changed) return res.status(409).json({ error: 'An archived version cannot change.' });
     return res.json({ material: materialJson(await readMaterial(db, row.id)) });
   });
 
