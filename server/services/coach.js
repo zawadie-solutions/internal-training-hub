@@ -17,6 +17,9 @@ export const REPLY_MAX_CHARS = 2000;
 export const HISTORY_TURNS = 6;          // messages sent back to the model, learner and coach together
 const HISTORY_SHOWN = 100;
 const MAX_OUTPUT_TOKENS = 1000;
+// Outcomes where nothing was billed: no attempt was sent, or none came back. Only then is the request given back, so
+// a billed answer that could not be used (cut off, refused, unreadable) cannot be repeated for free.
+const NOTHING_BILLED = new Set(['budget', 'quota', 'connection', 'timeout', 'rate_limited', 'server_error']);
 
 export const COACH_BUDGET_USED = 'The coach is unavailable: the AI budget for this month is used up. Try again next month, or ask your team lead.';
 export const COACH_UNAVAILABLE = 'The coach is unavailable right now. Try again in a few minutes.';
@@ -144,16 +147,17 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
   if (!knowledge) throw new CoachError(404, 'Not found.');
   const limit = config.coach.dailyLimit;
   const lessonId = knowledge.lessonId;
+  const at = now();                       // one instant, so the request is used and given back on the same UTC day
+  const hasSources = knowledge.sources.length > 0;
 
-  let answer;
-  if (!knowledge.sources.length) {
-    // Nothing published to answer from: said at once, with no AI call and no request used.
-    answer = { covered: false, answer: NOT_COVERED, sourceIds: [], conflict: false };
-  } else {
-    if (await ai.budgetUsed(db)) throw new CoachError(503, COACH_BUDGET_USED);
-    if (!(await useRequest(db, user.id, limit, now()))) {
-      throw new CoachError(429, `You have used today's ${limit} coach requests. Try again tomorrow, or ask your team lead.`);
-    }
+  if (hasSources && await ai.budgetUsed(db)) throw new CoachError(503, COACH_BUDGET_USED);
+  // Every stored question uses a request, also one answered without the AI, so storage cannot grow without limit.
+  if (!(await useRequest(db, user.id, limit, at))) {
+    throw new CoachError(429, `You have used today's ${limit} coach requests. Try again tomorrow, or ask your team lead.`);
+  }
+
+  let answer = { covered: false, answer: NOT_COVERED, sourceIds: [], conflict: false };
+  if (hasSources) {
     const turns = (await db.query(
       `SELECT role, content FROM coach_messages WHERE user_id = ? AND lesson_id = ? ORDER BY id DESC LIMIT ${HISTORY_TURNS}`,
       [user.id, lessonId])).reverse();
@@ -170,16 +174,16 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
         validate: readAnswer,
       });
       const sourceIds = keepKnownSources(knowledge, data.sourceIds);
-      // An answer with no valid source is not covered (spec section 9): the coach's words are not shown as fact.
-      const covered = data.covered && sourceIds.length > 0;
-      answer = {
-        covered,
-        answer: covered || !data.covered ? (data.answer || NOT_COVERED) : NOT_COVERED,
-        sourceIds: covered ? sourceIds : [],
-        conflict: data.conflict,
-      };
+      // An answer with no valid source is not covered (spec section 9). A not-covered answer is always the fixed
+      // sentence, so the model's own words are never shown without a source.
+      if (data.covered && sourceIds.length > 0) {
+        const types = new Set(knowledge.sources.filter((s) => sourceIds.includes(s.id)).map((s) => s.type));
+        // A conflict needs two different kinds of cited source that can disagree (SOP, transcript, screenshot); a bare
+        // flag, perhaps asked for by the question, records nothing.
+        answer = { covered: true, answer: data.answer || NOT_COVERED, sourceIds, conflict: data.conflict && types.size >= 2 };
+      }
     } catch (err) {
-      await giveBackRequest(db, user.id, now());
+      if (!(err instanceof AiError) || NOTHING_BILLED.has(err.outcome)) await giveBackRequest(db, user.id, at);
       if (err instanceof AiError) {
         throw new CoachError(503, err.outcome === 'budget' || err.publicMessage === BUDGET_USED ? COACH_BUDGET_USED : COACH_UNAVAILABLE);
       }
@@ -189,6 +193,8 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
 
   const cited = publicSources(knowledge.sources.filter((s) => answer.sourceIds.includes(s.id)));
   const ids = await db.transaction(async (tx) => {
+    // The person's row, so concurrent answers cannot each record a conflict.
+    if (answer.conflict) await tx.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [user.id]);
     const asked = await tx.query(
       "INSERT INTO coach_messages (user_id, lesson_id, lesson_version_id, role, content) VALUES (?, ?, ?, 'learner', ?)",
       [user.id, lessonId, knowledge.versionId, question]);
@@ -196,11 +202,16 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
       `INSERT INTO coach_messages (user_id, lesson_id, lesson_version_id, role, question_id, content, covered, conflict, sources)
        VALUES (?, ?, ?, 'coach', ?, ?, ?, ?, ?)`,
       [user.id, lessonId, knowledge.versionId, asked.insertId, answer.answer, answer.covered ? 1 : 0, answer.conflict ? 1 : 0, JSON.stringify(cited)]);
-    // FR-AI-06: a disagreement in the material is recorded for the lead without asking the learner.
+    // FR-AI-06: a disagreement in the material is recorded for the lead without asking the learner, at most one open
+    // per person and lesson.
     if (answer.conflict) {
-      await recordEscalation(tx, {
-        userId: user.id, lessonId, versionId: knowledge.versionId, messageId: answered.insertId, type: 'conflict', question, answer: answer.answer,
-      });
+      const [open] = await tx.query(
+        "SELECT 1 AS found FROM escalations WHERE user_id = ? AND lesson_id = ? AND type = 'conflict' AND status = 'open' LIMIT 1", [user.id, lessonId]);
+      if (!open) {
+        await recordEscalation(tx, {
+          userId: user.id, lessonId, versionId: knowledge.versionId, messageId: answered.insertId, type: 'conflict', question, answer: answer.answer,
+        });
+      }
     }
     return { asked: asked.insertId, answered: answered.insertId };
   });
@@ -208,7 +219,7 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
   return {
     question: messageJson(rows[0]),
     answer: messageJson(rows[1], null),
-    remaining: await requestsLeft(db, user.id, limit, now()),
+    remaining: await requestsLeft(db, user.id, limit, at),
   };
 }
 
@@ -240,10 +251,13 @@ export async function escalate(db, user, rawMessageId) {
 
 export const ESCALATION_STATUSES = ['open', 'answered', 'closed'];
 
-/** Admins see every escalation; a team lead those of courses of teams they lead (permissions.js). */
+/**
+ * Admins see every escalation; a team lead those of courses of teams they lead (permissions.js), never their own (they
+ * go to the other leads or the admins).
+ */
 const scope = (user) => (user.role === 'admin'
   ? { sql: '1 = 1', params: [] }
-  : { sql: 'c.team_id IN (SELECT team_id FROM team_members WHERE user_id = ? AND is_lead = 1)', params: [user.id] });
+  : { sql: 'c.team_id IN (SELECT team_id FROM team_members WHERE user_id = ? AND is_lead = 1) AND e.user_id <> ?', params: [user.id, user.id] });
 
 const escalationJson = (r) => ({
   id: r.id,
@@ -286,7 +300,7 @@ export async function listEscalations(db, user, status) {
 async function oneEscalation(db, user, rawId) {
   if (!/^\d+$/.test(String(rawId ?? ''))) return null;
   const [row] = await db.query(`${ESCALATION_SELECT} WHERE e.id = ?`, [rawId]);
-  if (!row) return null;
+  if (!row || (user.role !== 'admin' && row.user_id === user.id)) return null;
   // The management rule, so a lead of another team gets 404 as for any content they may not manage.
   return (await contentAccess(db, user, 'lesson', row.lesson_id)) ? row : null;
 }

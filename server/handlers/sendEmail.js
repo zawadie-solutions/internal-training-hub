@@ -1,5 +1,6 @@
 import { BUDGET_ALERT_LEVELS, monthSpend, percentUsed, spendSettings, utcMonth } from '../ai/budget.js';
 import { hasLead } from '../services/handover.js';
+import { openLesson } from '../services/learning.js';
 import { contentAccess } from '../services/permissions.js';
 import { INVITE_HOURS, RESET_HOURS } from '../services/tokens.js';
 
@@ -109,11 +110,13 @@ async function sendEscalation({ mailer, config }, payload, db) {
   });
 }
 
-/** Job payload: { kind: 'escalation_reply', userId, escalationId }. Skipped when the learner is no longer active. */
+/** Job payload: { kind: 'escalation_reply', userId, escalationId }. Skipped when the learner is no longer active or can no longer open the lesson. */
 async function sendEscalationReply({ mailer, config }, payload, db) {
-  const [user] = await db.query("SELECT email FROM users WHERE id = ? AND status = 'active'", [payload.userId]);
+  const [user] = await db.query("SELECT id, email, role FROM users WHERE id = ? AND status = 'active'", [payload.userId]);
   const row = user ? await escalationRow(db, payload.escalationId) : null;
   if (!row || row.user_id !== payload.userId || row.type !== 'uncovered' || !row.reply) return;
+  // Only to someone who can still open the lesson (the learner rule).
+  if (!(await openLesson(db, user, row.lesson_id))) return;
   await mailer.send({
     to: user.email,
     subject: 'Your team lead replied to your question',

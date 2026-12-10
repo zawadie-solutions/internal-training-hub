@@ -164,13 +164,25 @@ describe('FR-AI-04: answers with links to their sources', () => {
     expect(res.body.answer).toMatchObject({ covered: false, text: NOT_COVERED, sources: [], canEscalate: true });
   });
 
-  test('a lesson with nothing published to answer from is not covered, with no AI call and no request used', async () => {
+  test('a lesson with nothing published to answer from is not covered, with no AI call, but uses a request (no free storage)', async () => {
     await q('DELETE FROM transcript_segments');
     await q('DELETE FROM materials');
     const calls = client.calls.length;
     const res = await askAs(w.learner);
-    expect(res.body).toMatchObject({ remaining: 50, answer: { covered: false, text: NOT_COVERED, canEscalate: true } });
+    expect(res.body).toMatchObject({ remaining: 49, answer: { covered: false, text: NOT_COVERED, canEscalate: true } });
     expect(client.calls.length).toBe(calls);
+    const limited = apps[4];
+    expect((await askAs(w.learner, 'Again', limited)).status).toBe(200);
+    expect((await askAs(w.learner, 'And again', limited)).status).toBe(429);
+    expect((await q('SELECT COUNT(*) AS n FROM coach_messages'))[0].n).toBe(4);
+  });
+
+  test('a not-covered answer always shows the fixed sentence, never the model\'s own words', async () => {
+    client.answerNext(answer({ covered: false, answer: 'Not covered, but here is a made-up tip: call 555-0100.', source_ids: ['S1'] }));
+    const res = await askAs(w.learner);
+    expect(res.body.answer).toMatchObject({ covered: false, text: NOT_COVERED, sources: [], canEscalate: true });
+    const [stored] = await q("SELECT content FROM coach_messages WHERE role = 'coach'");
+    expect(stored.content).toBe(NOT_COVERED);
   });
 
   test('history is the person\'s own only, and the last 6 turns go back to the model', async () => {
@@ -277,7 +289,7 @@ describe('daily limit, budget and failures (C3, C6)', () => {
     expect((await (await as(t.app, w.learner)).get(`/api/coach/lessons/${lessonId}`)).body.coach.remaining).toBe(50);
   });
 
-  test('OpenAI\'s spend limit: the budget message; a busy service: unavailable; the request is given back each time', async () => {
+  test('nothing billed (spend limit, busy, timeout, rate limit): 503 and the request is given back', async () => {
     client.answerNext(errors.quota());
     const quota = await askAs(w.learner);
     expect(quota.status).toBe(503);
@@ -286,11 +298,27 @@ describe('daily limit, budget and failures (C3, C6)', () => {
     const busy = await askAs(w.learner);
     expect(busy.status).toBe(503);
     expect(busy.body.error).toBe(COACH_UNAVAILABLE);
-    client.answerNext(aiAnswer({ covered: 'yes' }));
+    client.answerNext(errors.timeout(), errors.rateLimit());
     expect((await askAs(w.learner)).status).toBe(503);
     expect((await (await as(t.app, w.learner)).get(`/api/coach/lessons/${lessonId}`)).body.coach.remaining).toBe(50);
     expect((await q('SELECT COUNT(*) AS n FROM coach_messages'))[0].n).toBe(0);
-    expect((await q('SELECT outcome FROM ai_usage ORDER BY id')).map((r) => r.outcome)).toEqual(['quota', 'server_error', 'server_error', 'invalid']);
+    expect((await q('SELECT outcome FROM ai_usage ORDER BY id')).map((r) => r.outcome)).toEqual(['quota', 'server_error', 'server_error', 'timeout', 'rate_limited']);
+  });
+
+  test('an answer that was billed (unreadable, cut off, refused) keeps the request, so failures cannot be forced for free', async () => {
+    client.answerNext(aiAnswer({ covered: 'yes' }));
+    expect((await askAs(w.learner)).status).toBe(503);
+    client.answerNext(aiAnswer('not json'));
+    expect((await askAs(w.learner)).status).toBe(503);
+    client.answerNext({ ...answer(), status: 'incomplete' });
+    expect((await askAs(w.learner)).status).toBe(503);
+    client.answerNext({ ...answer(), output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'No.' }] }] });
+    expect((await askAs(w.learner)).status).toBe(503);
+    // A first attempt that was busy, then a billed unreadable answer, keeps it too.
+    client.answerNext(errors.server(), aiAnswer({ covered: 'yes' }));
+    expect((await askAs(w.learner)).status).toBe(503);
+    expect((await (await as(t.app, w.learner)).get(`/api/coach/lessons/${lessonId}`)).body.coach.remaining).toBe(45);
+    expect((await q('SELECT COUNT(*) AS n FROM coach_messages'))[0].n).toBe(0);
   });
 });
 
@@ -317,7 +345,7 @@ describe('FR-AI-05: not covered, sent on to the team lead, who replies', () => {
     expect(list.status).toBe(200);
     expect(list.body.openCount).toBe(1);
     expect(list.body.escalations).toEqual([expect.objectContaining({
-      id: sent.body.escalation.id, type: 'uncovered', status: 'open', question: 'How do I file an expense?', answer: 'The lesson does not say.',
+      id: sent.body.escalation.id, type: 'uncovered', status: 'open', question: 'How do I file an expense?', answer: NOT_COVERED,
       learner: { id: w.learner.id, name: 'Ada Secretname', email: w.learner.email, status: 'active' },
       lesson: { id: lessonId, title: 'Close a file' }, course: expect.objectContaining({ title: 'Closing desk' }),
     })]);
@@ -370,11 +398,19 @@ describe('FR-AI-05: not covered, sent on to the team lead, who replies', () => {
     expect(await queuedEmails(t.db)).toEqual([]);
   });
 
-  test('a lead asking with no other lead on the team goes to the active admins', async () => {
+  test('a lead asking with no other lead on the team goes to the active admins; the lead never sees or answers their own', async () => {
     const messageId = await uncovered(w.leadA);
     const sent = await (await as(t.app, w.leadA)).post(`/api/coach/messages/${messageId}/escalate`);
     expect(sent.status).toBe(201);
-    expect(await queuedEmails(t.db)).toEqual([{ kind: 'escalation', userId: w.admin.id, escalationId: sent.body.escalation.id }]);
+    const id = sent.body.escalation.id;
+    expect(await queuedEmails(t.db)).toEqual([{ kind: 'escalation', userId: w.admin.id, escalationId: id }]);
+    const lead = await as(t.app, w.leadA);
+    expect((await lead.get('/api/escalations')).body).toEqual({ escalations: [], openCount: 0 });
+    expect((await lead.post(`/api/escalations/${id}/reply`, { reply: 'Self answer' })).status).toBe(404);
+    expect((await lead.post(`/api/escalations/${id}/close`)).status).toBe(404);
+    const admin = await as(t.app, w.admin);
+    expect((await admin.get('/api/escalations')).body.openCount).toBe(1);
+    expect((await admin.post(`/api/escalations/${id}/reply`, { reply: 'Admin answer' })).status).toBe(200);
   });
 
   test('learners get 403 on the escalation routes', async () => {
@@ -387,7 +423,7 @@ describe('FR-AI-05: not covered, sent on to the team lead, who replies', () => {
 
 describe('FR-AI-06: a conflict is recorded without asking', () => {
   test('the leads are told, the learner never sees it, and it is closed with a note', async () => {
-    client.answerNext(answer({ conflict: true, answer: 'The SOP says press Save.' }));
+    client.answerNext(answer({ conflict: true, answer: 'The SOP says press Save.', source_ids: ['S1', 'S2'] }));
     const res = await askAs(w.learner);
     expect(res.body.answer).toMatchObject({ covered: true, canEscalate: false, escalation: null });
     expect(JSON.stringify(res.body)).not.toMatch(/conflict/i);
@@ -404,6 +440,35 @@ describe('FR-AI-06: a conflict is recorded without asking', () => {
     const closed = await lead.post(`/api/escalations/${row.id}/close`, { note: 'Video re-recorded.' });
     expect(closed.body.escalation).toMatchObject({ status: 'closed', note: 'Video re-recorded.', closedBy: 'Test User' });
     expect((await q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'escalation.close'"))[0].n).toBe(1);
+  });
+
+  test('only a covered answer citing two different kinds of source; an injected flag alone records nothing', async () => {
+    const conflicts = async () => (await q("SELECT COUNT(*) AS n FROM escalations WHERE type = 'conflict'"))[0].n;
+    for (const over of [
+      { source_ids: ['S2'] },                          // one kind only
+      { source_ids: ['S1', 'S9'] },                    // the second is invented
+      { covered: false, source_ids: ['S1', 'S2'] },    // not covered
+    ]) {
+      client.answerNext(answer({ conflict: true, ...over }));
+      expect((await askAs(w.learner)).status).toBe(200);
+    }
+    expect(await conflicts()).toBe(0);
+    expect(await queuedEmails(t.db)).toEqual([]);
+  });
+
+  test('at most one open conflict per learner and lesson, even when asked at once; a new one after it is closed', async () => {
+    client.fallback = answer({ conflict: true, source_ids: ['S1', 'S2'] });
+    const results = await Promise.all([1, 2, 3, 4].map((i) => askAs(w.learner, `Q${i}`)));
+    expect(results.every((r) => r.status === 200)).toBe(true);
+    const open = await q("SELECT id FROM escalations WHERE type = 'conflict'");
+    expect(open).toHaveLength(1);
+    expect(await queuedEmails(t.db)).toHaveLength(1);
+    // Another learner on the same lesson has their own.
+    await askAs(learner2, 'Mine');
+    expect((await q("SELECT COUNT(*) AS n FROM escalations WHERE type = 'conflict'"))[0].n).toBe(2);
+    await (await as(t.app, w.leadA)).post(`/api/escalations/${open[0].id}/close`, { note: 'Checked.' });
+    await askAs(w.learner, 'Again');
+    expect((await q("SELECT COUNT(*) AS n FROM escalations WHERE type = 'conflict' AND user_id = ?", [w.learner.id]))[0].n).toBe(2);
   });
 });
 
@@ -445,10 +510,13 @@ describe('escalation emails (send_email kinds escalation and escalation_reply)',
       await sendEmailHandler({ mailer: { send: async (m) => sent.push(m) }, config: t.config })({ kind: 'escalation_reply', userId: learner2.id, escalationId: id }, { db: t.db });
       expect(sent).toEqual([]);
     } finally { await q("UPDATE users SET status = 'active' WHERE id = ?", [learner2.id]); }
+    // A learner who can no longer open the lesson (course archived) gets no reply email.
+    await q("UPDATE courses SET status = 'archived'");
+    expect(await sendAll()).toEqual([]);
   });
 
   test('a conflict email names the conflict; a lead of another team is never emailed', async () => {
-    client.answerNext(answer({ conflict: true }));
+    client.answerNext(answer({ conflict: true, source_ids: ['S1', 'S2'] }));
     await askAs(w.learner);
     const [mail] = await sendAll();
     expect(mail.subject).toBe('The AI coach found a conflict in a lesson');
