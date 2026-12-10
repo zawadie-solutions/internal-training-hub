@@ -119,7 +119,7 @@ There are three roles, and the server must enforce them on every request.
 
 ## 5. Scope and release phases
 
-Version 1 delivers a working training platform; the AI coach follows once there is approved material for it to use. Lesson quizzes moved ahead of the rest of V2 (developer decision, 8 December 2026): an end-of-lesson multiple-choice quiz, drafted by AI or written by hand and approved by a lead, is part of V1. AI drafting stays off (`AI_ENABLED=false`) until the company approves sending training material to OpenAI (section 12).
+Version 1 delivers a working training platform; the AI coach follows once there is approved material for it to use. Lesson quizzes moved ahead of the rest of V2 (developer decision, 8 December 2026): an end-of-lesson multiple-choice quiz, drafted by AI or written by hand and approved by a lead, is part of V1. The company approved sending training text to OpenAI for quiz drafting (9 December 2026); AI drafting is off by default and runs only once `AI_ENABLED=true` is set (section 12).
 
 | Phase | Includes | Ready when |
 | --- | --- | --- |
@@ -404,8 +404,8 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | `/api/videos` | create upload, status, delete, edit transcript | Lead, admin |
 | `/api/materials` | upload, download, caption, approve, delete | Download by permission; changes by lead, admin |
 | `/api/lessons/:id/playback` | signed playback tokens | By permission |
-| `/api/learn` | courses, course, lesson, transcript, playback, SOP view (reader only), screenshot download, lesson quiz (`GET /lessons/:id/quiz`, questions without answers) and quiz attempts (`POST /lessons/:id/quiz/attempts`: 409 `locked` until the watch or read condition holds, 409 `changed` for answers to an older quiz); there is no course-level SOP upload | Signed in, content the person may open |
-| `/api/versions/:id/quiz` | read (answers included), replace the questions (`PUT`), approve, draft with AI (`POST .../draft`: 202 and a queued job; 409 while one runs, on a version that is not a draft or over the daily limit; 422 when the material has no usable text; 503 when AI is off) | Lead, admin (as for managing the lesson) |
+| `/api/learn` | courses, course, lesson, transcript, playback, SOP view (reader only), screenshot download, lesson quiz (`GET /lessons/:id/quiz`, questions without answers) and quiz attempts (`POST /lessons/:id/quiz/attempts`: 409 `locked` until the watch or read condition holds, 409 `changed` for answers to an older quiz or when a new version of the lesson was published during the attempt); there is no course-level SOP upload | Signed in, content the person may open |
+| `/api/versions/:id/quiz` | read (answers included, the pass mark, and why an AI draft cannot start now: AI off or no usable text), replace the questions (`PUT`), approve, draft with AI (`POST .../draft`: 202 and a queued job; 409 while one runs, on a version that is not a draft or over the daily limit; 422 when the material has no usable text; 503 when AI is off) | Lead, admin (as for managing the lesson) |
 | `/api/progress` | save watched ranges, mark SOP read, reports, CSV | By permission |
 | `/api/assignments`, `/api/bundles` | manage | Admin; leads for their teams |
 | `/api/coach` (V2) | questions, ask, answer checkpoint, escalate, reply | By permission |
@@ -459,7 +459,7 @@ Training material is confidential, so access is denied unless a rule allows it.
 
 ### Privacy
 
-- Before launch, the company must approve sending training material to Mux and OpenAI. Until then AI quiz drafting stays off (`AI_ENABLED=false`) and leads write quizzes by hand.
+- Before launch, the company must approve sending training material to Mux. Sending training text to OpenAI for AI quiz drafting was approved by the company on 9 December 2026; drafting is off by default (`AI_ENABLED=false`) until `AI_ENABLED=true` is set, and while it is off leads write quizzes by hand.
 - No customer data or personal data in videos, SOPs or screenshots. Remind uploaders at each upload.
 - By default OpenAI [does not train on API data](https://developers.openai.com/api/docs/guides/your-data); abuse-monitoring logs may be kept for up to 30 days. `store: false` does not remove those logs.
 - Leads can see learners' progress, quiz results and escalated questions. The app shows learners no notice of this (developer decision, 8 December 2026). Coach chat history is visible only to its author.

@@ -48,7 +48,11 @@ describe('reading and writing a quiz', () => {
   test('a version without a quiz reads as "none", with no questions', async () => {
     const res = await leadA.get(quizUrl());
     expect(res.status).toBe(200);
-    expect(res.body.quiz).toEqual({ versionId, status: 'none', draftStatus: 'none', draftError: null, approvedBy: null, approvedAt: null, editable: true, questions: [] });
+    // AI is off in this app, so the Draft button says why it cannot start; the pass mark comes from the server.
+    expect(res.body.quiz).toEqual({
+      versionId, status: 'none', draftStatus: 'none', draftError: null, approvedBy: null, approvedAt: null, editable: true, questions: [],
+      draftBlocked: 'AI drafting is turned off on this server. Write the questions by hand.', passPercent: 80,
+    });
   });
 
   test('a lead saves questions: cleaned, numbered in order, with the answers and explanations shown to the lead', async () => {

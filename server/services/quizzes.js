@@ -1,6 +1,7 @@
 import { enqueue } from '../jobs.js';
 import { audit } from './audit.js';
-import { currentFingerprint, draftSources, sourceFingerprint } from './quizSources.js';
+import { QUIZ_PASS_PERCENT } from './progress.js';
+import { currentFingerprint, draftSourceProblem, draftSources, sourceFingerprint } from './quizSources.js';
 import { lockDraftVersion } from './versionLock.js';
 
 /** Lesson quizzes (plan 2026-12-09, Q2 to Q5). A lead may keep 3 to 20 approved questions. */
@@ -57,6 +58,9 @@ export function cleanQuestions(list) {
   return { questions };
 }
 
+/** What POST .../quiz/draft answers (503) and the Draft button says while AI is off (AI_ENABLED=false). */
+export const AI_OFF = 'AI drafting is turned off on this server. Write the questions by hand.';
+
 const STALLED = 'The AI draft stopped before it finished. Try again or write the questions by hand.';
 
 const questionJson = (row) => ({
@@ -64,8 +68,12 @@ const questionJson = (row) => ({
   explanation: row.explanation, sourceRef: row.source_ref ?? null, aiDrafted: Boolean(row.ai_drafted),
 });
 
-/** The quiz of a version as a lead sees it, answers included. A version without one reads as status "none". */
-export async function quizDetail(db, versionId) {
+/**
+ * The quiz of a version as a lead sees it, answers included. A version without one reads as status "none".
+ * `draftBlocked` is why an AI draft cannot start (AI off, or material without usable text), null when it can, so the
+ * Draft button can say so before it is pressed. `ai` is the provider module (available or not).
+ */
+export async function quizDetail(db, versionId, ai) {
   const [quiz] = await db.query(
     `SELECT q.status, q.draft_status, q.draft_error, q.approved_at, u.name AS approved_by, v.status AS version_status
      FROM lesson_versions v LEFT JOIN quizzes q ON q.lesson_version_id = v.id LEFT JOIN users u ON u.id = q.approved_by WHERE v.id = ?`, [versionId]);
@@ -81,6 +89,8 @@ export async function quizDetail(db, versionId) {
     approvedAt: quiz.status === 'approved' ? quiz.approved_at ?? null : null,
     editable: quiz.version_status === 'draft',
     questions: rows.map(questionJson),
+    draftBlocked: ai?.available ? await draftSourceProblem(db, versionId) : AI_OFF,
+    passPercent: QUIZ_PASS_PERCENT,
   };
 }
 

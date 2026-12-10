@@ -281,6 +281,11 @@ describe('every screen agrees (judgeCourse)', () => {
       const row = JSON.stringify(await lead());
       expect(row).toContain(`"completed":${completed},"total":2`);
       expect((await learner.get('/api/progress/teams')).body.teams[w.teamA.id]).toMatchObject({ completed, total: 2 });
+      // The admin's CSV: the learner's row shows the same count and the status in words.
+      const csv = (await admin.get(`/api/progress/report.csv?courseId=${courseA}`).expect(200)).text.split('\r\n');
+      const mineCsv = csv.filter((line) => line.includes(`"${w.learner.email}"`));
+      expect(mineCsv).toHaveLength(1);
+      expect(mineCsv[0]).toContain(`,"${completed}","2","${status === 'completed' ? 'Completed' : 'In progress'}",`);
     };
     await check(1, 'in_progress');
     const me = (await learner.get('/api/progress/me')).body;

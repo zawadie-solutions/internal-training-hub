@@ -133,7 +133,13 @@ export default function LessonQuiz({ lessonId, unlockKey, onPassed, next, course
 
   async function submit(event) {
     event.preventDefault();
-    if (busy || left > 0 || quiz.locked) return;
+    if (busy || quiz.locked) return;
+    if (left > 0) {
+      // Take the person to the first question still unanswered; the hint by the button says how many are left.
+      const open = quiz.questions.find((q) => answers[q.id] === undefined);
+      if (open) document.getElementById(`quiz-${open.id}-0`)?.focus();
+      return;
+    }
     setBusy(true);
     setNotice('');
     setProblem('');

@@ -161,6 +161,17 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
   const pending = quiz?.draftStatus === 'pending';
   usePolling(load, pending && !denied, POLL_MS);
 
+  // Whether a draft can start depends on the document or transcript (draftBlocked): read the quiz again, keeping any
+  // unsaved edits, when the material panels change them.
+  const sop = version.materials?.find((m) => m.type === 'sop');
+  const sourceKey = `${sop?.id ?? ''}:${sop?.status ?? ''}:${version.video?.id ?? ''}:${version.video?.transcriptStatus ?? ''}`;
+  const lastSource = useRef(sourceKey);
+  useEffect(() => {
+    if (lastSource.current === sourceKey) return;
+    lastSource.current = sourceKey;
+    load();
+  }, [sourceKey, load]);
+
   const dirty = !!quiz && quiz.editable && snapshot(rows) !== baseline;
   useUnsavedWarning(dirty);
   useEffect(() => {
@@ -309,12 +320,17 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
     : dirty ? 'Save your changes first.'
       : count < LIMITS.min ? `Add at least ${LIMITS.min} questions first.` : '';
   const canApprove = !reason && quiz.status !== 'approved';
-  const ask = () => (count > 0 || dirty ? setDialog(true) : startDraft());
+  const blocked = pending ? '' : quiz.draftBlocked ?? '';
+  const ask = () => {
+    if (blocked) return;
+    if (count > 0 || dirty) setDialog(true);
+    else startDraft();
+  };
 
   return (
     <Shell heading={<span className="rounded-sm bg-surface-high px-2 py-0.5 text-xs font-semibold">{word}</span>}>
       <p className="text-ink-soft">
-        Learners must score at least 80% on this quiz before the lesson counts as complete. Write {LIMITS.min} to {LIMITS.max} questions with four options each,
+        Learners must score at least {quiz.passPercent}% on this quiz before the lesson counts as complete. Write {LIMITS.min} to {LIMITS.max} questions with four options each,
         or let AI draft them from the material. Approve the quiz to publish the lesson.
       </p>
       <p ref={statusRef} tabIndex={-1} className="font-semibold focus:outline-none">
@@ -337,13 +353,14 @@ export default function QuizPanel({ version, onChanged, onGuard }) {
       )}
 
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" ref={draftButton} onClick={ask} disabled={!!busy || pending} className={secondaryButton}>
+        <button type="button" ref={draftButton} onClick={ask} disabled={!!busy || pending || !!blocked} aria-describedby={blocked ? 'draft-reason' : undefined} className={secondaryButton}>
           <Icon name="auto_awesome" />{busy === 'draft' || pending ? 'Drafting…' : 'Draft quiz with AI'}
         </button>
         <button type="button" onClick={() => setPreview((p) => !p)} aria-expanded={preview} aria-controls="quiz-preview" className={secondaryButton}>
           <Icon name="visibility" />{preview ? 'Hide preview' : 'Preview quiz'}
         </button>
       </div>
+      {blocked && <p id="draft-reason" className="text-sm text-ink-soft">AI draft unavailable: {blocked}</p>}
 
       {preview && (
         <div id="quiz-preview"><QuizPreview questions={rows} note="This is how the quiz looks to learners, with your current edits." /></div>

@@ -64,6 +64,9 @@ async function videoLesson(seconds = 3, transcript = 'ready') {
   return made;
 }
 const startDraft = async (client_ = leadA, v = versionId) => client_.post(draftUrl(v), {});
+// For tests whose answer does database work first: the short default attempt limit (200 ms) could cut such an answer
+// under a loaded full run and retry it. The timeout tests keep the short default.
+const steadyAi = () => fakeAi({ attemptMs: 10_000, totalMs: 20_000 });
 
 describe('starting a draft: POST /api/versions/:id/quiz/draft', () => {
   test('queues one draft_questions job, marks the quiz pending, audits it, and answers 202', async () => {
@@ -177,6 +180,35 @@ describe('starting a draft: POST /api/versions/:id/quiz/draft', () => {
     expect((await leadA.post('/api/versions/999999/quiz/draft', {})).status).toBe(404);
     expect(await q('SELECT id FROM jobs')).toHaveLength(0);
     expect((await startDraft(admin)).status).toBe(202);
+  });
+});
+
+describe('whether a draft can start: GET /api/versions/:id/quiz draftBlocked (the Draft button)', () => {
+  const blocked = async (v = versionId, client_ = leadA) => (await client_.get(quizUrl(v))).body.quiz.draftBlocked;
+
+  test('null when a draft can start: an SOP with text, or a video with a ready transcript', async () => {
+    await addSop();
+    expect(await blocked()).toBeNull();
+    const ready = await videoLesson(2);
+    expect(await blocked(ready.versionId)).toBeNull();
+    expect((await leadA.get(quizUrl())).body.quiz.passPercent).toBe(80);
+  });
+
+  test('says drafting is turned off when AI is off (AI_ENABLED=false), whatever the material', async () => {
+    await addSop();
+    const off = createApp({ db: t.db, config: testConfig({ uploadDir: t.config.uploadDir }), storage: {}, clientDir: 'none', video: t.video, ai: createAi({ ai: null }) });
+    const lead = await signedIn(off, w.leadA.email);
+    expect(await blocked(versionId, lead)).toBe('AI drafting is turned off on this server. Write the questions by hand.');
+  });
+
+  test('gives the same reason the POST would for a scanned SOP, a missing one and an unready transcript', async () => {
+    expect(await blocked()).toBe('Upload the SOP document first.');
+    await addSop(versionId, [], 'no_text');
+    expect(await blocked()).toMatch(/it may be scanned/);
+    const pending = await videoLesson(2, 'pending');
+    expect(await blocked(pending.versionId)).toMatch(/needs a ready transcript/);
+    expect((await startDraft(leadA, pending.versionId)).body.error).toBe(await blocked(pending.versionId));
+    expect(await q('SELECT id FROM jobs')).toHaveLength(0);
   });
 });
 
@@ -424,11 +456,13 @@ describe('the draft_questions job', () => {
     await addSop();
     await approveQuiz(t.db, versionId);
     await startDraft();
-    client.answerNext(async () => {
+    const steady = steadyAi();
+    steady.client.answerNext(async () => {
       await q("UPDATE lesson_versions SET status = 'in_review' WHERE id = ?", [versionId]);
       return aiAnswer(draftedQuestions(10));
     });
-    await runJob();
+    await draftQuestionsHandler({ ai: steady.ai })({ versionId }, { db: t.db, attempt: 1 });
+    expect(steady.client.calls).toHaveLength(1);
     expect(await quizRow()).toMatchObject({ status: 'approved', draft_status: 'failed' });
     expect((await stored()).map((r) => r.question)).toEqual(['Question 1?', 'Question 2?', 'Question 3?']);
   });
@@ -458,13 +492,14 @@ describe('the draft_questions job', () => {
     await addSop();
     await approveQuiz(t.db, versionId);
     await startDraft();
-    client.answerNext(async () => {
+    const steady = steadyAi();
+    steady.client.answerNext(async () => {
       await q('DELETE FROM materials WHERE lesson_version_id = ?', [versionId]);
       await addSop(versionId, ['A different procedure.', 'With other steps.']);
       return aiAnswer(draftedQuestions(10));
     });
-    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai }) } });
-    expect(client.calls).toHaveLength(1);
+    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai: steady.ai }) } });
+    expect(steady.client.calls).toHaveLength(1);
     expect(await quizRow()).toMatchObject({ status: 'approved', draft_status: 'failed', draft_error: expect.stringMatching(/material changed while the AI was writing/) });
     expect((await stored()).map((r) => r.question)).toEqual(['Question 1?', 'Question 2?', 'Question 3?']);
   });
@@ -472,11 +507,13 @@ describe('the draft_questions job', () => {
   test('a transcript corrected while the AI was writing counts as a change too', async () => {
     const v = await videoLesson(3);
     expect((await startDraft(leadA, v.versionId)).status).toBe(202);
-    client.answerNext(async () => {
+    const steady = steadyAi();
+    steady.client.answerNext(async () => {
       await q("UPDATE transcript_segments s JOIN videos x ON x.id = s.video_id SET s.text = 'Corrected.' WHERE x.lesson_version_id = ? AND s.position = 1", [v.versionId]);
       return aiAnswer(draftedQuestions(5));
     });
-    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai }) } });
+    await runWorker({ db: t.db, handlers: { draft_questions: draftQuestionsHandler({ ai: steady.ai }) } });
+    expect(steady.client.calls).toHaveLength(1);
     expect(await quizRow(v.versionId)).toMatchObject({ draft_status: 'failed', draft_error: expect.stringMatching(/material changed/) });
     expect(await stored(v.versionId)).toEqual([]);
   });
