@@ -120,15 +120,21 @@ function choose(list, charBudget) {
  * How far this person is in the lesson (D2): for a video lesson the watched ranges of its video (by Mux asset, as
  * progress is kept) and the stored percent; for an SOP lesson whether they marked its SOP read. One query.
  */
+/** What this person has watched of a version's video (by Mux asset, as progress is kept): ranges and percent. One query. */
+export async function watchedOf(db, userId, versionId) {
+  const [p] = await db.query(
+    `SELECT vp.watched_ranges, vp.percent FROM videos vd
+     JOIN video_progress vp ON vp.mux_asset_id = vd.mux_asset_id AND vp.user_id = ?
+     WHERE vd.lesson_version_id = ?`, [userId, versionId]);
+  let ranges = [];
+  try { ranges = p ? JSON.parse(p.watched_ranges) : []; } catch { ranges = []; }
+  return { ranges: Array.isArray(ranges) ? ranges : [], percent: Number(p?.percent ?? 0) };
+}
+
 async function personScope(db, userId, row) {
   if (row.kind === 'video') {
-    const [p] = await db.query(
-      `SELECT vp.watched_ranges, vp.percent FROM videos vd
-       JOIN video_progress vp ON vp.mux_asset_id = vd.mux_asset_id AND vp.user_id = ?
-       WHERE vd.lesson_version_id = ?`, [userId, row.version_id]);
-    let ranges = [];
-    try { ranges = p ? JSON.parse(p.watched_ranges) : []; } catch { ranges = []; }
-    return { kind: 'video', watchedPercent: Number(p?.percent ?? 0), ranges: Array.isArray(ranges) ? ranges : [] };
+    const { ranges, percent } = await watchedOf(db, userId, row.version_id);
+    return { kind: 'video', watchedPercent: percent, ranges };
   }
   // As learning.js: a material that also claims a course is not trusted. Every SOP of the version must be read.
   const [r] = await db.query(
@@ -147,9 +153,10 @@ async function build(db, row, userId, question, { charBudget = KB_CHAR_BUDGET } 
   const scope = await personScope(db, userId, row);
   const { chosen, selected, totalChars } = choose(await passages(db, row.version_id, question, scope.ranges ?? null), charBudget);
   // One numbering for both kinds, in lesson order, so an id names one passage whichever block it is in.
-  const numbered = chosen.map((p, i) => ({ watched: p.watched, source: { id: `S${i + 1}`, type: p.type, label: p.label, text: p.text, link: p.link } }));
+  const numbered = chosen.map((p, i) => ({ watched: p.watched, score: p.score, source: { id: `S${i + 1}`, type: p.type, label: p.label, text: p.text, link: p.link } }));
   const sources = numbered.filter((p) => p.watched).map((p) => p.source);
-  const later = numbered.filter((p) => !p.watched).map((p) => p.source);
+  // Unwatched passages keep their full-text score, so the prompt can send only the most relevant few (laterForPrompt).
+  const later = numbered.filter((p) => !p.watched).map((p) => ({ ...p.source, score: p.score }));
   return {
     lessonId: row.lesson_id, versionId: row.version_id, kind: row.kind, selected, totalChars,
     usedChars: numbered.reduce((n, p) => n + p.source.text.length, 0), sources, later, scope: publicScope(scope),
@@ -170,6 +177,46 @@ export async function coachScope(db, userId, row) {
 export async function lessonKnowledge(db, user, rawLessonId, question, opts) {
   const row = await openLesson(db, user, rawLessonId);
   return row ? build(db, row, user.id, question, opts) : null;
+}
+
+// The unwatched passages sent to the model: only enough to recognise that the answer comes later, never to answer from.
+export const LATER_PROMPT_BLOCKS = 5;
+export const LATER_PROMPT_CHARS = 300;
+
+/**
+ * The few unwatched passages that go in NOT_YET_WATCHED: the LATER_PROMPT_BLOCKS best by full-text score (earliest
+ * first on a tie), each cut to about LATER_PROMPT_CHARS characters, back in lesson order. Less unwatched text sent
+ * means less that a reworded answer could carry.
+ */
+export function laterForPrompt(later, { blocks = LATER_PROMPT_BLOCKS, chars = LATER_PROMPT_CHARS } = {}) {
+  const order = new Map(later.map((p, i) => [p.id, i]));
+  return [...later]
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || order.get(a.id) - order.get(b.id))
+    .slice(0, blocks)
+    .sort((a, b) => order.get(a.id) - order.get(b.id))
+    .map((p) => ({ ...p, text: p.text.length <= chars ? p.text : `${p.text.slice(0, chars).trimEnd()} …` }));
+}
+
+const words = (text) => String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const GRAM = 5;
+function grams(text) {
+  const w = words(text);
+  const found = new Set();
+  for (let i = 0; i + GRAM <= w.length; i += 1) found.add(w.slice(i, i + GRAM).join(' '));
+  return found;
+}
+
+/**
+ * True when an answer repeats unwatched material (D2): it shares a run of 5 words (lowercase letters and numbers) with
+ * an unwatched passage that no source the person may use, and not their own question, also contains. Catches an
+ * answer copied or lightly reworded from a part not yet watched; a full paraphrase can still slip through.
+ */
+export function leaksLater(answer, knowledge, question = '') {
+  const said = grams(answer);
+  if (!said.size || !knowledge.later?.length) return false;
+  const allowed = grams(question);
+  for (const s of knowledge.sources) for (const g of grams(s.text)) allowed.add(g);
+  return knowledge.later.some((p) => [...grams(p.text)].some((g) => said.has(g) && !allowed.has(g)));
 }
 
 const escapeXml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

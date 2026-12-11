@@ -1,4 +1,5 @@
 import { AiError, BUDGET_USED } from '../ai/provider.js';
+import { segmentWatched, watchedOf } from './coachSources.js';
 import { ASSESS_INSTRUCTIONS, ASSESS_SCHEMA, ASSESS_TASK, assessInput, readAssessment } from '../ai/checkpoints.js';
 import { enqueue } from '../jobs.js';
 import { toId } from '../validate.js';
@@ -36,6 +37,8 @@ export const DRAFT_NOT_EDITABLE = 'The version is no longer a draft or the publi
 export const NOT_ASSESSED = 'Your answer could not be assessed. Answer again.';
 export const CHECKPOINT_ANSWER_BUDGET_USED = 'Answers cannot be checked right now: the AI budget for this month is used up. Try again later; you can go on watching.';
 export const CHECKPOINT_ANSWER_UNAVAILABLE = 'Your answer could not be checked right now. Try again later; you can go on watching.';
+/** The OpenAI account's quota is reached: not our monthly budget, so it is not called that. */
+export const CHECKPOINT_ANSWER_SERVICE_DOWN = 'The AI service is not available right now. Try again later; you can go on watching.';
 /** The provider's public messages speak of quiz questions; on the checkpoint draft path they speak of checkpoints. */
 export const checkpointWording = (message) => String(message ?? '')
   .replace('write the questions by hand', 'write the checkpoints by hand')
@@ -277,19 +280,21 @@ export async function openCheckpoint(db, user, rawId) {
 }
 
 /**
- * The transcript sent with an answer: one source per segment of the checkpoint's version up to just after its time,
- * the latest within ASSESS_CHAR_BUDGET, in video order. Each has a link the browser can seek to.
+ * The transcript sent with an answer: one source per segment of the checkpoint's version up to just after its time
+ * that this person has watched (segmentWatched, as for the coach, D2), the latest within ASSESS_CHAR_BUDGET, in video
+ * order, so feedback never draws on a skipped part. Each has a link the browser can seek to.
  */
-async function assessSources(db, versionId, seconds) {
+async function assessSources(db, userId, versionId, seconds) {
+  const { ranges } = await watchedOf(db, userId, versionId);
   const rows = await db.query(
-    `SELECT s.start_ms, s.text FROM transcript_segments s JOIN videos v ON v.id = s.video_id
+    `SELECT s.start_ms, s.end_ms, s.text FROM transcript_segments s JOIN videos v ON v.id = s.video_id
      WHERE v.lesson_version_id = ? AND v.transcript_status = 'ready' AND s.start_ms <= ? ORDER BY s.position DESC, s.id DESC`,
     [versionId, seconds * 1000 + AFTER_CHECKPOINT_MS]);
   const kept = [];
   let used = 0;
   for (const r of rows) {
     const text = r.text.trim();
-    if (!text) continue;
+    if (!text || !segmentWatched(Number(r.start_ms), Number(r.end_ms), ranges)) continue;
     if (used + text.length > ASSESS_CHAR_BUDGET) break;
     used += text.length;
     kept.push({ startMs: r.start_ms, text });
@@ -300,8 +305,8 @@ async function assessSources(db, versionId, seconds) {
 }
 
 /** Assesses one answer through the provider (budget stop and ai_usage logging apply). An AI failure is thrown as the AiError. */
-async function assess(db, ai, checkpoint, answer) {
-  const sources = await assessSources(db, checkpoint.lesson_version_id, checkpoint.video_seconds);
+async function assess(db, ai, userId, checkpoint, answer) {
+  const sources = await assessSources(db, userId, checkpoint.lesson_version_id, checkpoint.video_seconds);
   const result = await ai.structured({
     db,
     task: ASSESS_TASK,
@@ -341,11 +346,12 @@ export async function answerCheckpoint(db, { config, ai, now = () => new Date() 
   }
   let result;
   try {
-    result = await assess(db, ai, checkpoint, text);
+    result = await assess(db, ai, user.id, checkpoint, text);
   } catch (err) {
     if (!(err instanceof AiError) || nothingBilled(err.outcome)) await giveBackRequest(db, user.id, at);
     if (!(err instanceof AiError)) throw err;
-    if (err.outcome === 'budget' || err.outcome === 'quota' || err.publicMessage === BUDGET_USED) throw budgetError();
+    if (err.outcome === 'budget') throw budgetError();
+    if (err.outcome === 'quota') throw new CheckpointError(503, CHECKPOINT_ANSWER_SERVICE_DOWN, 'AI_UNAVAILABLE');
     if (nothingBilled(err.outcome)) throw new CheckpointError(503, CHECKPOINT_ANSWER_UNAVAILABLE, 'AI_UNAVAILABLE');
     throw new CheckpointError(502, NOT_ASSESSED, 'NOT_ASSESSED');
   }

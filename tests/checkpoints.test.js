@@ -9,7 +9,7 @@ import { draftCheckpointsHandler } from '../server/handlers/draftCheckpoints.js'
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import { AI_DRAFTS_PER_DAY } from '../server/services/quizzes.js';
 import {
-  ANSWER_MAX_CHARS, CHECKPOINT_ANSWER_BUDGET_USED, CHECKPOINT_ANSWER_UNAVAILABLE, CHECKPOINT_BUDGET_USED, CHECKPOINT_LIMITS, NOT_ASSESSED,
+  ANSWER_MAX_CHARS, CHECKPOINT_ANSWER_BUDGET_USED, CHECKPOINT_ANSWER_SERVICE_DOWN, CHECKPOINT_ANSWER_UNAVAILABLE, CHECKPOINT_BUDGET_USED, CHECKPOINT_LIMITS, NOT_ASSESSED,
 } from '../server/services/checkpoints.js';
 import { retiredJob, runWorker } from '../server/worker.js';
 import { AuthenticationError } from 'openai';
@@ -94,6 +94,8 @@ beforeEach(async () => {
   courseA = await createCourse(t.db, w.teamA.id, 'Closing desk');
   await assign(t.db, holder.id, courseA);
   lesson = await videoLesson(courseA);
+  // Everyone has watched the whole video, unless a test says otherwise (assessments use watched parts only).
+  await q("INSERT IGNORE INTO video_progress (user_id, mux_asset_id, watched_ranges, percent) SELECT id, ?, '[[0,600]]', 100 FROM users", [`as_${lesson.versionId}`]);
   sopLesson = await createLesson(t.db, courseA, 'Read the SOP', 'sop');
   otherCourseLesson = await videoLesson(await createCourse(t.db, w.teamB.id, 'Team B course'));
 });
@@ -611,13 +613,34 @@ describe('answering a checkpoint: shown, never recorded (FR-AI-03, plan 2026-12-
     expect(await q('SELECT id FROM jobs')).toEqual([]);
   });
 
-  test('the OpenAI account quota used up counts as the budget: 503 BUDGET_USED, the request given back', async () => {
+  test('the OpenAI account quota reached: 503 AI_UNAVAILABLE saying the AI service is not available (not our budget), the request given back', async () => {
     const id = await addCheckpoint(lesson.versionId);
     client.answerNext(errors.quota());
     const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
     expect(res.status).toBe(503);
-    expect(res.body).toEqual({ error: CHECKPOINT_ANSWER_BUDGET_USED, code: 'BUDGET_USED' });
+    expect(res.body).toEqual({ error: CHECKPOINT_ANSWER_SERVICE_DOWN, code: 'AI_UNAVAILABLE' });
+    expect(res.body.error).toMatch(/AI service is not available right now\. Try again later/);
+    expect(res.body.error).not.toMatch(/budget/i);
     expect(await used()).toBe(0);
+  });
+
+  test('only the parts of the transcript the person has watched up to the checkpoint are sent (D2)', async () => {
+    const id = await addCheckpoint(lesson.versionId);                   // at 90 s: cues at 0 and 60 s before it
+    const progress = (ranges) => q('UPDATE video_progress SET watched_ranges = ? WHERE user_id = ? AND mux_asset_id = ?',
+      [JSON.stringify(ranges), w.learner.id, `as_${lesson.versionId}`]);
+    await progress([[0, 10]]);
+    await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(client.calls.at(-1).body.input).toContain('Open the file.');
+    expect(client.calls.at(-1).body.input).not.toContain('Check the escrow figures.');
+    await progress([[58, 95]]);                                         // skipped the start
+    await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(client.calls.at(-1).body.input).toContain('Check the escrow figures.');
+    expect(client.calls.at(-1).body.input).not.toContain('Open the file.');
+    await q('DELETE FROM video_progress WHERE user_id = ?', [w.learner.id]);   // nothing watched: no transcript at all
+    client.answerNext(assessed({ verdict: 'correct', source_ids: ['S1'] }));
+    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(client.calls.at(-1).body.input).not.toMatch(/Open the file|escrow figures\./);
+    expect(res.body.result).toMatchObject({ verdict: 'partial', sources: [] });
   });
 
   test('the budget running out during the call: 503 BUDGET_USED and the request given back', async () => {
@@ -678,7 +701,7 @@ describe('answering a checkpoint: shown, never recorded (FR-AI-03, plan 2026-12-
 
   test('checkpoints do not count toward completion', async () => {
     const id = await addCheckpoint(lesson.versionId);
-    await q("INSERT INTO video_progress (user_id, mux_asset_id, watched_ranges, percent) VALUES (?, ?, '[]', 95)", [w.learner.id, `as_${lesson.versionId}`]);
+    await q("UPDATE video_progress SET percent = 95 WHERE user_id = ? AND mux_asset_id = ?", [w.learner.id, `as_${lesson.versionId}`]);
     const before = (await (await as(w.learner)).get(`/api/learn/lessons/${lesson.lessonId}`)).body.lesson.completed;
     client.answerNext(assessed({ verdict: 'incorrect' }));
     await (await as(w.learner)).post(answerUrl(id), { answer: 'Wrong.' });

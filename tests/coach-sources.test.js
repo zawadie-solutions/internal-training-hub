@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import {
-  KB_CHAR_BUDGET, KB_TOKEN_LIMIT, keepKnownSources, lessonKnowledge, publicSources, segmentWatched, sourcesForPrompt, WATCH_TOLERANCE_SECONDS,
+  KB_CHAR_BUDGET, KB_TOKEN_LIMIT, keepKnownSources, laterForPrompt, LATER_PROMPT_BLOCKS, LATER_PROMPT_CHARS, leaksLater, lessonKnowledge, publicSources, segmentWatched, sourcesForPrompt, WATCH_TOLERANCE_SECONDS,
 } from '../server/services/coachSources.js';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
@@ -295,7 +295,7 @@ describe('D2: what the person has covered (FR-AI-04)', () => {
       { id: 'S3', type: 'video', label: 'Video 1:00', text: 'Press Save.', link: { type: 'video', seconds: 60 } },
       { id: 'S4', type: 'screenshot', label: 'Screenshot 1: The closing screen', text: 'Caption: The closing screen', link: { type: 'screenshot', materialId: shot } },
     ]);
-    expect(kb.later).toEqual([{ id: 'S2', type: 'video', label: 'Video 0:30', text: 'Check the escrow figures.', link: { type: 'video', seconds: 30 } }]);
+    expect(kb.later).toEqual([{ id: 'S2', type: 'video', label: 'Video 0:30', text: 'Check the escrow figures.', link: { type: 'video', seconds: 30 }, score: expect.any(Number) }]);
 
     // Someone else's progress is their own: nothing watched, everything later but the screenshot.
     const admin = await lessonKnowledge(t.db, asUser(w.admin), lesson.lessonId, 'escrow');
@@ -321,6 +321,28 @@ describe('D2: what the person has covered (FR-AI-04)', () => {
     expect(kb.later.every((s) => s.link.seconds >= 600)).toBe(true);
     expect(kb.usedChars).toBeLessThanOrEqual(2000);
     expect([...kb.sources, ...kb.later].map((s) => Number(s.id.slice(1))).sort((a, b) => a - b)).toEqual([...kb.sources, ...kb.later].map((_, i) => i + 1));
+  });
+
+  test(`the prompt gets the ${LATER_PROMPT_BLOCKS} best-scoring unwatched passages, in lesson order, each cut to about ${LATER_PROMPT_CHARS} characters`, () => {
+    const later = Array.from({ length: 8 }, (_, i) => ({ id: `S${i + 1}`, type: 'video', label: `L${i}`, text: `${i} ${'w '.repeat(400)}`, link: {}, score: [1, 9, 0, 5, 7, 0, 3, 2][i] }));
+    const sent = laterForPrompt(later);
+    expect(sent.map((p) => p.id)).toEqual(['S2', 'S4', 'S5', 'S7', 'S8']);         // scores 9, 5, 7, 3, 2
+    for (const p of sent) expect(p.text.length).toBeLessThanOrEqual(LATER_PROMPT_CHARS + 2);
+    expect(laterForPrompt([{ id: 'S1', text: 'Short.', score: 0 }])).toEqual([{ id: 'S1', text: 'Short.', score: 0 }]);
+    // Ties (no match at all): the earliest ones.
+    expect(laterForPrompt(later.map((p) => ({ ...p, score: 0 }))).map((p) => p.id)).toEqual(['S1', 'S2', 'S3', 'S4', 'S5']);
+  });
+
+  test('leaksLater: a run of 5 words found only in an unwatched passage, ignoring case and punctuation', () => {
+    const kb = {
+      sources: [{ id: 'S1', text: 'Open the closing screen and check the totals.' }],
+      later: [{ id: 'S2', text: 'Reconcile the escrow ledger against the bank statement. Open the closing screen and check the totals.' }],
+    };
+    expect(leaksLater('First, RECONCILE the escrow-ledger against it.', kb)).toBe(true);
+    expect(leaksLater('Reconcile the escrow ledger.', kb)).toBe(false);                       // 4 words
+    expect(leaksLater('open the closing screen and check the totals', kb)).toBe(false);      // also in a watched source
+    expect(leaksLater('Reconcile the escrow ledger against it.', kb, 'Do I reconcile the escrow ledger against the bank?')).toBe(false);   // the question's words
+    expect(leaksLater('Reconcile the escrow ledger against it.', { ...kb, later: [] })).toBe(false);
   });
 
   test('SOP: the whole document, with whether the person has marked it read', async () => {

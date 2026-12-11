@@ -1,8 +1,8 @@
-import { AiError, BUDGET_USED } from '../ai/provider.js';
+import { AiError } from '../ai/provider.js';
 import { COACH_INSTRUCTIONS, COACH_SCHEMA, COACH_TASK, coachInput, readAnswer } from '../ai/coachAnswer.js';
 import { enqueue } from '../jobs.js';
 import { audit } from './audit.js';
-import { coachScope, keepKnownSources, lessonKnowledge, publicSources } from './coachSources.js';
+import { coachScope, keepKnownSources, laterForPrompt, leaksLater, lessonKnowledge, publicSources } from './coachSources.js';
 import { LEADS } from './handover.js';
 import { openLesson } from './learning.js';
 import { contentAccess } from './permissions.js';
@@ -25,6 +25,8 @@ export const nothingBilled = (outcome) => NOTHING_BILLED.has(outcome) || (/^api_
 
 export const COACH_BUDGET_USED = 'The coach is unavailable: the AI budget for this month is used up. Try again next month, or ask your team lead.';
 export const COACH_UNAVAILABLE = 'The coach is unavailable right now. Try again in a few minutes.';
+/** The OpenAI account's quota is reached: not our monthly budget, so it is not called that. */
+export const COACH_SERVICE_DOWN = 'The AI service is not available right now. Try again later, or ask your team lead.';
 export const NOT_COVERED = 'The lesson material does not cover this question.';
 /** D2: the answer is in a part of the video the person has not watched yet. Never sent on to a lead. */
 export const WATCH_MORE = 'This is covered later in the video. Keep watching, then ask again.';
@@ -193,7 +195,7 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
         task: COACH_TASK,
         model: ai.models.default,
         instructions: COACH_INSTRUCTIONS,
-        input: coachInput({ sources: knowledge.sources, later: knowledge.later, history: turns, question }),
+        input: coachInput({ sources: knowledge.sources, later: laterForPrompt(knowledge.later), history: turns, question }),
         schemaName: 'coach_answer',
         schema: COACH_SCHEMA,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
@@ -202,10 +204,15 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
       const sourceIds = keepKnownSources(knowledge, data.sourceIds);
       const unwatched = new Set(knowledge.later.map((s) => s.id));
       const citesLater = Array.isArray(data.sourceIds) && data.sourceIds.some((id) => unwatched.has(id));
-      // D2: covered later in the video (the model says so, or cites a part not yet watched): the fixed sentence only,
-      // nothing cited, never a conflict, never sent on, so no unwatched text is shown or stored.
-      if (data.later || citesLater) {
-        answer = { covered: false, reason: 'watch_more', answer: WATCH_MORE, sourceIds: [], conflict: false };
+      // D2: covered later in the video (the model says so while there is unwatched video, or cites a part not yet
+      // watched, or its answer repeats unwatched words): the fixed sentence only, nothing cited, never a conflict, never
+      // sent on, so no unwatched text is shown or stored. With nothing unwatched, a "later" flag means nothing.
+      const saysLater = data.later && knowledge.later.length > 0;
+      const watchMore = { covered: false, reason: 'watch_more', answer: WATCH_MORE, sourceIds: [], conflict: false };
+      if (saysLater || citesLater) {
+        answer = watchMore;
+      } else if (data.covered && sourceIds.length > 0 && leaksLater(data.answer, knowledge, question)) {
+        answer = watchMore;
       } else if (data.covered && sourceIds.length > 0) {
         // An answer with no valid source is not covered (spec section 9). A not-covered answer is always the fixed
         // sentence, so the model's own words are never shown without a source.
@@ -217,7 +224,8 @@ export async function ask(db, { config, ai, now = () => new Date() }, user, rawL
     } catch (err) {
       if (!(err instanceof AiError) || nothingBilled(err.outcome)) await giveBackRequest(db, user.id, at);
       if (err instanceof AiError) {
-        throw new CoachError(503, err.outcome === 'budget' || err.publicMessage === BUDGET_USED ? COACH_BUDGET_USED : COACH_UNAVAILABLE);
+        if (err.outcome === 'budget') throw new CoachError(503, COACH_BUDGET_USED);
+        throw new CoachError(503, err.outcome === 'quota' ? COACH_SERVICE_DOWN : COACH_UNAVAILABLE);
       }
       throw err;
     }

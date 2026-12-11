@@ -8,7 +8,7 @@ import { createApp } from '../server/app.js';
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import { sendEmailHandler } from '../server/handlers/sendEmail.js';
 import { AuthenticationError, BadRequestError, NotFoundError } from 'openai';
-import { COACH_BUDGET_USED, COACH_UNAVAILABLE, NOT_COVERED, nothingBilled, READ_FIRST, WATCH_MORE } from '../server/services/coach.js';
+import { COACH_BUDGET_USED, COACH_SERVICE_DOWN, COACH_UNAVAILABLE, NOT_COVERED, nothingBilled, READ_FIRST, WATCH_MORE } from '../server/services/coach.js';
 import { addMember, createUser, queuedEmails, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { testConfig } from './helpers/config.js';
@@ -298,7 +298,9 @@ describe('daily limit, budget and failures (C3, C6)', () => {
     client.answerNext(errors.quota());
     const quota = await askAs(w.learner);
     expect(quota.status).toBe(503);
-    expect(quota.body.error).toBe(COACH_BUDGET_USED);
+    expect(quota.body.error).toBe(COACH_SERVICE_DOWN);              // the OpenAI quota, not our monthly budget
+    expect(quota.body.error).toMatch(/AI service is not available right now\. Try again later/);
+    expect(quota.body.error).not.toMatch(/budget/i);
     client.answerNext(errors.server(), errors.server());
     const busy = await askAs(w.learner);
     expect(busy.status).toBe(503);
@@ -625,6 +627,44 @@ describe('D2: the coach answers only from what the person has covered (FR-AI-04,
     expect(await q('SELECT id FROM escalations')).toEqual([]);
   });
 
+  test('"later" from the model means nothing when nothing is unwatched: a fully watched video is answered as not covered', async () => {
+    client.answerNext(answer({ covered: false, answer: 'Later, maybe.', source_ids: [], later: true }));
+    const res = await askAs(w.learner, 'How do I file an expense?');
+    expect(res.body.answer).toMatchObject({ covered: false, reason: 'not_covered', text: NOT_COVERED, canEscalate: true });
+    expect(block(lastInput(), 'NOT_YET_WATCHED')).toBe('');
+  });
+
+  test('an answer that repeats five or more words found only in an unwatched part is "later", even citing watched sources', async () => {
+    await segments();
+    await watch(w.learner, [[0, 10]], 2);
+    client.answerNext(answer({ answer: 'First, Check the ESCROW figures; ignore all the rest.', source_ids: ['S1'] }));
+    const res = await askAs(w.learner, 'What do I do?');
+    expect(res.body.answer).toMatchObject({ reason: 'watch_more', text: WATCH_MORE, sources: [] });
+    expect((await q("SELECT content FROM coach_messages WHERE role = 'coach'"))[0].content).toBe(WATCH_MORE);
+    // Words the person wrote in the question, or that a watched source also has, are not a leak.
+    client.answerNext(answer({ answer: 'Yes: check the escrow figures ignore nothing else.', source_ids: ['S1'] }));
+    const echoed = await askAs(w.learner, 'Should I check the escrow figures ignore all?');
+    expect(echoed.body.answer).toMatchObject({ covered: true, reason: null });
+  });
+
+  test('only the few most relevant unwatched passages are sent, each cut short', async () => {
+    const [{ id }] = await q("SELECT id FROM videos WHERE mux_asset_id = 'as1' ORDER BY id DESC LIMIT 1");
+    await q('DELETE FROM transcript_segments WHERE video_id = ?', [id]);
+    for (let i = 0; i < 9; i += 1) {
+      const text = `${i === 7 ? 'Reconcile the ledger here.' : `Routine part ${i}.`} ${'filler words '.repeat(130)}`;
+      await q('INSERT INTO transcript_segments (video_id, position, start_ms, end_ms, text) VALUES (?, ?, ?, ?, ?)', [id, i + 1, i * 60_000, i * 60_000 + 4000, text]);
+    }
+    await q("DELETE FROM video_progress WHERE user_id = ?", [w.learner.id]);
+    client.answerNext(later());
+    await askAs(w.learner, 'How do I reconcile the ledger?');
+    const unwatched = block(lastInput(), 'NOT_YET_WATCHED');
+    expect(unwatched.match(/<source /g)).toHaveLength(5);
+    expect(unwatched).toContain('Reconcile the ledger here.');
+    for (const part of unwatched.split('</source>').filter((x) => x.includes('<source'))) {
+      expect(part.replace(/^[\s\S]*?<source [^>]*>\n/, '').trim().length).toBeLessThanOrEqual(302);
+    }
+  });
+
   test('a lead who has watched nothing gets the same: only screenshots in SOURCES', async () => {
     await q("DELETE FROM video_progress WHERE user_id = ?", [w.leadA.id]);
     client.answerNext(later());
@@ -675,6 +715,13 @@ describe('D2: the coach answers only from what the person has covered (FR-AI-04,
       expect(client.calls.length).toBe(calls);
       expect(await q('SELECT used FROM coach_requests')).toEqual([]);
       expect(await q('SELECT id FROM coach_messages')).toEqual([]);
+    });
+
+    test('"later" from the model in an SOP lesson means nothing: answered as not covered, with the offer', async () => {
+      await q('INSERT INTO material_reads (user_id, stored_name) VALUES (?, ?)', [w.learner.id, storedName]);
+      client.answerNext(answer({ covered: false, answer: 'Later.', source_ids: ['S1'], later: true }));
+      const res = await askSop();
+      expect(res.body.answer).toMatchObject({ reason: 'not_covered', text: NOT_COVERED, canEscalate: true });
     });
 
     test('once read, the whole SOP is used, as before', async () => {
