@@ -240,6 +240,77 @@ describe('cleanup job: quiz attempts 3 months after the course was fully complet
     expect(await attemptsOf(w.leadA.id)).toEqual([keptOtherPerson]);
   });
 
+  test('a course with only optional lessons is never purged', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Optional only');
+    const lesson = await published(course, { required: false });
+    await attempt(w.learner.id, lesson);
+    await complete(w.learner.id, lesson, ago(6));
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(1);
+  });
+
+  test('a required lesson unpublished after the rest were completed makes the course complete; the clock is the latest stored completion', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Shrank');
+    const [done, dropped] = [await published(course), await published(course)];
+    await attempt(w.learner.id, done); await attempt(w.learner.id, dropped, 40);
+    await complete(w.learner.id, done, ago(4));
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(2);           // not complete yet
+    await q("UPDATE lesson_versions SET status = 'archived' WHERE id = ?", [dropped.versionId]);
+    await q('UPDATE lessons SET published_version_id = NULL WHERE id = ?', [dropped.lessonId]);
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toEqual([]);               // complete now, last completion 4 months ago
+  });
+
+  test('switching lessons between required and optional changes what must be complete', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Switched');
+    const [done, other] = [await published(course), await published(course)];
+    await attempt(w.learner.id, done);
+    await complete(w.learner.id, done, ago(4));
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(1);           // the other required lesson is not done
+    await q('UPDATE lessons SET is_required = 0 WHERE id = ?', [other.lessonId]);
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toEqual([]);               // made optional: the course is complete
+
+    const course2 = await createCourse(t.db, w.teamA.id, 'Switched back');
+    const [done2, extra] = [await published(course2), await published(course2, { required: false })];
+    await attempt(w.learner.id, done2);
+    await complete(w.learner.id, done2, ago(4));
+    await q('UPDATE lessons SET is_required = 1 WHERE id = ?', [extra.lessonId]);   // made required, not done
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(1);
+  });
+
+  test('a completion stored on an older version counts, and attempts on both versions go', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Revised');
+    const old = await published(course);
+    await attempt(w.learner.id, old);
+    await complete(w.learner.id, old, ago(5));
+    const v2 = (await q("INSERT INTO lesson_versions (lesson_id, version_no, title, status, published_at) VALUES (?, 2, 'v2', 'published', UTC_TIMESTAMP(3))",
+      [old.lessonId])).insertId;
+    await q("UPDATE lesson_versions SET status = 'archived' WHERE id = ?", [old.versionId]);
+    await q('UPDATE lessons SET published_version_id = ? WHERE id = ?', [v2, old.lessonId]);
+    await approveQuiz(t.db, v2);
+    await attempt(w.learner.id, { versionId: v2 }, 30);
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toEqual([]);
+    expect((await courseStates(t.db, w.learner.id, course, 90)).progress).toEqual({ completed: 1, total: 1, percent: 100 });
+  });
+
+  test('a required lesson with nothing to watch, read or quiz is never stored, so its course is never purged', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Has an empty lesson');
+    const done = await published(course);
+    const empty = await createLesson(t.db, course, 'Empty');
+    await q("UPDATE lesson_versions SET status = 'published' WHERE id = ?", [empty.versionId]);
+    await q('UPDATE lessons SET published_version_id = ? WHERE id = ?', [empty.versionId, empty.lessonId]);
+    await attempt(w.learner.id, done);
+    await complete(w.learner.id, done, ago(6));
+    expect((await courseStates(t.db, w.learner.id, course, 90)).progress).toEqual({ completed: 2, total: 2, percent: 100 });
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(1);
+  });
+
   test('after the purge the report counts the lesson as completed earlier, without failing', async () => {
     const course = await createCourse(t.db, w.teamA.id, 'Reported');
     const lesson = await published(course);
