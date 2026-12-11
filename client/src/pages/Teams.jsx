@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import Dialog from '../components/Dialog.jsx';
 import Icon from '../components/Icon.jsx';
+import { Meter } from '../components/ProgressBar.jsx';
 import { EmptyState, ErrorState, Loading } from '../components/States.jsx';
 import { inputClass, labelClass, primaryButton, secondaryButton, smallButton } from '../components/ui.js';
 import { ROLE_WORDS } from '../roles.js';
@@ -185,7 +186,7 @@ function TeamProgress({ progress }) {
     <div className="mt-4">
       <p className="text-sm font-semibold">{words}</p>
       {/* It only illustrates the figures above. */}
-      <progress aria-hidden="true" value={percent} max="100" className="mt-1 block h-2 w-full" />
+      <Meter value={percent} className="mt-1" />
     </div>
   );
 }

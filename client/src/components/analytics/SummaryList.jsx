@@ -1,3 +1,4 @@
+import { Meter } from '../ProgressBar.jsx';
 import { countOf } from '../assignments/shared.jsx';
 import Overdue from './Overdue.jsx';
 
@@ -16,7 +17,7 @@ export default function SummaryList({ items }) {
             <Overdue count={item.overdue} />
           </p>
           {/* It only illustrates the percentage above. */}
-          <progress aria-hidden="true" value={item.percent} max="100" className="mt-2 block h-2 w-full" />
+          <Meter value={item.percent} className="mt-2" />
         </li>
       ))}
     </ul>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 import { loadOpenQuestions, useOpenQuestions } from '../openQuestions.js';
 import { ROLE_WORDS } from '../roles.js';
@@ -23,6 +23,8 @@ export default function AppShell() {
   const sidebar = useRef(null);
   const leadOrAdmin = user.role === 'admin' || user.role === 'team_lead';
   const questions = useOpenQuestions();
+  // The learner lesson page has three columns from 1440 px, so it may use more of a wide screen.
+  const wide = useMatch('/lessons/:lessonId');
 
   // The Questions entry and its open count (C4), shown only once the server has let this person see the list.
   // Asked again when the tab comes back into view.
@@ -145,7 +147,7 @@ export default function AppShell() {
             </button>
           </div>
         </header>
-        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1080px] p-4 focus:outline-none lg:p-8">
+        <main id="main" tabIndex={-1} className={`mx-auto w-full ${wide ? 'max-w-[1600px]' : 'max-w-[1080px]'} p-4 focus:outline-none lg:p-8`}>
           <Outlet />
         </main>
       </div>
