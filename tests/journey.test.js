@@ -16,13 +16,15 @@ afterAll(async () => { await t?.drop(); });
 const get = async (client, url) => (await client.get(url).expect(200)).body;
 
 test('a new hire completes an assigned course, and every screen agrees (M4 exit check, FR-PRG-02 to FR-PRG-04, FR-ADM-02)', async () => {
-  // A course of team A with one video lesson (60 seconds) and one course SOP. The seeded learner is not part of this.
+  // A course of team A with one video lesson (60 seconds) and one SOP lesson. The seeded learner is not part of this.
   await t.db.query('DELETE FROM team_members WHERE user_id = ?', [w.learner.id]);
   const courseId = await createCourse(t.db, w.teamA.id, 'First week');
   const lesson = await createLesson(t.db, courseId, 'Welcome');
   await addVideo(t.db, lesson.versionId, 'as_welcome');
   await publish(t.db, lesson);
-  await addSop(t.db, 'course_id', courseId);
+  const reading = await createLesson(t.db, courseId, 'Read the guide', 'sop');
+  await addSop(t.db, 'lesson_version_id', reading.versionId);
+  await publish(t.db, reading);
   const due = day(-3);
 
   // The invitation, as the admin sends it and the person receives it.
@@ -36,8 +38,9 @@ test('a new hire completes an assigned course, and every screen agrees (M4 exit 
   const hire = await signedIn(t.app, email, password);
 
   /** The same progress, due date and status wherever they are shown. */
-  const agree = async ({ completed, status }) => {
-    const progress = { completed, total: 1, percent: completed * 100 };
+  const agree = async ({ lessons, status }) => {
+    const progress = { completed: lessons, total: 2, percent: lessons * 50 };
+    const completed = status === 'completed' ? 1 : 0;
     const overdue = status === 'overdue';
 
     const listed = (await get(hire, '/api/learn/courses')).courses;
@@ -56,28 +59,28 @@ test('a new hire completes an assigned course, and every screen agrees (M4 exit 
     }
     const words = { overdue: 'Overdue', completed: 'Completed' }[status];
     expect((await admin.get('/api/progress/report.csv').expect(200)).text.split('\r\n').slice(1)).toEqual([
-      `"Nia Newhire","${email}","Active","First week","${w.teamA.name}","${completed}","1","${words}","${due}"`, '',
+      `"Nia Newhire","${email}","Active","First week","${w.teamA.name}","${lessons}","2","${words}","${due}","0","0",""`, '',
     ]);
     expect((await get(lead, '/api/progress/teams')).teams).toEqual({
-      [w.teamA.id]: { kind: 'team', people: 1, percent: completed * 100 },
+      [w.teamA.id]: { kind: 'team', people: 1, percent: lessons * 50 },
     });
   };
 
   const watched = (range) => hire.post(`/api/progress/lessons/${lesson.lessonId}/watched`, { ranges: [range], position: range[1] });
-  await agree({ completed: 0, status: 'overdue' });
+  await agree({ lessons: 0, status: 'overdue' });
 
   expect((await watched([0, 30]).expect(200)).body).toEqual({ percent: 50, completed: false });
   await watched([30, 60]).expect(422);                  // the speed limit still holds
-  await agree({ completed: 0, status: 'overdue' });
+  await agree({ lessons: 0, status: 'overdue' });
 
   // As if a minute had passed since the last report.
   await t.db.query('UPDATE video_progress SET reported_at = reported_at - INTERVAL 60 SECOND WHERE user_id = ?', [userId]);
-  expect((await watched([30, 60]).expect(200)).body).toEqual({ percent: 100, completed: false });
-  await agree({ completed: 0, status: 'overdue' });     // the SOP is still to be read
+  expect((await watched([30, 60]).expect(200)).body).toEqual({ percent: 100, completed: true });
+  await agree({ lessons: 1, status: 'overdue' });       // the SOP lesson is still to be read
 
-  const [sop] = (await get(hire, `/api/learn/courses/${courseId}`)).sops;
+  const [sop] = (await get(hire, `/api/learn/lessons/${reading.lessonId}`)).sops;
   await hire.post(`/api/progress/materials/${sop.id}/read`).expect(200);
-  await agree({ completed: 1, status: 'completed' });
+  await agree({ lessons: 2, status: 'completed' });
 
   // A lead assigned a course of their own team is then expected to take it, and counted (N4).
   await admin.put(`/api/assignments/users/${w.leadA.id}/courses/${courseId}`, {}).expect(200);

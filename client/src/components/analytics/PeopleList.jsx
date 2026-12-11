@@ -5,9 +5,30 @@ import StatusPill from '../StatusPill.jsx';
 import { smallButton } from '../ui.js';
 import Overdue from './Overdue.jsx';
 
+// Each result in words; colour is not used for it.
+const RESULTS = { passed: 'Passed', failed: 'Not passed yet', not_tried: 'Not tried', not_needed: 'Completed earlier' };
+
+/** Quizzes passed out of those asked for, and the average best score (C7). */
+const quizSummary = ({ passed, required, average }) => (required === 0 ? 'none required'
+  : `${passed} of ${countOf(required, 'quiz', 'quizzes')} passed · ${average === null ? 'none tried yet' : `average best score ${average}%`}`);
+
+function QuizLessons({ lessons }) {
+  return (
+    <ul className="mt-1 space-y-0.5 text-sm text-ink-soft">
+      {lessons.map((l) => (
+        <li key={l.id} className="break-words">
+          <span className="font-semibold text-ink">{l.title}</span>{l.required ? '' : ' (optional)'}: {RESULTS[l.result]}
+          {l.attempts > 0 && <>, best {l.best}%, {countOf(l.attempts, 'attempt')}</>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Person({ person, open, onToggle }) {
   const headingId = `report-person-${person.id}`;
   const listId = `report-courses-${person.id}`;
+  const quizzes = person.courses.reduce((sum, c) => ({ passed: sum.passed + c.quiz.passed, required: sum.required + c.quiz.required }), { passed: 0, required: 0 });
   return (
     <li aria-labelledby={headingId} className="rounded-md border border-line bg-surface p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -19,6 +40,7 @@ function Person({ person, open, onToggle }) {
             <span>{person.completed} of {countOf(person.enrolments, 'course')} completed</span>
             <Overdue count={person.overdue} />
           </p>
+          {quizzes.required > 0 && <p className="text-ink-soft">{quizzes.passed} of {countOf(quizzes.required, 'quiz', 'quizzes')} passed</p>}
         </div>
         <button type="button" aria-expanded={open} aria-controls={listId} onClick={onToggle} className={smallButton}>
           <Icon name={open ? 'expand_less' : 'expand_more'} />Courses<span className="sr-only"> of {person.name}</span>
@@ -33,6 +55,12 @@ function Person({ person, open, onToggle }) {
               <p className="text-sm text-ink-soft">
                 {c.progress.completed} of {countOf(c.progress.total, 'lesson')} · {dueText(c.dueDate)}
               </p>
+              {c.quiz.lessons.length > 0 && (
+                <>
+                  <p className="text-sm text-ink-soft">Quizzes: {quizSummary(c.quiz)}</p>
+                  <QuizLessons lessons={c.quiz.lessons} />
+                </>
+              )}
             </div>
             <StatusPill status={c.status} />
           </li>

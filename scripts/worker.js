@@ -1,6 +1,10 @@
+import { createAi } from '../server/ai/provider.js';
 import { loadConfig } from '../server/config.js';
 import { createDb } from '../server/db.js';
+import { assessCheckpointHandler } from '../server/handlers/assessCheckpoint.js';
 import { cleanupHandler } from '../server/handlers/cleanup.js';
+import { draftCheckpointsHandler } from '../server/handlers/draftCheckpoints.js';
+import { draftQuestionsHandler } from '../server/handlers/draftQuestions.js';
 import { extractDocumentHandler } from '../server/handlers/extractDocument.js';
 import { fetchTranscriptHandler } from '../server/handlers/fetchTranscript.js';
 import { reconcileVideosHandler } from '../server/handlers/reconcileVideos.js';
@@ -22,6 +26,9 @@ try {
     reconcile_videos: reconcileVideosHandler({ video }),
     extract_document: extractDocumentHandler({ uploadDir: config.uploadDir }),
     cleanup: cleanupHandler({ uploadDir: config.uploadDir }),
+    draft_questions: draftQuestionsHandler({ ai: createAi(config) }),
+    draft_checkpoints: draftCheckpointsHandler({ ai: createAi(config) }),
+    assess_checkpoint: assessCheckpointHandler({ ai: createAi(config), config }),
   };
   // A failure here must not stop the worker from sending the emails that are waiting.
   // One rule at a time: a failing rule must not keep the others from being queued.

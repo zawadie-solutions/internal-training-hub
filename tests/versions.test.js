@@ -2,7 +2,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
-import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { approveQuiz, createCourse, createLesson, seedWorld } from './helpers/content.js';
 import { createUser } from './helpers/accounts.js';
 import { materialsDir } from '../server/storage.js';
 import { access, writeFile } from 'node:fs/promises';
@@ -38,16 +38,17 @@ const addSop = async (vid, name = `${Math.random().toString(16).slice(2).padEnd(
 };
 const status = async (v = versionId) => (await q('SELECT status FROM lesson_versions WHERE id = ?', [v]))[0].status;
 const lesson = async () => (await q('SELECT published_version_id FROM lessons WHERE id = ?', [lessonId]))[0];
-const publishable = async () => { await addVideo(versionId); await leadA.post(url(versionId, '/submit'), {}); };
+const publishable = async () => { await addVideo(versionId); await approveQuiz(t.db, versionId); await leadA.post(url(versionId, '/submit'), {}); };
 
 describe('FR-PUB-01: states', () => {
   test('a version is read with its video, materials and the problems that block publishing', async () => {
     const res = await leadA.get(url());
     expect(res.status).toBe(200);
     expect(res.body.version).toMatchObject({ id: versionId, lessonId, versionNo: 1, title: 'Verify the file', status: 'draft', video: null, materials: [] });
-    expect(res.body.version.problems.map((p) => p.code)).toEqual(['no_content']);
+    expect(res.body.version.problems.map((p) => p.code)).toEqual(['no_content', 'no_quiz']);
     await addVideo(versionId);
     await addSop(versionId);
+    await approveQuiz(t.db, versionId);
     const full = (await leadA.get(url())).body.version;
     expect(full.video).toMatchObject({ status: 'ready', transcriptChecked: true });
     expect(full.materials).toHaveLength(1);
@@ -131,6 +132,7 @@ describe('FR-PUB-02: publishing rules', () => {
     await publishable();
     await leadA.post(url(versionId, '/publish'), {});
     const draftId = (await leadA.post(`/api/lessons/${lessonId}/versions`, {})).body.version.id;
+    await approveQuiz(t.db, draftId);                     // the copied quiz is approved again (Q4)
     await leadA.post(url(draftId, '/submit'), {});
     expect((await leadA.post(url(draftId, '/publish'), {})).status).toBe(200);
     const details = async (id) => JSON.parse((await q("SELECT details FROM audit_log WHERE action = 'version.publish' AND target_id = ?", [id]))[0].details);
@@ -150,9 +152,12 @@ describe('FR-PUB-02: publishing rules', () => {
     expect(res.body.version).toMatchObject({ status: 'published', publishedBy: null });
   });
 
-  test('an SOP alone is enough content, with no video', async () => {
+  test('a document alone does not make a video lesson publishable, but it does make an SOP lesson publishable (R1)', async () => {
     await addSop(versionId);
+    await approveQuiz(t.db, versionId);
     await leadA.post(url(versionId, '/submit'), {});
+    expect((await leadA.post(url(versionId, '/publish'), {})).status).toBe(422);
+    await q("UPDATE lessons SET kind = 'sop' WHERE id = ?", [lessonId]);
     expect((await leadA.post(url(versionId, '/publish'), {})).status).toBe(200);
   });
 
@@ -163,7 +168,7 @@ describe('FR-PUB-02: publishing rules', () => {
 });
 
 describe('FR-PUB-01: editing a published lesson creates a new draft', () => {
-  const publishFirst = async () => { await addVideo(versionId); await addSop(versionId, `${'a'.repeat(32)}.txt`); await leadA.post(url(versionId, '/submit'), {}); await leadA.post(url(versionId, '/publish'), {}); };
+  const publishFirst = async () => { await addVideo(versionId); await addSop(versionId, `${'a'.repeat(32)}.txt`); await approveQuiz(t.db, versionId); await leadA.post(url(versionId, '/submit'), {}); await leadA.post(url(versionId, '/publish'), {}); };
 
   test('the new draft copies the title, summary, video (same Mux asset), materials (same files) and their text', async () => {
     await q("UPDATE lesson_versions SET summary = 'About it' WHERE id = ?", [versionId]);
@@ -191,6 +196,7 @@ describe('FR-PUB-01: editing a published lesson creates a new draft', () => {
     const edited = new Date('2026-12-01T10:00:00.000Z');
     const checked = new Date('2026-12-01T10:05:00.000Z');
     await addVideo(versionId, { transcript_edited_at: edited, transcript_checked_at: checked });
+    await approveQuiz(t.db, versionId);
     await leadA.post(url(versionId, '/submit'), {});
     expect((await leadA.post(url(versionId, '/publish'), {})).status).toBe(200);
     const draftId = (await leadA.post(`/api/lessons/${lessonId}/versions`, {})).body.version.id;
@@ -220,6 +226,7 @@ describe('FR-PUB-01: editing a published lesson creates a new draft', () => {
   test('publishing the new draft archives the old version and moves the published pointer', async () => {
     await publishFirst();
     const draftId = (await leadA.post(`/api/lessons/${lessonId}/versions`, {})).body.version.id;
+    await approveQuiz(t.db, draftId);                     // the copied quiz is approved again (Q4)
     await leadA.post(url(draftId, '/submit'), {});
     expect((await leadA.post(url(draftId, '/publish'), {})).status).toBe(200);
     expect(await status(versionId)).toBe('archived');

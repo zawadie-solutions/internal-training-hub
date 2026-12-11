@@ -4,8 +4,13 @@ import { api, ApiError } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import Icon from '../components/Icon.jsx';
 import ConfirmDialog from '../components/lesson/ConfirmDialog.jsx';
+import KindWord from '../components/lesson/KindWord.jsx';
+import KindControl from '../components/lesson/KindControl.jsx';
 import LessonPreview from '../components/lesson/LessonPreview.jsx';
+import SopPanel from '../components/lesson/SopPanel.jsx';
 import MaterialsPanel from '../components/lesson/MaterialsPanel.jsx';
+import QuizPanel from '../components/lesson/QuizPanel.jsx';
+import CheckpointPanel from '../components/lesson/CheckpointPanel.jsx';
 import PublishBar from '../components/lesson/PublishBar.jsx';
 import TranscriptPanel from '../components/lesson/TranscriptPanel.jsx';
 import VideoPanel from '../components/lesson/VideoPanel.jsx';
@@ -156,7 +161,7 @@ export default function LessonEditor() {
 
   const selectedId = lesson ? pickVersion(lesson, search.get('version')) : null;
   const setGuard = useCallback((key, value) => setGuards((g) => (g[key] === value ? g : { ...g, [key]: value })), []);
-  const unsaved = !!(guards.details || guards.transcript || guards.captions);
+  const unsaved = !!(guards.details || guards.transcript || guards.captions || guards.quiz || guards.checkpoints);
   const uploading = !!guards.upload;
   const [blockNotice, setBlockNotice] = useState('');
   const guardsRef = useRef({});
@@ -311,7 +316,7 @@ export default function LessonEditor() {
   if (!version) return <>{live}<Loading label="Loading lesson…" /></>;
 
   const courseTitle = course?.title ?? 'Course';
-  const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions'].filter(Boolean);
+  const unsavedNames = [guards.details && 'the details', guards.transcript && 'the transcript', guards.captions && 'screenshot captions or descriptions', guards.quiz && 'the quiz', guards.checkpoints && 'a checkpoint'].filter(Boolean);
 
   return (
     <>
@@ -329,6 +334,7 @@ export default function LessonEditor() {
           <h1 ref={titleRef} tabIndex={-1} className="break-words text-3xl font-bold tracking-tight">{version.title || 'Untitled lesson'}</h1>
           <p className="mt-2 flex flex-wrap items-center gap-2 text-ink-soft">
             <span>Version {version.versionNo}</span>
+            <KindWord kind={lesson.kind} />
             <StatusWord status={version.status} />
             {lesson.publishedVersionId && lesson.publishedVersionId !== version.id && <span className="text-xs">Learners see a different version.</span>}
           </p>
@@ -361,16 +367,27 @@ export default function LessonEditor() {
           {/* The edit panel stays mounted (hidden) on the Preview tab, so a running video upload is not cut off. */}
           <div role="tabpanel" id="panel-edit" aria-labelledby="tab-edit" tabIndex={0} hidden={tab !== 'edit'} className="space-y-6">
             <DetailsCard key={version.id} lessonId={lesson.id} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
-            <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
-            <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            <KindControl lesson={lesson} version={version} onChanged={refresh} onDenied={() => setDenied(true)} />
+            {lesson.kind === 'sop' ? (
+              <SopPanel key={`sop-${version.id}`} version={version} onChanged={reloadVersionOnly} />
+            ) : (
+              <>
+                <VideoPanel key={`video-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+                <TranscriptPanel key={`transcript-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+              </>
+            )}
             <MaterialsPanel key={`materials-${version.id}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            <QuizPanel key={`quiz-${version.id}-${version.status}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            {lesson.kind !== 'sop' && (
+              <CheckpointPanel key={`checkpoints-${version.id}-${version.status}`} version={version} onChanged={reloadVersionOnly} onGuard={setGuard} />
+            )}
           </div>
           <div role="tabpanel" id="panel-preview" aria-labelledby="tab-preview" tabIndex={0} hidden={tab !== 'preview'}>
             {tab === 'preview' && <LessonPreview lesson={lesson} version={version} />}
           </div>
         </div>
         <div className="min-w-0 lg:sticky lg:top-4">
-          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} onChanged={refresh} onSelect={select} onOpen={requestSelect} onGuarded={guarded} onRemoved={afterRemoved} />
+          <PublishBar lesson={lesson} version={version} detailsUnsaved={!!guards.details} quizUnsaved={!!guards.quiz} checkpointsUnsaved={!!guards.checkpoints} onChanged={refresh} onSelect={select} onOpen={requestSelect} onGuarded={guarded} onRemoved={afterRemoved} />
         </div>
       </div>
 

@@ -1,8 +1,8 @@
 # Design: SOP lessons, on-screen reading and lesson quizzes
 
-Approved by the developer on 8 December 2026. **Not built yet:** it follows the M4 dashboard and analytics. No implementation plan has been written.
+Approved by the developer on 8 December 2026. **The reading half is built** on branch `sop-reader` (plan `2026-12-08-sop-reader.md`, not merged): SOP lessons, the on-screen reader and Mark as read. **The quizzes are built** on branch `lesson-quizzes` (plan `2026-12-09-lesson-quizzes.md`, decisions Q1 to Q11, not merged; it follows `sop-reader`).
 
-`docs/requirements.md` still describes the earlier behaviour. Change it in the same work that builds each part.
+`docs/requirements.md` was changed for the reading half (FR-DOC-01, FR-PUB-02, FR-LRN-01, FR-PRG-02, sections 7, 10 and 11). It was changed again for the quizzes (FR-PRG-02, FR-AI-02, FR-AI-03, FR-PUB-02, sections 5, 7, 9, 10, 11 and 15).
 
 ## Why
 
@@ -27,7 +27,7 @@ SOPs are internal documents, so learners read them in the app instead of downloa
 ## Rules for what already exists
 
 - Lessons already completed stay completed and do not ask for a quiz.
-- The course-wide SOP upload is replaced: existing course SOPs become SOP lessons.
+- The course-wide SOP upload is removed. Existing course SOPs are not converted (R3 of the reader plan: on 8 December the only database held none and nothing is deployed).
 - Word files are no longer accepted. Existing Word SOPs are uploaded again as PDF.
 - Leads and admins can still download SOPs from the editing screens. No one can from the learning pages.
 - A scanned PDF has no readable text, so its quiz is written by hand.
@@ -36,7 +36,7 @@ SOPs are internal documents, so learners read them in the app instead of downloa
 ## Not included
 
 - The ask-the-coach chat (FR-AI-04 to FR-AI-06) and questions that pause a video (FR-AI-03) come later.
-- Downloading is discouraged, not prevented: anything shown on screen can be copied.
+- Downloading is discouraged, not prevented: anything shown on screen can be copied. The reader gives the file only to the reader, links inside a PDF are not clickable, and there is no download or print button.
 
 ## Spec changes this will need
 

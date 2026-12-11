@@ -21,3 +21,12 @@ export function formatSize(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** "1:05", "1:02:05" or "65" as whole seconds (two digits after each colon); null when it is not a time. */
+export function parseClock(text) {
+  const value = String(text ?? '').trim();
+  if (!/^\d{1,5}(:\d{2}){0,2}$/.test(value)) return null;
+  const parts = value.split(':').map(Number);
+  if (parts.slice(1).some((p) => p > 59)) return null;
+  return parts.reduce((total, p) => total * 60 + p, 0);
+}

@@ -42,9 +42,9 @@ The Internal Training Hub is a private web application where new employees learn
 | --- | --- |
 | Team | An internal department, for example Pre-Setup, P. Verification, Mutual, Data Entry, Dispute or BAM Review |
 | Course | An ordered set of lessons owned by one team |
-| Lesson | One process: a video and screenshots; SOPs belong to the course (at least a video or a course SOP) |
+| Lesson | One process, either a video lesson (a video and screenshots) or an SOP lesson (one SOP document and screenshots); the kind is chosen when the lesson is made |
 | Bundle | A named group of courses assigned in one step, for example for onboarding |
-| Material | An SOP document attached to a course, or a screenshot attached to a lesson |
+| Material | An SOP document or a screenshot, attached to a lesson version |
 | Checkpoint | An approved question shown at a point in a video, or at the end of a lesson |
 | Assigned | The learner has been given access to the course: through membership of its team, directly or through a bundle |
 
@@ -68,7 +68,7 @@ The project follows the Zawadie Solutions Hostinger Build Stack Standard (versio
 
 &#91;embedded content: system architecture\]
 
-**Data flow:** the browser talks to the Express app for pages and data, and to Mux for video upload and playback. The app and cron worker share MySQL and the private upload folder. They call the Mux API and, from V2, the OpenAI API; Mux sends webhooks to the app.
+**Data flow:** the browser talks to the Express app for pages and data, and to Mux for video upload and playback. The app and cron worker share MySQL and the private upload folder. They call the Mux API and, once `AI_ENABLED=true` is set, the OpenAI API; Mux sends webhooks to the app.
 
 ### Rules that shape the design
 
@@ -113,18 +113,21 @@ There are three roles, and the server must enforce them on every request.
 
 - A user has one role. A team lead can lead one or more teams.
 - Learners see published versions only. Drafts are visible to that team's leads and admins.
-- Course SOPs have no draft or review step: learners see them as soon as the course has a published lesson.
+- An SOP is part of an SOP lesson and goes through draft, review and publish with it. Learners read it in the app and cannot download it; leads and admins can download it from the editing screens.
+- The coach and video checkpoints are shown only when `AI_ENABLED=true` and `AI_COACH_ENABLED` is `true` (everyone, on lessons they can open) or `leads` (team leads and admins only, on lessons they can open; learners see nothing). Leads answer questions sent on from the coach for their teams' courses, never their own; admins answer all.
 - Unassigned content must be refused by the API (HTTP 403 or 404), not merely hidden in the interface.
 - Deactivating a user ends their sessions at once and keeps their progress history.
 
 ## 5. Scope and release phases
 
-Version 1 delivers a working training platform; the AI coach follows once there is approved material for it to use.
+Version 1 delivers a working training platform; the AI coach follows once there is approved material for it to use. Lesson quizzes moved ahead of the rest of V2 (developer decision, 8 December 2026): an end-of-lesson multiple-choice quiz, drafted by AI or written by hand and approved by a lead, is part of V1. The company approved sending training text to OpenAI for quiz drafting (9 December 2026); AI drafting is off by default and runs only once `AI_ENABLED=true` is set (section 12).
+
+The V2 coach (FR-AI-01, FR-AI-03 to FR-AI-06), the AI budget and AI usage screen (FR-ADM-03) and quiz results in Analytics and the CSV (FR-PRG-04) were built ahead of M5 (developer decision, 10 December 2026; plan `docs/plans/2026-12-10-coach-checkpoints-analytics.md`). Learners see the coach and checkpoints only once `AI_ENABLED=true` and `AI_COACH_ENABLED=true` are set. Until the evaluation in section 9 passes, `AI_COACH_ENABLED` stays at `leads`, which shows the coach to team leads and admins only.
 
 | Phase | Includes | Ready when |
 | --- | --- | --- |
-| V1: Training platform | Invite and login, roles, people settings, teams, courses, bundles, assignments, video, SOP and screenshot uploads, draft/review/publish, captions and text extraction, video player, progress | One pilot team publishes 5 to 8 lessons and assigned learners complete them |
-| V2: AI coach | Knowledge base review, checkpoint questions and quizzes, answer feedback, lesson questions and answers, escalation to team lead, usage limits | The coach passes the evaluation in section 9 |
+| V1: Training platform | Invite and login, roles, people settings, teams, courses, bundles, assignments, video, SOP and screenshot uploads, draft/review/publish, captions and text extraction, video player, end-of-lesson quizzes (AI-drafted or hand-written, lead-approved), progress | One pilot team publishes 5 to 8 lessons and assigned learners complete them |
+| V2: AI coach | Knowledge base review, video checkpoint questions, answer feedback, lesson questions and answers, escalation to team lead, usage limits (built 10 December 2026, switched off for learners) | The coach passes the evaluation in section 9 |
 | V3: Improvements | Due-date reminders, search, process library, assistant across assigned courses, question reports, learner feedback, retraining after changes | Agreed after V2 feedback |
 
 ## 6. Functional requirements
@@ -141,7 +144,7 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | FR-AUTH-04 | First admin is created from `BOOTSTRAP_ADMIN_EMAIL` | An invite is sent only when no admin exists | V1 |
 | FR-ADM-01 | Admin-only people settings: invite, change role and teams, resend invite, deactivate, reactivate | Non-admins receive 403; deactivation blocks the next request | V1 |
 | FR-ADM-02 | Admin selects courses or bundles while inviting a person | Training is available at first login | V1 |
-| FR-ADM-03 | Admin status page and audit log view | Admin sees the items listed under Operations in section 13 and audit entries; AI spend from V2 | V1 |
+| FR-ADM-03 | Admin status page and audit log view | Admin sees the items listed under Operations in section 13 and audit entries. AI spend is on the AI usage screen: this month and the 6 before, by task, with calls, failures, tokens and estimated cost, the monthly budget and the share used, and no person (built 10 December 2026; the rest is M5) | V1 |
 
 ### Teams, training and assignments
 
@@ -158,33 +161,33 @@ Each requirement has an acceptance criterion that must be covered by an automate
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
 | FR-VID-01 | Lead uploads a lesson video directly to Mux with resume and progress display | Interrupted upload resumes; status moves from uploading to processing to ready | V1 |
-| FR-DOC-01 | Lead uploads SOPs once per course (PDF, DOCX, TXT, MD; up to 20 MB) | Wrong type or size is refused; file is downloadable only with permission | V1 |
+| FR-DOC-01 | An SOP lesson holds one SOP document (PDF, TXT or MD; up to 20 MB); learners read it in the app and cannot download it; leads and admins can download it from the editing screens | Wrong type (Word files included), size or a second document is refused; learners cannot get the file from either address, only a view meant for the reader; leads and admins download with permission | V1 |
 | FR-DOC-02 | Lead uploads screenshots (PNG, JPEG, WebP; up to 5 MB) with a required caption and order | Upload requires confirming that customer and personal data is hidden | V1 |
 | FR-DOC-03 | System extracts SOP text and the video transcript in the background | Lead sees the status and result; failures show a retry button. Scanned PDFs with no text are flagged | V1 |
 | FR-PUB-01 | Lesson versions move through Draft, In review, Published, Archived | Learners never see unpublished lesson versions; editing a published lesson creates a new draft | V1 |
-| FR-PUB-02 | Publishing needs a ready video (if present), checked transcript, and a title | Publisher and time are recorded | V1 |
+| FR-PUB-02 | Publishing needs a title, an approved quiz and, by kind: a video lesson, a ready video and its checked transcript; an SOP lesson, one document that the server could read (a scanned PDF with no text can be published) | Publisher and time are recorded. Versions published before quizzes existed stay published without one. A version that was in review before quizzes existed goes back to draft to get a quiz | V1 |
 | FR-PUB-04 | A reviewer can return a version to draft with a comment, and reviewers are emailed when a version is submitted | Leads and admins see the comment on the draft until it is resubmitted; learners never do. Active admins and the team's leads are emailed, not the submitter | V1 |
 
 ### Learning and progress
 
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
-| FR-LRN-01 | Lesson page shows player, a button that opens the video's transcript, lesson list, materials and current-lesson marker | Playback resumes from the last position | V1 |
+| FR-LRN-01 | Lesson page shows, for a video lesson, the player and a button that opens the video's transcript; for an SOP lesson, the SOP reader (PDF pages drawn in the page, TXT and MD as plain text, with no download or print button) and a Mark as read button that works once the end of the document has been shown; and for both, screenshots, lesson list and current-lesson marker | Playback resumes from the last position; an SOP can be read and marked as read without leaving the page | V1 |
 | FR-PRG-01 | Track unique video segments watched, not only the furthest point | Skipping to the end does not complete the lesson | V1 |
-| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOPs are marked as read, and (V2) its quiz is passed at 80% | Each condition applies only when that item exists. A course SOP marked as read counts for every lesson of the course; a replaced SOP must be read again; completed lessons stay completed. A lesson with nothing to watch or read shows as complete, but this is not saved. | V1, V2 |
+| FR-PRG-02 | A lesson is complete when 90% of its video is watched, its SOP is marked as read, and, if its published version has an approved quiz, the best attempt at that quiz scores at least 80% | Each condition applies only when that item exists. The quiz opens only once the watch and read conditions hold; until then an attempt is refused with the reason in words. Only the published version's approved quiz counts; attempts on other versions do not. The pass mark is one constant (`QUIZ_PASS_PERCENT`, 80). A replaced SOP must be read again; completed lessons stay completed and are never asked for a quiz. A lesson with nothing to watch or read shows as complete, but this is not saved. | V1 |
 | FR-PRG-03 | Course progress is completed required lessons divided by required lessons | Same figure on every screen | V1 |
-| FR-PRG-04 | Dashboards show progress to admins (everyone), team leads (courses of their teams, and their members on any course) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4 | V1 |
+| FR-PRG-04 | Dashboards show progress to admins (everyone), team leads (courses of their teams, and their members on any course) and learners (self), with filters and overdue status | CSV export for admins; permissions match section 4. Reports also show quiz results per person and course (quizzes passed out of quizzes required, the average best score, and each quizzed lesson's best score and attempts), and the CSV has them as columns (section 11). Quiz attempts are deleted 3 months after the person fully completed the course (section 15); the lessons stay complete and their quizzes then show as "Completed earlier", out of the quizzes required and the average | V1 |
 
 ### AI coach
 
 | ID | Requirement | Acceptance criterion | Phase |
 | --- | --- | --- | --- |
-| FR-AI-01 | The knowledge base is the published transcript, SOP text and approved screenshot descriptions | Unpublished or unassigned material never reaches the model | V2 |
-| FR-AI-02 | AI drafts checkpoint questions; a lead edits and approves them | Only approved questions appear | V2 |
-| FR-AI-03 | Video pauses at a checkpoint; learner answers and receives feedback | Result is saved; learner may retry; seeking past an unanswered checkpoint brings up its question | V2 |
-| FR-AI-04 | Learner asks questions about the current lesson | Answer links to a video time, SOP section or screenshot | V2 |
-| FR-AI-05 | Coach says when material does not cover a question and offers to ask the lead | Lead sees the question and can reply; learner sees the reply | V2 |
-| FR-AI-06 | Lead is told when SOP and video disagree | Coach follows the SOP and records a conflict flag | V2 |
+| FR-AI-01 | The knowledge base is the current lesson's published version: its ready transcript, its SOP's extracted text and its screenshots' captions with a description written by a lead | Unpublished or unassigned material never reaches the model; screenshot images are never sent | V2 (built) |
+| FR-AI-02 | AI drafts an end-of-lesson multiple-choice quiz from the lesson's own SOP text or video transcript (10 questions for an SOP lesson, 5 for a video lesson; four options, one correct, a short explanation and the place in the material); a lead edits, adds, removes or writes questions by hand (3 to 20) and approves them | Only approved questions appear. Learners get the questions without answers; after a submit they see the score, whether they passed, and for each wrong answer their own answer and the explanation, never the right option. Retries are free, every attempt is saved and the best counts. Changing questions takes the approval away; a new draft copies the quiz unapproved | V1 |
+| FR-AI-03 | In a video lesson, a lead drafts checkpoint questions with AI from the transcript or writes them, and approves them. The video pauses at an approved checkpoint (separate from the end-of-lesson quiz of FR-AI-02); the learner answers in their own words and receives feedback | Result is saved; learner may retry and the best verdict counts; seeking past an unanswered checkpoint brings up its question. Learners never see the expected answer. If the AI is unavailable or the budget is used up, the answer waits as pending and is assessed later. Checkpoints do not count toward completion | V2 (built) |
+| FR-AI-04 | Learner asks questions about the current lesson | Answer links to a video time, SOP page or heading, or screenshot. Questions are up to 1,000 characters, at most `AI_DAILY_USER_LIMIT` (50) requests a person per UTC day; history is visible only to its author | V2 (built) |
+| FR-AI-05 | Coach says when material does not cover a question and offers to ask the lead | Lead sees the question (their teams' courses; admins all) and can reply once; learner sees the reply in the coach panel and is emailed | V2 (built) |
+| FR-AI-06 | Lead is told when the lesson's sources disagree (for example the SOP and a screenshot description) | Coach follows the SOP and records a conflict, emailed to the leads and never shown to the learner; the lead closes it with a note | V2 (built) |
 
 ### Later improvements
 
@@ -206,31 +209,35 @@ The layout has a left sidebar, a top bar, and content cards; two mockups (team b
 | Dashboard | `/` | All | Assigned work, due dates, resume last lesson (or the next one once it is finished); admins and leads also see progress totals, average progress per team and the five most overdue | V1 |
 | My Courses | `/courses` | All | Assigned courses with progress | V1 |
 | Teams | `/teams` | All | Cards: team, lead, members, progress, "Access Learning Portal" button | V1 |
-| Learning page | `/lessons/:id` | Permitted users | Video player and lesson list; materials tabs; coach panel in V2 | V1, V2 |
-| Media Hub | `/manage` | Lead, admin | Courses, lessons, uploads, processing status, review and publish | V1 |
+| Learning page | `/lessons/:id` | Permitted users | Video player or SOP reader, the lesson's quiz below it, and lesson list; screenshots; the coach panel and video checkpoints when the coach is switched on for the person | V1, V2 |
+| Media Hub | `/manage` | Lead, admin | Courses, lessons, uploads, processing status, screenshot descriptions, checkpoints, review and publish | V1, V2 |
 | Assignments | `/assignments` | Lead, admin | Assign training, bundles | V1 |
-| Analytics | `/progress` | Lead, admin | Progress by person, team and course | V1 |
+| Analytics | `/progress` | Lead, admin | Progress by person, team and course; quiz results per person and course | V1 |
+| Questions | `/questions` | Lead, admin | Questions learners sent on from the coach and recorded conflicts (Open, Answered, Closed); reply, close with a note; open count in the sidebar | V2 |
 | People | `/settings/people` | Admin | Invites, roles, teams | V1 |
+| AI usage | `/settings/ai-usage` | Admin | AI calls, failures, tokens and estimated cost by month and task, the budget and the share used | V1 |
 | Process library and search | `/processes` | All | Accessible SOPs and search | V3 |
 | AI helper | `/helper` | All | Questions across assigned courses | V3 |
 
 **Card progress:** learners see their own progress; leads and admins see the team average for assigned learners.
 
-**Learning page:** two columns on desktop (video and lessons left, coach right). Below 1024 px the coach moves under the video. Hide the coach panel completely in V1.
+**Learning page:** two columns on desktop (video and lessons left, coach right). Below 1024 px the coach moves under the video (under the reader in an SOP lesson). The coach panel and checkpoints are hidden completely unless the coach is switched on for the person (section 4).
 
 ### Publishing flow (team lead)
 
-1. Upload the course's SOPs on the course page (they need no review); create a lesson and upload the video and screenshots.
-2. Wait for processing, then correct internal terms in the transcript.
-3. In V2, review screenshot descriptions and checkpoint questions.
-4. Submit for review, check the preview and publish.
+1. Create a lesson and choose its kind: for a video lesson upload the video and screenshots; for an SOP lesson upload the SOP document and screenshots.
+2. Wait for processing, then (video lesson) correct internal terms in the transcript.
+3. Press Draft quiz with AI (or write the questions by hand), edit the questions and approve the quiz.
+4. For the coach (V2), write a description of each screenshot, and in a video lesson draft checkpoint questions with AI or write them, then approve them. Both can also be corrected on the published version.
+5. Submit for review, check the preview and publish.
 
 ### Learning flow (new employee)
 
 1. Accept the invite and set a password.
-2. Open an assigned course and watch each lesson.
-3. Read and acknowledge the SOPs.
-4. In V2, answer checkpoints and ask the coach.
+2. Open an assigned course and watch each video lesson.
+3. Read each SOP lesson in the app and mark it as read.
+4. Take the lesson's quiz once the video is watched or the SOP read: 80% passes, retries are free, and Next lesson appears after a pass.
+5. When the coach is switched on (V2), answer checkpoints and ask the coach.
 
 Every screen needs loading, empty, error and no-access states. Record videos in one language with spoken narration of each step.
 
@@ -283,9 +290,9 @@ The server checks permission, then creates a [direct upload](https://www.mux.com
 - The [Mux free plan](https://mux.com/pricing) stores up to 10 videos. Show the stored count in the Media Hub and give a clear message when an upload is refused.
 - Deleting a draft video must also delete its Mux asset, after confirmation. Never delete a video used by a published version. In milestone M3, confirm that signed playback and generated captions work on the chosen plan.
 
-## 9. AI coach with the OpenAI API (V2)
+## 9. AI with the OpenAI API (quiz drafting V1, coach V2)
 
-The coach answers and assesses using only approved material from a lesson the user may open. OpenAI is the primary provider.
+The coach answers and assesses using only approved material from a lesson the user may open. OpenAI is the primary provider. In V1 the AI only drafts lesson quizzes for a lead to edit and approve (FR-AI-02); the rules below apply to both unless marked. The V2 coach, checkpoints and the monthly budget were built on 10 December 2026, ahead of their milestone, and stay hidden from learners until `AI_COACH_ENABLED=true` (section 4). The OpenAI documentation was checked on 9 December 2026, and its prices on 10 December 2026.
 
 ### Integration
 
@@ -294,7 +301,7 @@ The coach answers and assesses using only approved material from a lesson the us
 - Set [`store: false`](https://developers.openai.com/api/docs/guides/migrate-to-responses) on every request.
 - Put all calls behind one provider module so the model or provider can change without altering features.
 - Return structured JSON that matches a schema, and validate it on the server.
-- No tools, web search or streaming. Time out each attempt after 45 seconds and retry once on rate-limit or server errors, keeping the whole request under 100 seconds.
+- No tools, web search or streaming. Time out each attempt after 45 seconds and retry once on rate-limit or server errors, keeping the whole request under 100 seconds. As built for quiz drafting, the one retry also covers a timed-out attempt and a lost connection, and the worker runs a draft job up to 3 times (after 1, then 5 minutes) while the service is busy or unreachable, so one draft can make up to 6 calls. A reached spend limit (`insufficient_quota`) is not retried: the draft stops at once. Decided (developer decision, 11 December 2026): this retry policy stays as built, and the monthly budget below is the spending cap.
 
 ### Knowledge base
 
@@ -302,19 +309,39 @@ The coach answers and assesses using only approved material from a lesson the us
 | --- | --- | --- |
 | Video | Timed transcript segments from Mux | Lead checks before publishing |
 | SOP | Text extracted with Node libraries and split by heading or page | Lead previews |
-| Screenshot | Caption, plus a description drafted by the model from the image | Lead edits and approves |
+| Screenshot | Caption, plus a description written by the lead (up to 2,000 characters). The image is never sent to the model: the company approval covers text only | Writing it is the approval; there is no separate step |
 
-For each request, the server checks permission, loads the published lesson version, labels every passage with a source ID, and sends it with the question. If material exceeds 80,000 tokens, select relevant passages with MySQL full-text search. No vector database.
+For each coach request, the server checks permission with the learner rule (admins and the course team's leads pass it too), loads the current lesson's published version only (not the rest of the course), labels every passage with a source ID (`S1`, `S2`, ...) and its place (video time, SOP page or heading, screenshot number and caption), and sends it with the question. A transcript is used only once it is ready and an SOP only once its text was read; the transcript goes in blocks of about 1,500 characters. If the material exceeds 80,000 tokens (estimated as characters divided by 4), passages are selected with MySQL full-text search in natural language mode on the question's letters and numbers: SOP chunks and transcript blocks are ranked (a block by its best segment), the best that fit are kept in lesson order, and screenshots are always kept. InnoDB ignores words under 3 characters and common words (stopwords), so a question made only of those falls back to the start of the lesson. No vector database.
+
+A lead corrects a screenshot's description on a draft, a version in review or the published version, never an archived one. A correction on the published version also reaches newer drafts and versions in review of the same lesson whose copy of that screenshot still holds the old text.
+
+Quiz drafting (V1) reads the version being drafted: an SOP lesson's own extracted document text (by page or heading), or a video lesson's transcript once it is ready (in passages labelled with the video time). Course SOPs and screenshots are not used. There is no question to search for, so material over 240,000 characters (about 60,000 tokens) is cut and the first part is used instead of a full-text search; the lead is told on the quiz, in words, that the material was too long, about how many of its characters were used and where it was cut, so they can check that the later part is covered. The notice is cleared when the next draft starts, and a new draft version copies it with the quiz (confirmed by the developer, 11 December 2026). A scanned PDF with no text, a missing or unready transcript, or AI being off is reported in words, and the lead writes the questions by hand. The job carries a fingerprint of the material, and a draft whose material changed before or during the call is not stored.
 
 ### Tasks and response shapes
 
 | Task | Output fields |
 | --- | --- |
-| Draft questions | `question`, `expected_answer`, `source_ids`, `video_seconds` (about one per 5 to 8 minutes) |
+| Draft a lesson quiz (V1) | `questions`, each with `question`, `options` (exactly 4), `correct_index`, `explanation`, `source_id` |
+| Draft checkpoint questions (V2) | `question`, `expected_answer`, `source_ids`, `video_seconds` (about one per 5 to 8 minutes; as built one per 6 minutes, at least one) |
 | Answer a question | `covered`, `answer`, `source_ids`, `conflict` |
 | Assess an answer | `verdict` (correct, partial, incorrect), `feedback`, `source_ids` |
 
-Quiz score: correct = 1, partial = 0.5, incorrect = 0, divided by the number of questions; use the best attempt per question. The server rejects source IDs that were not supplied. An answer with no valid source is treated as not covered.
+Lesson quiz score (V1): right answers divided by the number of questions, rounded down to a whole percent; the best attempt counts. The server marks the answers itself; nothing is sent to the model. Checkpoint results (V2): the best verdict per checkpoint counts and is shown to the learner. Checkpoints are not part of any score (developer decision, 11 December 2026): they do not count toward completion, and no checkpoint score is worked out or reported. The server rejects source IDs that were not supplied. An answer with no valid source is treated as not covered, and an assessment of "correct" with no valid source is stored as partial.
+
+### Coach answers and escalation (V2, built)
+
+- One request while the learner waits (the provider limits above: 45 seconds per attempt, one retry, under 100 seconds). The question (1 to 1,000 characters), the last 6 messages of the person's own history on that lesson and the sources go in separate tagged blocks with `&`, `<`, `>` and `"` escaped, and the instructions say that text inside them is data.
+- A lesson with nothing to send is answered "not covered" without calling the model; the question still uses a request.
+- An answer counts as covered only when the model says so and cites at least one valid source; otherwise the learner sees the fixed sentence "The lesson material does not cover this question." Each cited source becomes a link: a video time moves the player to that time, an SOP page opens the reader at that page (a TXT or MD SOP opens the document), and a screenshot scrolls to it. Labels and links are stored with the message, because source IDs belong to one request.
+- Not covered: the coach offers "Ask your team lead". After a confirmation (which says the lead will see the learner's name and email), an `uncovered` escalation is made, once per answer. A conflict means that two kinds of source in one lesson disagree, for example a screenshot description and the SOP or transcript (confirmed by the developer, 11 December 2026). A `conflict` escalation is recorded without asking, only for a covered answer whose valid sources include at least two kinds (video, SOP, screenshot), at most one open per person and lesson. The learner never sees it.
+- Both kinds email the active leads of the course's team except the asker, or the active admins except the asker when there is no such lead. Leads see escalations on their teams' courses, never their own; admins see all. A lead replies once (up to 2,000 characters) to an open `uncovered` escalation; the learner sees the reply in the coach panel and is emailed. A lead closes an open or answered escalation with an optional note that the learner never sees; a conflict can only be closed. Escalations stay answerable while the coach is switched off.
+
+### Checkpoints (V2, built)
+
+- Video lessons only, at most 30 per version, each with a time, a question (up to 500 characters) and an expected answer (up to 1,000). A lead drafts them with AI from the ready transcript (a `draft_checkpoints` job; 20 drafts per person per UTC day, counted apart from quiz drafts; long material is cut and the lead told as for quizzes; a fingerprint stops a draft whose transcript changed), or writes them by hand. Leads add, edit, delete and approve checkpoints on a draft or the published version, not on one in review or archived. Any edit takes the approval away and keeps the answers already given. An AI draft replaces only unapproved checkpoints the AI wrote, never approved ones or ones a lead wrote or edited. A new draft copies them unapproved, without answers.
+- Lead management does not depend on `AI_COACH_ENABLED` (drafting needs `AI_ENABLED=true`). Learners see approved checkpoints of the published version only while the coach is shown to them, never the expected answer, and only their own answers.
+- An answer (1 to 1,000 characters) uses one coach request. A person has at most one pending answer per checkpoint. The model assesses it against the expected answer and the transcript up to the checkpoint time (the last 12,000 characters). Feedback on a partial or incorrect answer gives a hint, not the expected answer.
+- When the AI is busy or the budget is used up, the answer waits as `pending` and an `assess_checkpoint` job assesses it later (every 6 hours while the budget stays used up). It fails, and the request is given back, when the AI is switched off, the service is still busy after 3 runs, or the learner can no longer open the checkpoint. An answer the AI was paid for but that could not be used fails at once and keeps its request. A failed answer says so in words and the learner answers again.
 
 ### System instructions (starting point)
 
@@ -330,14 +357,16 @@ When assessing, judge meaning, not exact wording. Be brief and encouraging.
 
 ### Limits and records
 
-- Default 50 coach requests per user per day; questions up to 1,000 characters.
+- `AI_DAILY_USER_LIMIT` coach requests per person per UTC day (default 50, from 1 to 10,000), counted in MySQL (`coach_requests`) and shared by questions and checkpoint answers. Decided (developer decision, 11 December 2026): 50 a day is enough, and there is no per-minute coach limit. A request is given back only when nothing was billed (a budget stop, a reached OpenAI quota, a lost connection, a timeout, a rate limit or a server error); an answer the AI was paid for but that could not be used keeps its request. Questions up to 1,000 characters. A person may start at most 20 AI quiz drafts per UTC day (`AI_DRAFTS_PER_DAY`, a constant, admins included), and separately 20 AI checkpoint drafts.
 - Never send names, emails or user IDs to the model.
-- Log task, model, token counts, latency and outcome. Admins see monthly use and an estimated cost against a budget.
-- If the API fails or the budget is reached, videos and documents keep working. Mark the quiz as pending, not failed.
+- Log task, model, token counts, estimated cost, latency and outcome, one `ai_usage` row per call, with no person in it. The cost is estimated from `AI_PRICE_INPUT_PER_MTOK` and `AI_PRICE_OUTPUT_PER_MTOK` (US dollars per million tokens; defaults 0.10 and 0.50, the `gpt-6-luna` standard prices; at most 1,000 each). One price pair is used for every model, and cached input is counted at the full input price (accepted by the developer, 11 December 2026).
+- Budget: with `AI_MONTHLY_BUDGET_USD` set (at least 0.01), the provider module sends nothing more once the estimated spend of the UTC month reaches it. AI drafts are refused up front with the reason, without using one of the day's drafts (a queued draft fails with it); the coach says it is unavailable; checkpoint answers wait as pending. Every active admin gets one email at 80% and one at 100% each month (only the 100% email when both are crossed at once); raising the budget after an alert has gone out does not send that month's alert again. The check comes before each call and is not atomic, so calls at the very edge can go slightly over; the OpenAI project's spend limit stays the hard stop.
+- Admins see the AI usage screen: this month and the 6 before it by task, with calls, failures, tokens and estimated cost, the budget and the share used. No person appears on it. The estimate is not OpenAI's bill.
+- If the API fails or the budget is reached, videos and documents keep working. For checkpoint assessment (V2), mark the answer as pending, not failed. An AI quiz draft (V1) stays pending while the worker may still retry it, then is marked failed with the reason in words, and the lead writes the questions by hand. A pending draft is stopped when its version is submitted for review.
 
 ### Evaluation before release
 
-Prepare 20 covered and 5 uncovered questions for the pilot team. Proposed pass mark: at least 18 covered answers correct with a valid source, and all 5 uncovered questions declined. The team lead scores them. Repeat after any model or prompt change.
+Prepare 20 covered and 5 uncovered questions for the pilot team. Proposed pass mark: at least 18 covered answers correct with a valid source, and all 5 uncovered questions declined. The team lead scores them. Repeat after any model or prompt change. The evaluation is not automated: `README.md` describes how to run it with `AI_COACH_ENABLED=leads`, and the coach stays at `leads` until the team lead has passed it.
 
 ## 10. Data model
 
@@ -351,26 +380,32 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 | `teams` | name (unique), description, colour | V1 |
 | `team_members` | team\_id, user\_id, is\_lead (unique pair) | V1 |
 | `courses` | team\_id, title, description, status | V1 |
-| `lessons` | course\_id, position, is\_required, published\_version\_id | V1 |
+| `lessons` | course\_id, kind (video or sop, fixed once the lesson has content), position, is\_required, published\_version\_id | V1 |
 | `lesson_versions` | lesson\_id, version\_no, title, summary, status, published\_by, published\_at | V1 |
 | `videos` | lesson\_version\_id, mux\_upload\_id, mux\_asset\_id, mux\_playback\_id, mux\_track\_id, status, duration\_seconds, transcript\_checked\_at | V1 |
-| `transcript_segments` | video\_id, start\_ms, end\_ms, text | V1 |
-| `materials` | lesson\_version\_id or course\_id, type (sop, screenshot), stored\_name, original\_name, mime, size, caption, position, status, ai\_description, description\_approved\_at | V1 |
+| `transcript_segments` | video\_id, start\_ms, end\_ms, text (full-text index) | V1 |
+| `materials` | lesson\_version\_id (`course_id` exists from an earlier design and is unused), type (sop, screenshot), stored\_name, original\_name, mime, size, caption, description (a screenshot's description for the coach, written by a lead, up to 2,000 characters), position, status (`ai_description` and `description_approved_at` exist from an earlier design and are unused) | V1 |
 | `material_chunks` | material\_id, position, heading\_or\_page, text (full-text index) | V1 |
 | `bundles`, `bundle_courses` | name, team\_id (empty for a company-wide bundle); bundle\_id, course\_id | V1 |
 | `assignments` | user\_id, course\_id, due\_date, by\_admin, assigned\_by, revoked\_at (direct assignments) | V1 |
 | `video_progress` | user\_id, mux\_asset\_id, watched\_ranges (JSON), last\_position, percent, reported\_at | V1 |
 | `material_reads` | user\_id, stored\_name, read\_at | V1 |
-| `lesson_progress` | user\_id, lesson\_id, lesson\_version\_id, quiz\_score (V2), completed\_at | V1 |
+| `lesson_progress` | user\_id, lesson\_id, lesson\_version\_id, completed\_at (the quiz score is read from `quiz_attempts`) | V1 |
+| `quizzes` | lesson\_version\_id (one per version), status (draft, approved), draft\_status (none, pending, ready, failed), draft\_error, approved\_by, approved\_at | V1 |
+| `quiz_questions` | lesson\_version\_id, position, question, options (JSON, 4 texts), correct\_index, explanation, source\_ref, ai\_drafted | V1 |
+| `quiz_attempts` | user\_id, lesson\_version\_id, score\_percent, passed, answers (JSON), created\_at | V1 |
 | `jobs` | type, payload, status, attempts, run\_after, locked\_at, locked\_by, last\_error | V1 |
 | `webhook_events` | provider, event\_id (unique), received\_at | V1 |
 | `review_notes` | lesson\_version\_id (unique), comment, created\_by, created\_at | V1 |
 | `audit_log` | actor\_id, action, target\_type, target\_id, details | V1 |
-| `questions` | lesson\_version\_id, video\_seconds, text, expected\_answer, source\_ids, status, approved\_by | V2 |
-| `question_attempts` | question\_id, user\_id, answer, verdict, feedback | V2 |
-| `coach_messages` | user\_id, lesson\_version\_id, role, content, source\_ids | V2 |
-| `escalations` | user\_id, lesson\_version\_id, question, reply, status, type (uncovered, conflict) | V2 |
-| `ai_usage` | user\_id, task, model, input\_tokens, output\_tokens, latency\_ms, status | V2 |
+| `checkpoints` | lesson\_version\_id, video\_seconds, question, expected\_answer, source\_refs (place labels such as "Video 1:05"), ai\_drafted, status (draft, approved), approved\_by, approved\_at | V2 |
+| `checkpoint_drafts` | lesson\_version\_id (one per version), status (none, pending, ready, failed), error, notice | V2 |
+| `checkpoint_answers` | checkpoint\_id, user\_id, answer, status (pending, assessed, failed), pending\_key (one pending answer per person and checkpoint), verdict, feedback, sources, error, assessed\_at | V2 |
+| `coach_messages` | user\_id, lesson\_id, lesson\_version\_id, role (learner, coach), question\_id, content, covered, conflict, sources (label and link of each cited source) | V2 |
+| `escalations` | user\_id, lesson\_id, lesson\_version\_id, message\_id, type (uncovered, conflict; one of each per answer), question, answer, status (open, answered, closed), reply, replied\_by, replied\_at, note, closed\_by, closed\_at | V2 |
+| `coach_requests` | user\_id, day (UTC), used | V2 |
+| `ai_usage` | task, model, tokens\_in, tokens\_out, cost\_usd (estimated), latency\_ms, outcome (no person) | V1 |
+| `ai_budget_alerts` | month, level (80 or 100), so each budget email goes once a month | V1 |
 | `notifications`, `feedback` | recipient or author, lesson, type, status | V3 |
 | user\_bundles | user\_id, bundle\_id, due\_date, by\_admin, assigned\_by, revoked\_at | V1 |
 | app\_locks | name (rows that are only locked, so that some changes take turns) | V1 |
@@ -378,8 +413,10 @@ Create these InnoDB tables through numbered SQL migrations, with foreign keys, `
 
 - Completion belongs to a lesson version. Publishing a new version does not remove an earlier completion in V1; the lesson counts as complete if any version was completed.
 - A new version may reuse the previous version's video and files. Delete a file or Mux asset only when no version or course refers to it.
+- A new draft copies the quiz and its questions, unapproved. A quiz and its attempts are deleted with their version (only drafts and archived versions can be deleted); completions stay. A person's attempts on every lesson of a course are also deleted 3 months after they fully completed it (section 15); completions stay.
+- A new draft copies the screenshot descriptions, and the checkpoints unapproved without their answers. Checkpoints and their answers are deleted with their version. Coach messages and escalations keep their lesson when the version they came from is deleted.
 
-A learner can open a course when they are a member of its team, when it is assigned directly or when it belongs to a bundle they hold. If due dates differ, the earliest applies. Leads may correct transcripts, and approve AI descriptions and questions, on a published version without creating a new one.
+A learner can open a course when they are a member of its team, when it is assigned directly or when it belongs to a bundle they hold. If due dates differ, the earliest applies. Leads may correct transcripts and screenshot descriptions, and change and approve checkpoints (V2), on a published version without creating a new one. Quiz questions are changed only on a draft.
 
 ## 11. API endpoints and scheduled jobs
 
@@ -393,12 +430,16 @@ All endpoints return JSON, validate input, and check session, role and ownership
 | `/api/courses`, `/api/lessons` | read; create, edit, reorder | By permission |
 | `/api/lessons/:id/versions` | draft, submit, publish, archive | Lead, admin |
 | `/api/videos` | create upload, status, delete, edit transcript | Lead, admin |
-| `/api/materials` | upload, download, caption, approve, delete | Download by permission; changes by lead, admin |
+| `/api/materials` | upload, download, caption, screenshot description (`PUT /:id/description`: screenshots only, up to 2,000 characters, on a draft, in review or published version; 409 on an archived one; a correction on the published version also reaches newer copies that still hold the old text), delete | Download by permission; changes by lead, admin |
 | `/api/lessons/:id/playback` | signed playback tokens | By permission |
-| `/api/learn` | courses, course, lesson, transcript, playback, download | Signed in, content the person may open |
-| `/api/progress` | save watched ranges, mark SOP read, reports, CSV | By permission |
+| `/api/learn` | courses, course, lesson, transcript, playback, SOP view (reader only), screenshot download, lesson quiz (`GET /lessons/:id/quiz`, questions without answers) and quiz attempts (`POST /lessons/:id/quiz/attempts`: 409 `locked` until the watch or read condition holds, 409 `changed` for answers to an older quiz or when a new version of the lesson was published during the attempt), and, only while the coach is shown to the person (404 otherwise), checkpoints (`GET /lessons/:id/checkpoints`: approved ones of the published version, without expected answers, with the person's own answers; `POST /checkpoints/:id/answers`: 409 while an answer to it is pending, 429 when the day's coach requests are used); there is no course-level SOP upload | Signed in, content the person may open |
+| `/api/versions/:id/checkpoints` (V2) | read; add, change, delete (`/:checkpointId`), approve (`/:checkpointId/approve`); draft with AI (`POST .../draft`: 202 and a queued job; 409 while one runs, over the daily limit or 30 checkpoints, or on a version in review or archived; 422 for an SOP lesson or without a ready transcript; 503 when AI is off or the budget is used up) | Lead, admin (as for managing the lesson); not tied to `AI_COACH_ENABLED` |
+| `/api/versions/:id/quiz` | read (answers included, the pass mark, and why an AI draft cannot start now: AI off or no usable text), replace the questions (`PUT`), approve, draft with AI (`POST .../draft`: 202 and a queued job; 409 while one runs, on a version that is not a draft or over the daily limit; 422 when the material has no usable text; 503 when AI is off) | Lead, admin (as for managing the lesson) |
+| `/api/progress` | save watched ranges, mark SOP read, reports, CSV. Reports carry quiz results per person and course; the CSV adds the columns "Quizzes passed", "Quizzes required" and "Average quiz score" after "Due date". Required quizzes are those of required lessons whose published version has an approved quiz, leaving out lessons completed before they had one; the average is of the best scores of those tried, rounded down, and empty when none was tried. Optional lessons' quizzes appear only in the person detail | By permission |
 | `/api/assignments`, `/api/bundles` | manage | Admin; leads for their teams |
-| `/api/coach` (V2) | questions, ask, answer checkpoint, escalate, reply | By permission |
+| `/api/coach` (V2) | `GET /lessons/:id` (the person's own history, requests left today), `POST /lessons/:id/ask`, `POST /messages/:id/escalate` (201; 409 when covered or already sent). Ask: 400 for a bad question, 429 when the day's requests are used, 503 when the budget is used up or the AI is unavailable. Every route answers 404 while the coach is off for the person | Signed in, lesson the person may open |
+| `/api/escalations` (V2) | list (`?status=` open, answered or closed; `?count=1` gives the open count only), `POST /:id/reply` (open `uncovered` only; 409 otherwise), `POST /:id/close` (optional note; 409 when already closed) | Lead (their teams' courses, not their own; others 404), admin; learners 403 |
+| `/api/admin/ai-usage` | AI usage by month and task, estimated cost, budget | Admin; others 403 |
 | `/api/webhooks/mux` | receive events | Signature check, no session |
 | `/api/health` | app and database status, no sensitive detail | Public |
 
@@ -410,13 +451,17 @@ One script, `scripts/worker.js`, runs every minute (confirm hPanel allows this; 
 
 | Job | Purpose | Phase |
 | --- | --- | --- |
-| `send_email` | Invites and password resets | V1 |
+| `send_email` | Invites and password resets; review, team without a lead, AI budget, escalation and escalation reply emails | V1 |
 | `fetch_transcript` | Download and store captions | V1 |
 | `extract_document` | Extract SOP text | V1 |
 | `reconcile_videos` | Repair missed Mux events | V1 |
-| `cleanup` | Expired tokens and sessions, unused files | V1 |
-| `describe_screenshot`, `draft_questions` | AI preparation | V2 |
+| `cleanup` | Expired tokens and sessions, unused files; the 12-month purge of coach data: coach chat, handled escalations, daily coach request counts and finished checkpoint answers; a person's quiz attempts on a course 3 months after they fully completed it (section 15; `ai_usage` and `audit_log` are not purged); checkpoint answers left pending over a day with no job to assess them fail and give their request back | V1 |
+| `draft_questions` | AI draft of a lesson quiz | V1 |
+| `draft_checkpoints` | AI draft of a video lesson's checkpoints | V2 |
+| `assess_checkpoint` | Assess a checkpoint answer that waited as pending | V2 |
 | `send_reminders` | Due-date email | V3 |
+
+There is no `describe_screenshot` job: leads write screenshot descriptions, and no image is sent to the model.
 
 Invite and reset links contain secrets: keep them out of logs and clear job payloads after sending.
 
@@ -439,7 +484,7 @@ Training material is confidential, so access is denied unless a rule allows it.
 - HTTPS only. Session cookies are HttpOnly, Secure and SameSite=Lax, stored in MySQL, with an 8-hour idle expiry. Renew the session ID at login.
 - Hash passwords with bcrypt (cost 12 or higher; respect its 72-byte input limit). Store invite and reset tokens only as hashes.
 - Protect state-changing requests against CSRF. Set security headers and a content security policy that allows Mux.
-- Rate-limit login, reset, invite and coach routes, with counters in MySQL.
+- Rate-limit login, reset, invite and coach routes, with counters in MySQL (for the coach and checkpoint answers, the daily request count in `coach_requests`; there is no per-minute coach limit, developer decision of 11 December 2026).
 - Check uploaded file content as well as extension, rename files randomly, and block path traversal. Serve them only through an authenticated route with `nosniff`; do not render uploads as HTML.
 - Escape all user, document and AI text when displaying it.
 - Keep Mux, OpenAI, SMTP and database secrets on the server. Never log secrets or tokens.
@@ -448,10 +493,10 @@ Training material is confidential, so access is denied unless a rule allows it.
 
 ### Privacy
 
-- Before launch, the company must approve sending training material to Mux and OpenAI.
+- Before launch, the company must approve sending training material to Mux. Sending training text to OpenAI for AI quiz drafting was approved by the company on 9 December 2026; drafting is off by default (`AI_ENABLED=false`) until `AI_ENABLED=true` is set, and while it is off leads write quizzes by hand. The coach and checkpoints send the lesson's published text and the learner's own question, recent coach history or checkpoint answer, with no names, emails or IDs; sending this learner text to OpenAI was approved by the developer on 11 December 2026. Screenshot images are never sent; the coach uses the caption and the lead's description.
 - No customer data or personal data in videos, SOPs or screenshots. Remind uploaders at each upload.
 - By default OpenAI [does not train on API data](https://developers.openai.com/api/docs/guides/your-data); abuse-monitoring logs may be kept for up to 30 days. `store: false` does not remove those logs.
-- Leads can see learners' progress, quiz results and escalated questions. The app shows learners no notice of this (developer decision, 8 December 2026). Coach chat history is visible only to its author.
+- Leads can see learners' progress, quiz results and escalated questions (with the learner's name and email). The app shows learners no notice of this (developer decision, 8 December 2026), except that the coach says the lead will see their name and email before a question is sent on. Coach chat history and checkpoint answers are visible only to their author.
 
 ### Quality targets (proposed)
 
@@ -480,12 +525,13 @@ UPLOAD_DIR=          # absolute, non-public, outside the build folder
 MUX_TOKEN_ID=        MUX_TOKEN_SECRET=    MUX_WEBHOOK_SECRET=
 MUX_SIGNING_KEY_ID=  MUX_SIGNING_PRIVATE_KEY=   MUX_TEST_ASSETS=
 WATCH_THRESHOLD_PERCENT=90
-AI_ENABLED=false
+AI_ENABLED=false     AI_COACH_ENABLED=false
 OPENAI_API_KEY=      OPENAI_MODEL=gpt-6-luna    OPENAI_MODEL_AUTHORING=
 AI_DAILY_USER_LIMIT=50    AI_MONTHLY_BUDGET_USD=
+AI_PRICE_INPUT_PER_MTOK=0.10    AI_PRICE_OUTPUT_PER_MTOK=0.50
 ```
 
-OpenAI values are required only when `AI_ENABLED=true`.
+OpenAI values are required only when `AI_ENABLED=true`. `AI_COACH_ENABLED` is `false` (the default: the coach and learner checkpoints are hidden), `leads` (team leads and admins only, for the evaluation in section 9) or `true` (everyone who can open the lesson); it has no effect unless `AI_ENABLED=true`. `AI_DAILY_USER_LIMIT` is a whole number from 1 to 10,000. `AI_MONTHLY_BUDGET_USD` is empty (no budget) or at least 0.01. The two prices are US dollars per million tokens, at most 1,000 each, used for the cost estimate and the budget (section 9). The app refuses to start with any other value.
 
 ### First deployment
 
@@ -500,8 +546,8 @@ OpenAI values are required only when `AI_ENABLED=true`.
 
 ### Operations
 
-- Admin status page: failed jobs, last worker run, stuck videos, disk use, stored video count and AI spend.
-- Alert the admin by email after repeated job failures or at 80% of the AI budget.
+- Admin status page: failed jobs, last worker run, stuck videos, disk use, stored video count and AI spend. AI spend is on the AI usage screen (built); the rest is M5.
+- Alert the admin by email after repeated job failures or at 80% of the AI budget. The budget emails at 80% and 100% are built; the job failure email is M5.
 - Provide a `README.md` covering local setup, tests, deployment, key rotation, backup and restore.
 
 ## 14. Build plan and definition of done
@@ -515,8 +561,8 @@ Build in this order, and deploy a minimal app to Hostinger in the first mileston
 | M3 Content | Courses, lessons, Mux upload and playback, documents, publishing | FR-CRS, FR-VID, FR-DOC, FR-PUB-01, FR-PUB-02 | Lead publishes a lesson; unauthorised playback refused |
 | M4 Learning | Assignments, bundles, learning page, progress, analytics | FR-ADM-02, FR-ASN, FR-LRN, FR-PRG | New hire completes an assigned course |
 | M5 V1 release | Security checks, load test, restore test, pilot | Section 12, FR-ADM-03 | Pilot accepted |
-| M6 Coach preparation | AI adapter, descriptions, question approval | FR-AI-01, FR-AI-02 | Lead approves a lesson knowledge base |
-| M7 Coach release | Checkpoints, questions, escalation, limits, quiz completion | FR-AI-03 to FR-AI-06, FR-PRG-02 | Evaluation in section 9 passes |
+| M6 Coach preparation | Descriptions, checkpoint question approval (the AI adapter was built with the lesson quizzes) | FR-AI-01 | Lead approves a lesson knowledge base |
+| M7 Coach release | Checkpoints, questions, escalation, limits | FR-AI-03 to FR-AI-06 | Evaluation in section 9 passes |
 | M8 Improvements | Agreed V3 items | FR-NOT, FR-SRCH, FR-REP, FR-FBK, FR-PUB-03 | Each acceptance criterion passes |
 
 ### Definition of done (every milestone)
@@ -528,7 +574,7 @@ Build in this order, and deploy a minimal app to Hostinger in the first mileston
 - [ ] Migrations, `.env.example`, `README.md` and `CLAUDE.md` are updated.
 - [ ] The developer has reviewed it and checked it in the deployed app.
 
-When enabling the quiz condition, do not reopen lessons already completed in V1.
+When enabling the quiz condition, do not reopen lessons already completed in V1. Lesson quizzes (FR-AI-02 and the quiz condition of FR-PRG-02, FR-PUB-02) were built after M4, ahead of M6 (plan `docs/plans/2026-12-09-lesson-quizzes.md`). The M6 and M7 deliverables (screenshot descriptions, the knowledge base, checkpoints and their approval, the coach, escalation and limits), the AI budget and AI usage screen (the AI spend part of FR-ADM-03) and quiz results in reports were built on 10 December 2026, ahead of M5, by developer decision (plan `docs/plans/2026-12-10-coach-checkpoints-analytics.md`). M7's exit check, the evaluation in section 9, has not been done, so the coach stays at `AI_COACH_ENABLED=leads` at most.
 
 ## 15. Open decisions, costs, risks and references
 
@@ -542,10 +588,22 @@ The build can start now using the defaults below; confirm them with the project 
 | Company Google or Microsoft sign-in? | Email and password; single sign-on can be added later | M2 |
 | Restrict invites to a company email domain? | Optional `ALLOWED_EMAIL_DOMAINS` setting, empty by default | M2 |
 | Must a second person review lessons? | No, a team lead may review and publish their own | M3 |
-| Completion and quiz thresholds | 90% watched, 80% quiz, editable in configuration | M4, M7 |
+| Completion and quiz thresholds | 90% watched (configuration), 80% quiz (one constant in code, `QUIZ_PASS_PERCENT`) | M4, quizzes |
+| Quiz feedback and retries | Decided (developer decision, 10 December 2026): a wrong answer shows the explanation only, never the right option, and retries are free | Decided |
+| Versions in review before quizzes existed | Decided (developer decision, 10 December 2026): such a version returns to draft to get a quiz before it can be published (FR-PUB-02) | Decided |
+| AI draft retries and long material | Decided: the retry policy stays as built (45-second attempts, one retry, under 100 seconds a call; the worker runs a quiz or checkpoint draft up to 3 times while the service is busy; a reached quota is not retried; up to 6 calls per draft), with the monthly budget as the spending cap (developer decision, 11 December 2026). Material over 240,000 characters is cut and the lead is told why, how much was used and where it was cut (developer decision, 10 December 2026) | Decided |
+| The "material was cut" notice on a new draft | Decided (confirmed by the developer, 11 December 2026): a new draft version copies it with the quiz; it is cleared when the next AI draft starts | Decided |
 | Spoken language of videos | English | M3 |
 | Pilot team, domain name, app name | Pre-Setup; domain to be confirmed; Internal Training Hub | M1, M5 |
-| How long to keep chat, attempts and logs | 12 months | M6 |
+| How long to keep coach data | 12 months, for coach data only. The daily `cleanup` job deletes coach messages older than 12 months, escalations closed or answered more than 12 months ago (open ones stay), `coach_requests` days older than 12 months and checkpoint answers older than 12 months that are not pending | Before learners get the coach (`AI_COACH_ENABLED=true`) |
+| Retention for quiz attempts | Decided (developer decision, 11 December 2026): the daily `cleanup` job deletes a person's quiz attempts on every lesson of a course 3 months (UTC) after they fully completed it, that is when every required published lesson has a stored completion, counted from the latest of those. A course that is not complete now (never finished, or a required lesson added since) keeps them, and so does a course with no required lesson. The clock starts at the latest stored completion among the required lessons, so a course that becomes complete later (its last unfinished required lesson archived, unpublished or made optional) can be purged at the next run if that completion is over 3 months old. A required lesson with nothing to watch, read or quiz shows as complete but is never stored, so its course is never purged. Completions stay, so the course stays complete; reports then show those quizzes as "Completed earlier", out of "Quizzes required" and the average | Decided |
+| Retention for `ai_usage` and `audit_log` | Open: nothing deletes them yet. Developer to decide how long each is kept | Before go-live (M5) |
+| Learners' own text sent to OpenAI | Decided (developer decision, 11 December 2026): approved. The coach sends the learner's question, recent coach history and checkpoint answers (no names, emails or IDs) | Decided |
+| Coach evaluation pass mark | Proposed, until the developer confirms it: at least 18 of 20 covered questions correct with a valid source, and all 5 uncovered declined (section 9); the team lead scores it | Before `AI_COACH_ENABLED=true` |
+| Coach request limit | Decided (developer decision, 11 December 2026): `AI_DAILY_USER_LIMIT` (50) requests a person per UTC day is enough; there is no per-minute coach limit | Decided |
+| What counts as a conflict | Decided (confirmed by the developer, 11 December 2026): two kinds of source in one lesson disagree, for example a screenshot description and the SOP or transcript | Decided |
+| AI prices per model | Decided (developer decision, 11 December 2026): one price pair for every model, and cached input counted at the full price; a dearer `OPENAI_MODEL_AUTHORING` would be underestimated | Decided |
+| Checkpoint score | Decided (developer decision, 11 December 2026): checkpoints are not part of any score; no checkpoint score is worked out or reported. The learner sees the best verdict per checkpoint, and checkpoints do not count toward completion | Decided |
 
 ### Running costs (list prices, 26 November 2026)
 

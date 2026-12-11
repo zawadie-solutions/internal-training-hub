@@ -13,7 +13,7 @@ import { formatClock } from './format.js';
 const MuxUploader = lazy(() => import('@mux/mux-uploader-react'));
 
 const GIVE_UP_AFTER_MS = 30 * 60 * 1000;
-const NOT_SET_UP = 'Video is not set up on this server. SOPs and screenshots still work. Ask whoever runs the server to add the Mux settings.';
+const NOT_SET_UP = 'Video is not set up on this server. SOP lessons and screenshots still work. Ask whoever runs the server to add the Mux settings.';
 
 const PHASE_WORDS = { Uploading: 'Uploading', Processing: 'Processing', Ready: 'Ready', Failed: 'Failed' };
 

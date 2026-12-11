@@ -7,7 +7,7 @@ const marks = (items) => items.map(() => '?').join(',');
 const plusDays = (on, days) => new Date(Date.parse(on) + days * 86400000).toISOString().slice(0, 10);
 
 /** "Started" means they did something, not that a lesson is empty. */
-const hasStarted = (lessons) => [...lessons.values()].some((s) => s.recorded || s.videoPercent > 0 || s.sopsRead > 0);
+const hasStarted = (lessons) => [...lessons.values()].some((s) => s.recorded || s.videoPercent > 0 || s.sopsRead > 0 || s.quizAttempts > 0);
 
 /** One word for where a person stands on a course. */
 export function statusOf({ progress, lessons }, dueDate, on = today()) {
@@ -32,7 +32,7 @@ const byUrgency = (a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.stat
 /**
  * Where to carry on: in the course used last that still has a lesson to do. The lesson used last there if it is
  * unfinished; otherwise the next unfinished one after it, or the first when none follows. `next` says the lesson offered
- * has not been touched yet. A course SOP belongs to every lesson, so reading one counts for the first unfinished lesson.
+ * has not been touched yet.
  */
 function resumeFrom(courses, content, states, facts) {
   let best = null;
@@ -43,8 +43,8 @@ function resumeFrom(courses, content, states, facts) {
     const unfinished = (l) => done.get(l.id)?.completed === false;
     const first = lessons.find(unfinished);
     if (!first) continue;
-    const timesFor = (lesson) => [facts.watched.get(lesson.assetId)?.at,
-      ...sops.filter((s) => s.versionId === lesson.versionId || (s.versionId === null && lesson === first)).map((s) => facts.read.get(s.storedName))]
+    const timesFor = (lesson) => [facts.watched.get(lesson.assetId)?.at, facts.quiz.get(lesson.versionId)?.at,
+      ...sops.filter((s) => s.versionId === lesson.versionId).map((s) => facts.read.get(s.storedName))]
       .filter(Boolean);
     let used = null;
     lessons.forEach((lesson, index) => {
@@ -98,6 +98,32 @@ const summarise = (rows) => {
   };
 };
 
+/** What one lesson's quiz shows in a report: passed, failed (tried, below the pass mark), not tried, or not needed (shown as "Completed earlier"). */
+function quizResult(state) {
+  if (state.quizPassed) return 'passed';
+  // A lesson completed without its quiz (before it had one) is never asked for it (FR-PRG-02).
+  if (state.completed) return 'not_needed';
+  return state.quizAttempts ? 'failed' : 'not_tried';
+}
+
+/**
+ * Quiz results on one course (C7), from the same lesson states as the progress: the required lessons' quizzes passed
+ * out of those asked for, the average of the best scores of those tried (rounded down, null if none), and every
+ * lesson with a quiz, optional ones included.
+ */
+function quizResults(lessons) {
+  const quizzed = [...lessons.entries()].filter(([, s]) => s.hasQuiz)
+    .map(([id, s]) => ({ id, title: s.title, required: s.isRequired, best: s.quizBest, attempts: s.quizAttempts, result: quizResult(s) }));
+  const asked = quizzed.filter((l) => l.required && l.result !== 'not_needed');
+  const tried = asked.filter((l) => l.best !== null);
+  return {
+    passed: asked.filter((l) => l.result === 'passed').length,
+    required: asked.length,
+    average: tried.length ? Math.floor(tried.reduce((sum, l) => sum + l.best, 0) / tried.length) : null,
+    lessons: quizzed,
+  };
+}
+
 const groupBy = (rows, key) => {
   const groups = new Map();
   for (const row of rows) {
@@ -128,7 +154,7 @@ async function enrolments(db, user, threshold) {
     return {
       userId, name: person.name || person.email, email: person.email, invited: person.status === 'invited',
       courseId, courseTitle: course.title, teamId: course.teamId, teamName: course.teamName,
-      progress: result.progress, dueDate, status: statusOf(result, dueDate, on),
+      progress: result.progress, dueDate, status: statusOf(result, dueDate, on), quiz: quizResults(result.lessons),
     };
   }).filter((row) => row.status !== 'optional');
 }
@@ -170,7 +196,8 @@ export async function report(db, user, filters, threshold) {
   const rows = matching(all, filters);
   const people = groupBy(rows, 'userId').map(([id, list]) => ({
     id, name: list[0].name, email: list[0].email, invited: list[0].invited, ...summarise(list),
-    courses: list.map((r) => ({ id: r.courseId, title: r.courseTitle, teamName: r.teamName, progress: r.progress, dueDate: r.dueDate, status: r.status }))
+    courses: list.map((r) => ({ id: r.courseId, title: r.courseTitle, teamName: r.teamName, progress: r.progress, dueDate: r.dueDate, status: r.status,
+      quiz: r.quiz }))
       .sort(byUrgency),
   })).sort((a, b) => b.overdue - a.overdue || a.name.localeCompare(b.name));
   const courses = groupBy(rows, 'courseId')
@@ -203,9 +230,11 @@ export async function reportCsv(db, user, filters, threshold) {
   const rows = matching(await enrolments(db, user, threshold), filters)
     .sort((a, b) => a.name.localeCompare(b.name) || a.courseTitle.localeCompare(b.courseTitle));
   const lines = [
-    ['Name', 'Email', 'Account', 'Course', 'Team', 'Required lessons completed', 'Required lessons', 'Status', 'Due date'],
+    ['Name', 'Email', 'Account', 'Course', 'Team', 'Required lessons completed', 'Required lessons', 'Status', 'Due date',
+      'Quizzes passed', 'Quizzes required', 'Average quiz score'],
     ...rows.map((r) => [r.name, r.email, r.invited ? 'Invited' : 'Active', r.courseTitle, r.teamName,
-      r.progress.completed, r.progress.total, STATUS_WORDS[r.status], r.dueDate ?? '']),
+      r.progress.completed, r.progress.total, STATUS_WORDS[r.status], r.dueDate ?? '',
+      r.quiz.passed, r.quiz.required, r.quiz.average ?? '']),
   ];
   // The byte order mark lets Excel read the file as UTF-8.
   return `\uFEFF${lines.map((line) => line.map(cell).join(',')).join('\r\n')}\r\n`;

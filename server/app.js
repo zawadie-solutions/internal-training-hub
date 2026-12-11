@@ -3,9 +3,12 @@ import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import { loadSession, verifyCsrf, verifyOrigin } from './middleware/auth.js';
+import { adminRouter } from './routes/admin.js';
 import { assignmentsRouter } from './routes/assignments.js';
 import { authRouter } from './routes/auth.js';
 import { bundlesRouter } from './routes/bundles.js';
+import { checkpointsRouter, learnCheckpointsRouter } from './routes/checkpoints.js';
+import { coachRouter, escalationsRouter } from './routes/coach.js';
 import { coursesRouter } from './routes/courses.js';
 import { healthRouter } from './routes/health.js';
 import { learnRouter } from './routes/learn.js';
@@ -13,6 +16,7 @@ import { lessonsRouter } from './routes/lessons.js';
 import { materialsRouter } from './routes/materials.js';
 import { playbackRouter } from './routes/playback.js';
 import { progressRouter } from './routes/progress.js';
+import { quizzesRouter } from './routes/quizzes.js';
 import { teamsRouter } from './routes/teams.js';
 import { usersRouter } from './routes/users.js';
 import { versionsRouter } from './routes/versions.js';
@@ -33,7 +37,7 @@ export function errorHandler(err, _req, res, next) {
   });
 }
 
-export function createApp({ db, config, storage, clientDir, video }) {
+export function createApp({ db, config, storage, clientDir, video, ai }) {
   const app = express();
   app.set('trust proxy', 1);
 
@@ -88,10 +92,16 @@ export function createApp({ db, config, storage, clientDir, video }) {
   app.use('/api/lessons', lessonsRouter({ db }));
   app.use('/api/videos', videosRouter({ db, config, video }));
   app.use('/api/materials', materialsRouter({ db, config }));
+  app.use('/api/versions', quizzesRouter({ db, ai }));
+  app.use('/api/versions', checkpointsRouter({ db, ai }));
+  app.use('/api/learn', learnCheckpointsRouter({ db, config, ai })); // before learnRouter, which signs every path in
   app.use('/api/learn', learnRouter({ db, config, video }));
   app.use('/api/progress', progressRouter({ db, config }));
   app.use('/api/assignments', assignmentsRouter({ db }));
   app.use('/api/bundles', bundlesRouter({ db }));
+  app.use('/api/admin', adminRouter({ db, config }));
+  app.use('/api/coach', coachRouter({ db, config, ai }));
+  app.use('/api/escalations', escalationsRouter({ db }));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   if (existsSync(path.join(clientDir, 'index.html'))) {

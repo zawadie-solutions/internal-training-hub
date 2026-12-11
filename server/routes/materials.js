@@ -13,6 +13,7 @@ import { lockDraftVersion } from '../services/versionLock.js';
 import { toId } from '../validate.js';
 
 const TYPES = Object.keys(ALLOWED);
+const DESCRIPTION_MAX = 2000;
 const bad = (res, error) => res.status(400).json({ error });
 const needsDraft = (res) => res.status(409).json({ error: 'Only a draft can be changed. Start a new draft first.' });
 
@@ -40,20 +41,14 @@ export function materialsRouter({ db, config }) {
     column: 'lesson_version_id', id: req.access.versionId, types: TYPES, audit: { versionId: req.access.versionId },
     lock: (tx) => lockDraftVersion(tx, req.access.versionId),
   });
-  const courseOwner = (req) => ({
-    column: 'course_id', id: req.access.courseId, types: ['sop'], audit: { courseId: req.access.courseId },
-    lock: (tx) => tx.query('SELECT id FROM courses WHERE id = ? FOR UPDATE', [req.access.courseId]),
-  });
 
   const storeUpload = (ownerOf) => async (req, res) => {
     const owner = ownerOf(req);
     const tmpPath = req.file?.path;
     const discard = () => (tmpPath ? unlink(tmpPath).catch(() => {}) : undefined);
     try {
-      // A course takes SOPs only, so the field may be left out there.
-      const type = req.body?.type ?? (owner.types.length === 1 ? owner.types[0] : undefined);
+      const type = req.body?.type;
       if (!TYPES.includes(type)) return bad(res, 'Choose SOP or screenshot.');
-      if (!owner.types.includes(type)) return bad(res, 'Only SOP documents can be added to a course.');
       if (!req.file) return bad(res, 'Choose a file.');
       if (req.file.size > LIMITS[type]) return res.status(413).json({ error: `That file is too big. ${type === 'sop' ? 'SOPs' : 'Screenshots'} can be up to ${LIMITS[type] / MB} MB.` });
       const caption = String(req.body?.caption ?? '').replace(/\s+/g, ' ').trim();
@@ -70,6 +65,13 @@ export function materialsRouter({ db, config }) {
       try {
         materialId = await db.transaction(async (tx) => {
           await owner.lock(tx);
+          if (type === 'sop' && owner.column === 'lesson_version_id') {
+            // Read after the version lock, so a change of kind that held it is seen.
+            const [lesson] = await tx.query('SELECT l.kind FROM lessons l JOIN lesson_versions v ON v.lesson_id = l.id WHERE v.id = ?', [owner.id]);
+            if (lesson.kind !== 'sop') throw new DocumentError(409, 'SOP documents go in an SOP lesson.');
+            const [{ docs }] = await tx.query("SELECT COUNT(*) AS docs FROM materials WHERE lesson_version_id = ? AND type = 'sop'", [owner.id]);
+            if (Number(docs) > 0) throw new DocumentError(409, 'This lesson already has a document. Delete it first.');
+          }
           const [{ next }] = await tx.query(`SELECT COALESCE(MAX(position), 0) + 1 AS next FROM materials WHERE ${owner.column} = ? AND type = ?`, [owner.id, type]);
           const result = await tx.query(
             `INSERT INTO materials (${owner.column}, type, stored_name, original_name, mime, size, caption, position, status, pii_confirmed_at, uploaded_by)
@@ -98,7 +100,6 @@ export function materialsRouter({ db, config }) {
   router.post('/for-version/:versionId', loadAccess('version', 'versionId'), (req, res, next) => (
     req.access.versionStatus === 'draft' ? next() : needsDraft(res)
   ), uploadLimit, receiveFile, storeUpload(versionOwner));
-  router.post('/for-course/:courseId', loadAccess('course', 'courseId'), uploadLimit, receiveFile, storeUpload(courseOwner));
 
   router.put('/order/:versionId', loadAccess('version', 'versionId'), async (req, res) => {
     if (req.access.versionStatus !== 'draft') return needsDraft(res);
@@ -133,6 +134,49 @@ export function materialsRouter({ db, config }) {
       await tx.query('UPDATE materials SET caption = ? WHERE id = ?', [caption, row.id]);
       await audit(tx, req.auth.user.id, 'material.update', 'material', row.id, { field: 'caption' });
     });
+    return res.json({ material: materialJson(await readMaterial(db, row.id)) });
+  });
+
+  // A screenshot's description for the coach (C1, FR-AI-01): written by a lead, never by the AI from the image. Like a
+  // transcript correction it may change on a version in review or published, without a new draft; not when archived.
+  // Lock order as in publishing: the lesson row, then the version rows (state checked under the lock), then materials.
+  // A correction on the published version also reaches newer drafts and versions in review that copied the old text
+  // (same file, same text, compared exactly), so publishing one of them does not bring the old text back. A draft's
+  // own edit is kept.
+  router.put('/:id/description', loadAccess('material'), async (req, res) => {
+    const raw = req.body?.description;
+    if (typeof raw !== 'string') return bad(res, 'Enter a description.');
+    const description = raw.replace(/\r\n?/g, '\n').trim();
+    if (description.length > DESCRIPTION_MAX) return bad(res, `The description can have up to ${DESCRIPTION_MAX.toLocaleString('en-US')} characters.`);
+    const row = await readMaterial(db, req.access.materialId);
+    if (row.type !== 'screenshot' || !row.lesson_version_id) return bad(res, 'Only a screenshot has a description.');
+    const changed = await db.transaction(async (tx) => {
+      await tx.query('SELECT id FROM lessons WHERE id = ? FOR UPDATE', [req.access.lessonId]);
+      const [version] = await tx.query('SELECT status, version_no FROM lesson_versions WHERE id = ? FOR UPDATE', [row.lesson_version_id]);
+      if (!version || version.status === 'archived') return false;
+      // Every version row before any material row, as a draft edit locks them (lesson, version, then its materials).
+      const newer = version.status === 'published'
+        ? (await tx.query(
+          "SELECT id FROM lesson_versions WHERE lesson_id = ? AND version_no > ? AND status IN ('draft', 'in_review') ORDER BY id FOR UPDATE",
+          [req.access.lessonId, version.version_no])).map((v) => v.id)
+        : [];
+      const [current] = await tx.query('SELECT description FROM materials WHERE id = ? FOR UPDATE', [row.id]);
+      if (!current) return false;
+      await tx.query('UPDATE materials SET description = ? WHERE id = ?', [description, row.id]);
+      let alsoChanged = [];
+      if (newer.length && current.description !== description) {
+        const copies = await tx.query(
+          `SELECT id, description FROM materials WHERE lesson_version_id IN (${newer.map(() => '?').join(',')})
+             AND type = 'screenshot' AND stored_name = ? ORDER BY id FOR UPDATE`, [...newer, row.stored_name]);
+        alsoChanged = copies.filter((c) => c.description === current.description).map((c) => c.id);
+        if (alsoChanged.length) await tx.query(`UPDATE materials SET description = ? WHERE id IN (${alsoChanged.map(() => '?').join(',')})`, [description, ...alsoChanged]);
+      }
+      await audit(tx, req.auth.user.id, 'material.update', 'material', row.id, {
+        field: 'description', versionId: row.lesson_version_id, ...(alsoChanged.length ? { alsoChanged } : {}),
+      });
+      return true;
+    });
+    if (!changed) return res.status(409).json({ error: 'An archived version cannot change.' });
     return res.json({ material: materialJson(await readMaterial(db, row.id)) });
   });
 

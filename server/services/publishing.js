@@ -2,7 +2,9 @@ import { enqueue } from '../jobs.js';
 import { deleteStoredFile } from '../storage.js';
 import { materialJson } from './materialFiles.js';
 import { audit } from './audit.js';
+import { copyCheckpoints } from './checkpoints.js';
 import { reviewerIds } from './permissions.js';
+import { copyQuiz, DRAFT_STOPPED_BY_SUBMIT, failDraft, hasApprovedQuiz } from './quizzes.js';
 import { lockVersionForDeletion } from './versionLock.js';
 import { DELETING_MESSAGE, markVideoDeleting, notBeingDeleted, removeMuxMedia } from './videoRemoval.js';
 import { videoJson } from './videos.js';
@@ -17,19 +19,29 @@ export class PublishError extends Error {
 }
 const conflict = (message) => new PublishError(409, message);
 
-/** What stops this version from being published (FR-PUB-02), in the order a lead would fix them. */
+/**
+ * What stops this version from being published (FR-PUB-02), in the order a lead would fix them. The quiz comes last
+ * (Q5): a lead writes or drafts it from the material.
+ */
 export async function publishProblems(db, versionId) {
-  const [version] = await db.query('SELECT title FROM lesson_versions WHERE id = ?', [versionId]);
-  const [video] = await db.query('SELECT status, transcript_status, transcript_checked_at FROM videos WHERE lesson_version_id = ?', [versionId]);
-  // The version's own SOPs count, and so do the course's SOPs once their text has been read.
-  const [{ sops }] = await db.query(
-    `SELECT COUNT(*) AS sops FROM materials m
-     WHERE m.type = 'sop' AND (m.lesson_version_id = ?
-       OR (m.status = 'ready' AND m.course_id = (SELECT l.course_id FROM lessons l JOIN lesson_versions v ON v.lesson_id = l.id WHERE v.id = ?)))`,
-    [versionId, versionId]);
+  const problems = await contentProblems(db, versionId);
+  if (!(await hasApprovedQuiz(db, versionId))) problems.push({ code: 'no_quiz', message: 'Write or draft the quiz and approve it.' });
+  return problems;
+}
+
+async function contentProblems(db, versionId) {
+  const [version] = await db.query('SELECT v.title, l.kind FROM lesson_versions v JOIN lessons l ON l.id = v.lesson_id WHERE v.id = ?', [versionId]);
   const problems = [];
   if (!version.title.trim()) problems.push({ code: 'title', message: 'Give the lesson a title.' });
-  if (!video && Number(sops) === 0) problems.push({ code: 'no_content', message: 'Add a video, or an SOP on the course page.' });
+  if (version.kind === 'sop') {
+    const [doc] = await db.query("SELECT status FROM materials WHERE lesson_version_id = ? AND type = 'sop' LIMIT 1", [versionId]);
+    if (!doc) problems.push({ code: 'no_document', message: 'Upload the SOP document.' });
+    else if (doc.status === 'processing') problems.push({ code: 'document_not_ready', message: 'Wait until the document has been checked.' });
+    else if (doc.status === 'failed') problems.push({ code: 'document_failed', message: 'The document could not be read. Delete it and upload it again.' });
+    return problems;
+  }
+  const [video] = await db.query('SELECT status, transcript_status, transcript_checked_at FROM videos WHERE lesson_version_id = ?', [versionId]);
+  if (!video) problems.push({ code: 'no_content', message: 'Add a video.' });
   if (video) {
     if (video.status !== 'ready') problems.push({ code: 'video_not_ready', message: video.status === 'errored' ? 'The video could not be processed. Upload it again.' : 'Wait until the video has finished processing.' });
     else if (video.transcript_status !== 'ready') problems.push({ code: 'transcript_not_ready', message: 'The transcript is not ready yet. If it failed, try again.' });
@@ -40,21 +52,18 @@ export async function publishProblems(db, versionId) {
 
 export async function versionDetail(db, versionId) {
   const [v] = await db.query(
-    `SELECT v.id, v.lesson_id, v.version_no, v.title, v.summary, v.status, v.published_at, u.name AS published_by
-     FROM lesson_versions v LEFT JOIN users u ON u.id = v.published_by WHERE v.id = ?`, [versionId]);
+    `SELECT v.id, v.lesson_id, l.kind, v.version_no, v.title, v.summary, v.status, v.published_at, u.name AS published_by
+     FROM lesson_versions v JOIN lessons l ON l.id = v.lesson_id LEFT JOIN users u ON u.id = v.published_by WHERE v.id = ?`, [versionId]);
   const [video] = await db.query('SELECT * FROM videos WHERE lesson_version_id = ?', [versionId]);
   const materials = await db.query('SELECT * FROM materials WHERE lesson_version_id = ? ORDER BY type, position, id', [versionId]);
-  const courseMaterials = await db.query(
-    'SELECT m.* FROM materials m JOIN lessons l ON l.course_id = m.course_id WHERE l.id = ? ORDER BY m.position, m.id', [v.lesson_id]);
   const [note] = await db.query(
     'SELECT n.comment, n.created_at, u.name FROM review_notes n LEFT JOIN users u ON u.id = n.created_by WHERE n.lesson_version_id = ?', [versionId]);
   return {
     reviewNote: note ? { comment: note.comment, by: note.name ?? null, at: note.created_at } : null,
-    id: v.id, lessonId: v.lesson_id, versionNo: v.version_no, title: v.title, summary: v.summary, status: v.status,
+    id: v.id, lessonId: v.lesson_id, kind: v.kind, versionNo: v.version_no, title: v.title, summary: v.summary, status: v.status,
     publishedAt: v.published_at ?? null, publishedBy: v.published_by ?? null,
     video: video ? videoJson(video) : null,
     materials: materials.map(materialJson),
-    courseMaterials: courseMaterials.map(materialJson),
     problems: await publishProblems(db, versionId),
   };
 }
@@ -89,12 +98,14 @@ export async function createDraft(db, lessonId, userId) {
     }
     for (const m of await tx.query('SELECT * FROM materials WHERE lesson_version_id = ?', [source.id])) {
       const copy = await tx.query(
-        `INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, caption, position, status, extract_error,
-           pii_confirmed_at, ai_description, description_approved_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [draftId, m.type, m.stored_name, m.original_name, m.mime, m.size, m.caption, m.position, m.status, m.extract_error,
+        `INSERT INTO materials (lesson_version_id, type, stored_name, original_name, mime, size, caption, description, position, status, extract_error,
+           pii_confirmed_at, ai_description, description_approved_at, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [draftId, m.type, m.stored_name, m.original_name, m.mime, m.size, m.caption, m.description, m.position, m.status, m.extract_error,
           m.pii_confirmed_at, m.ai_description, m.description_approved_at, userId]);
       await tx.query('INSERT INTO material_chunks (material_id, position, heading_or_page, text) SELECT ?, position, heading_or_page, text FROM material_chunks WHERE material_id = ?', [copy.insertId, m.id]);
     }
+    await copyQuiz(tx, source.id, draftId);
+    await copyCheckpoints(tx, source.id, draftId);
     await audit(tx, userId, 'version.create', 'version', draftId, { lessonId, from: source.id });
     return draftId;
   });
@@ -123,6 +134,8 @@ export const submitVersion = (db, access, userId) => move(db, access, userId, {
   from: 'draft', to: 'in_review', action: 'submit',
   extra: async (tx) => {
     await clearNote(tx, access.versionId);
+    // A pending AI draft must not replace the quiz that goes to review (it would land after a return to draft).
+    await failDraft(tx, access.versionId, DRAFT_STOPPED_BY_SUBMIT);
     // An email from an earlier round that has not gone out yet is replaced, so nobody is told twice.
     await tx.query("DELETE FROM jobs WHERE type = 'send_email' AND status = 'queued' AND payload LIKE ?", [`%"kind":"review"%"versionId":${Number(access.versionId)},%`]);
     // Queued in the same transaction, so a refused or failed submission sends nothing.
@@ -209,7 +222,7 @@ export async function deleteVersion(db, access, userId, { video, uploadDir }) {
     await assertAnotherSurvives(tx, access.lessonId, access.versionId);
     // Read under the locks, so a material added while Mux was being called is in the list (the delete cascades to it).
     files = (await tx.query('SELECT DISTINCT stored_name FROM materials WHERE lesson_version_id = ?', [access.versionId])).map((r) => r.stored_name);
-    await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript, materials and chunks
+    await tx.query('DELETE FROM lesson_versions WHERE id = ?', [access.versionId]);  // cascades to the video, transcript, materials, chunks, quiz and checkpoints
     await audit(tx, userId, 'version.delete', 'version', access.versionId, { lessonId: access.lessonId, status });
   });
   for (const name of files) {

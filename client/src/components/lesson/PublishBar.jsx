@@ -8,7 +8,9 @@ import { inputClass, labelClass, primaryButton, secondaryButton, smallDangerButt
 const OPEN = ['draft', 'in_review'];
 const WORDS = { draft: 'Draft', in_review: 'In review', published: 'Published', archived: 'Archived' };
 
-function Problems({ id, problems }) {
+const QUIZ_IN_REVIEW = 'This version has no approved quiz. Return it to draft to write or draft the quiz and approve it.';
+
+function Problems({ id, problems, inReview = false }) {
   return (
     <div>
       <p className="font-semibold">Before you can publish:</p>
@@ -16,7 +18,7 @@ function Problems({ id, problems }) {
         {problems.map((p) => (
           <li key={p.code} className="flex items-start gap-2 text-ink-soft">
             <Icon name="radio_button_unchecked" className="mt-0.5 shrink-0 !text-base" />
-            <span>{p.message}</span>
+            <span>{inReview && p.code === 'no_quiz' ? QUIZ_IN_REVIEW : p.message}</span>
           </li>
         ))}
       </ul>
@@ -29,7 +31,7 @@ function Problems({ id, problems }) {
 const moveFocus = { current: false };
 
 /** What can happen to the selected version next. Every transition reloads the version and moves focus to the heading. */
-export default function PublishBar({ lesson, version, detailsUnsaved = false, onChanged, onSelect, onOpen, onGuarded, onRemoved }) {
+export default function PublishBar({ lesson, version, detailsUnsaved = false, quizUnsaved = false, checkpointsUnsaved = false, onChanged, onSelect, onOpen, onGuarded, onRemoved }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [failedProblems, setFailedProblems] = useState([]);
@@ -148,9 +150,9 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
             {hasProblems ? <Problems problems={version.problems} /> : (
               <p className="flex items-center gap-2 font-semibold text-success"><Icon name="check_circle" />Ready to publish.</p>
             )}
-            {detailsUnsaved && <p id="submit-reason" className="font-semibold text-amber-800">Save your details first.</p>}
+            {(detailsUnsaved || quizUnsaved || checkpointsUnsaved) && <p id="submit-reason" className="font-semibold text-amber-800">{detailsUnsaved ? 'Save your details first.' : quizUnsaved ? 'Save your quiz first.' : 'Save or cancel the checkpoint you are editing first.'}</p>}
             <div className="flex flex-wrap gap-3">
-              <button type="button" onClick={() => transition('submit', 'submit')} disabled={!!busy || detailsUnsaved} aria-describedby={detailsUnsaved ? 'submit-reason' : undefined} className={primaryButton}>
+              <button type="button" onClick={() => transition('submit', 'submit')} disabled={!!busy || detailsUnsaved || quizUnsaved || checkpointsUnsaved} aria-describedby={detailsUnsaved || quizUnsaved || checkpointsUnsaved ? 'submit-reason' : undefined} className={primaryButton}>
                 <Icon name="send" />{busy === 'submit' ? 'Submitting…' : 'Submit for review'}
               </button>
               {lesson.versions.length > 1 && (
@@ -165,7 +167,7 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
         {version.status === 'in_review' && (
           <>
             <p className="text-ink-soft">This version is waiting to be published. Learners still see the published version, if there is one.</p>
-            {hasProblems ? <Problems id="publish-problems" problems={version.problems} /> : (
+            {hasProblems ? <Problems id="publish-problems" problems={version.problems} inReview /> : (
               <p className="flex items-center gap-2 font-semibold text-success"><Icon name="check_circle" />Ready to publish.</p>
             )}
             <div className="flex flex-wrap gap-3">
@@ -222,14 +224,14 @@ export default function PublishBar({ lesson, version, detailsUnsaved = false, on
       )}
       {dialog === 'delete' && version.status === 'archived' && (
         <ConfirmDialog title="Delete this version?" confirmLabel="Delete version" busyLabel="Deleting…" onConfirm={removeDraft} onClose={() => setDialog(null)}>
-          <p>This permanently deletes version {version.versionNo}. Its video is deleted from Mux and its files from the server unless another version of this lesson still uses them.</p>
+          <p>This permanently deletes version {version.versionNo}. {lesson.kind === 'sop' ? 'Its files are deleted from the server' : 'Its video is deleted from Mux and its files from the server'} unless another version of this lesson still uses them.</p>
           <p>The published version and the other versions are not affected. This cannot be undone.</p>
         </ConfirmDialog>
       )}
       {dialog === 'delete' && version.status !== 'archived' && (
         <ConfirmDialog title="Delete this draft?" confirmLabel="Delete draft" busyLabel="Deleting…" onConfirm={removeDraft} onClose={() => setDialog(null)}>
-          <p>This deletes Version {version.versionNo} with its details, SOPs, screenshots and transcript corrections. It cannot be undone.</p>
-          <p className="text-ink-soft">A video that no other version uses is deleted from Mux as well. Other versions keep what they share with this one.</p>
+          <p>This deletes Version {version.versionNo} with its details, {lesson.kind === 'sop' ? 'SOP document' : 'video, transcript corrections'} and screenshots. It cannot be undone.</p>
+          <p className="text-ink-soft">{lesson.kind === 'sop' ? 'Files' : 'A video that no other version uses is deleted from Mux as well. Files'} that other versions share with this one are kept.</p>
         </ConfirmDialog>
       )}
     </section>

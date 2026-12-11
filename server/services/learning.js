@@ -1,6 +1,7 @@
 import { toId } from '../validate.js';
 import { LEADS } from './handover.js';
-import { recordCompletions, recordMany } from './progress.js';
+import { QUIZ_PASS_PERCENT, recordCompletions, recordMany } from './progress.js';
+import { approvedQuestions, scoreAttempt } from './quizzes.js';
 
 /** A lesson learners can see: its published pointer leads to its own version, and that version says published. */
 const PUBLISHED_LESSONS = `lessons pl JOIN lesson_versions pv
@@ -104,8 +105,8 @@ async function openCourse(db, user, courseId) {
 }
 
 const publishedLessons = async (db, courseId) => (await db.query(
-  `SELECT pl.id, pl.is_required, pv.title FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = ? ORDER BY pl.position, pl.id`, [courseId]))
-  .map((row) => ({ id: row.id, title: row.title, isRequired: Boolean(row.is_required) }));
+  `SELECT pl.id, pl.kind, pl.is_required, pv.title FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = ? ORDER BY pl.position, pl.id`, [courseId]))
+  .map((row) => ({ id: row.id, kind: row.kind, title: row.title, isRequired: Boolean(row.is_required) }));
 
 /**
  * All a learner is told about a file, and for an SOP whether they have read it. Never the lead's details
@@ -120,23 +121,19 @@ const learnerMaterial = (row, readSet) => ({
 const readFiles = async (db, userId) => new Set(
   (await db.query('SELECT stored_name FROM material_reads WHERE user_id = ?', [userId])).map((row) => row.stored_name));
 
-// A material has exactly one owner. A row that claims both is not trusted by either list, or by the download rule.
-const courseSops = async (db, courseId, readSet) => (await db.query(
-  "SELECT * FROM materials WHERE course_id = ? AND lesson_version_id IS NULL AND type = 'sop' ORDER BY position, id", [courseId]))
-  .map((row) => learnerMaterial(row, readSet));
-
+// A material has exactly one owner. A row that also claims a course is not trusted by the list or the download rule.
 const versionMaterials = async (db, versionId, readSet) => (await db.query(
   'SELECT * FROM materials WHERE lesson_version_id = ? AND course_id IS NULL ORDER BY position, id', [versionId]))
   .map((row) => learnerMaterial(row, readSet));
 
 const statusOf = (s) => {
   if (s?.completed) return 'completed';
-  return s?.videoPercent > 0 || s?.sopsRead > 0 ? 'in_progress' : 'not_started';
+  return s?.videoPercent > 0 || s?.sopsRead > 0 || s?.quizAttempts > 0 ? 'in_progress' : 'not_started';
 };
 // A lesson published between the two queries has no state yet, and shows as not started.
 const withStatus = (lessons, states) => lessons.map((l) => ({ ...l, status: statusOf(states.get(l.id)) }));
 
-/** A course with its published lessons and course SOPs, or null if this person cannot open it. */
+/** A course with its published lessons, or null if this person cannot open it. */
 export async function learnCourse(db, user, rawId, threshold) {
   const id = toId(rawId);
   const course = id ? await openCourse(db, user, id) : null;
@@ -145,7 +142,6 @@ export async function learnCourse(db, user, rawId, threshold) {
   return {
     course: withDue(course, progress, await dueDates(db, user.id)),
     lessons: withStatus(await publishedLessons(db, course.id), states),
-    sops: await courseSops(db, course.id, await readFiles(db, user.id)),
   };
 }
 
@@ -154,7 +150,7 @@ export async function openLesson(db, user, rawId) {
   const id = toId(rawId);
   if (!id) return null;
   const [row] = await db.query(
-    `SELECT l.id AS lesson_id, l.course_id, v.id AS version_id, v.title, v.summary
+    `SELECT l.id AS lesson_id, l.course_id, l.kind, v.id AS version_id, v.title, v.summary
      FROM lessons l JOIN lesson_versions v ON v.id = l.published_version_id AND v.lesson_id = l.id
      JOIN courses c ON c.id = l.course_id
      WHERE l.id = ? AND v.status = 'published' AND ${OPEN_COURSE}`, [id, ...who(user)]);
@@ -183,9 +179,11 @@ export async function learnLesson(db, user, rawId, threshold) {
     lessons: withStatus(await publishedLessons(db, course.id), states),
     lesson: {
       id: row.lesson_id,
+      kind: row.kind,
       title: row.title,
       summary: row.summary,
       completed: Boolean(state?.completed),
+      hasQuiz: Boolean(state?.hasQuiz),
       video: video ? {
         ready: video.status === 'ready' && Boolean(video.mux_playback_id),
         percent: state?.videoPercent ?? 0,
@@ -193,9 +191,76 @@ export async function learnLesson(db, user, rawId, threshold) {
         threshold,
       } : null,
     },
-    sops: [...await courseSops(db, course.id, readSet), ...own.filter((m) => m.type === 'sop')],
+    sops: own.filter((m) => m.type === 'sop'),
     screenshots: own.filter((m) => m.type === 'screenshot'),
   };
+}
+
+/** Why the quiz is still closed, in words (Q7), or null when it is open. */
+function quizLock(state, threshold) {
+  if (state.unlocked) return null;
+  const watch = state.videoPercent !== null && state.videoPercent < threshold;
+  const read = state.sopsRead < state.sopsTotal;
+  const sop = state.sopsTotal > 1 ? 'the SOPs' : 'the SOP';
+  if (watch && read) return `Watch at least ${threshold}% of the video and read ${sop} to open the quiz.`;
+  if (watch) return `Watch at least ${threshold}% of the video to open the quiz.`;
+  return `Read ${sop} to open the quiz.`;
+}
+
+const quizStanding = (state) => ({
+  passPercent: QUIZ_PASS_PERCENT, bestScore: state.quizBest, attempts: state.quizAttempts,
+  passed: state.quizPassed === true, completed: state.completed,
+});
+
+/**
+ * The approved quiz of a lesson's published version (Q6 to Q8), without answers or explanations, or null when this
+ * person cannot open the lesson or that version has no approved quiz. Like the lesson page, keeps earned completions.
+ */
+export async function learnQuiz(db, user, rawId, threshold) {
+  const row = await openLesson(db, user, rawId);
+  const questions = row ? await approvedQuestions(db, row.version_id) : null;
+  if (!questions) return null;
+  const state = (await recordCompletions(db, user.id, row.course_id, threshold)).lessons.get(row.lesson_id);
+  // Missing only if the lesson was unpublished or replaced while this request ran.
+  if (!state || state.versionId !== row.version_id) return null;
+  const lockedReason = quizLock(state, threshold);
+  return {
+    lessonId: row.lesson_id,
+    locked: lockedReason !== null,
+    lockedReason,
+    ...quizStanding(state),
+    questions: questions.map((q) => ({ id: q.id, question: q.question, options: q.options })),
+  };
+}
+
+export const QUIZ_CHANGED = 'This quiz has changed. Reload it and answer the new questions.';
+
+/**
+ * Marks and stores an attempt at the published version's approved quiz (Q7, Q8). Retries are free; the best counts.
+ * Returns null (not found), { error: 'locked' | 'changed' | 'bad', message } or the result with the completions it
+ * earned. 'changed': the answers are for an older quiz, or a new version was published while this one was marked (the
+ * attempt is then kept on the version answered, where it counts).
+ */
+export async function takeQuiz(db, user, rawId, answers, threshold) {
+  const row = await openLesson(db, user, rawId);
+  const questions = row ? await approvedQuestions(db, row.version_id) : null;
+  if (!questions) return null;
+  const before = (await recordCompletions(db, user.id, row.course_id, threshold)).lessons.get(row.lesson_id);
+  if (!before || before.versionId !== row.version_id) return null;
+  const lockedReason = quizLock(before, threshold);
+  if (lockedReason) return { error: 'locked', message: lockedReason };
+  const marked = scoreAttempt(questions, answers);
+  if (marked.error === 'changed') return { error: 'changed', message: QUIZ_CHANGED };
+  if (marked.error) return { error: 'bad', message: marked.error };
+  const passed = marked.scorePercent >= QUIZ_PASS_PERCENT;
+  await db.query('INSERT INTO quiz_attempts (user_id, lesson_version_id, score_percent, passed, answers) VALUES (?, ?, ?, ?, ?)',
+    [user.id, row.version_id, marked.scorePercent, passed ? 1 : 0, JSON.stringify(marked.choices)]);
+  const { lessons, progress } = await recordCompletions(db, user.id, row.course_id, threshold);
+  const after = lessons.get(row.lesson_id);
+  // Another version was published meanwhile: its standing would not describe this attempt.
+  if (after?.versionId !== row.version_id) return { error: 'changed', message: QUIZ_CHANGED };
+  // `passed` here is this attempt; bestScore and completed are where the person stands now.
+  return { ...quizStanding(after), scorePercent: marked.scorePercent, passed, courseProgress: progress, results: marked.results };
 }
 
 /** The transcript of the published version's video (empty without one), or null if this person cannot open the lesson. */
@@ -209,21 +274,18 @@ export async function learnTranscript(db, user, rawId) {
 }
 
 /**
- * The material row if this person may download it: a course SOP of an open course, or a file of a published version.
+ * The material row if this person may download it: a file of the published version of a lesson in an open course.
  * open_course_id is the course it was opened through.
  */
 export async function openMaterial(db, user, rawId) {
   const id = toId(rawId);
   if (!id) return null;
   const [row] = await db.query(
-    `SELECT m.*, c.id AS open_course_id FROM materials m
-     LEFT JOIN lesson_versions v ON v.id = m.lesson_version_id
-     LEFT JOIN lessons l ON l.id = v.lesson_id
-     JOIN courses c ON c.id = COALESCE(m.course_id, l.course_id)
-     WHERE m.id = ?
-       AND ((m.lesson_version_id IS NULL AND m.type = 'sop')
-         OR (m.course_id IS NULL AND v.status = 'published' AND l.published_version_id = v.id))
-       AND ${OPEN_COURSE}`,
+    `SELECT m.*, l.course_id AS open_course_id FROM materials m
+     JOIN lesson_versions v ON v.id = m.lesson_version_id
+     JOIN lessons l ON l.id = v.lesson_id AND l.published_version_id = v.id
+     JOIN courses c ON c.id = l.course_id
+     WHERE m.id = ? AND m.course_id IS NULL AND v.status = 'published' AND ${OPEN_COURSE}`,
     [id, ...who(user)]);
   return row ?? null;
 }

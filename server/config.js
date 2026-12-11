@@ -5,6 +5,10 @@ export const APP_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url
 
 export class ConfigError extends Error {}
 
+/** US dollars per million tokens (https://developers.openai.com/api/docs/pricing, gpt-6-luna standard, 10 December 2026). */
+export const DEFAULT_AI_PRICES = { inputPerMTok: 0.1, outputPerMTok: 0.5 };
+export const MAX_AI_PRICE = 1000;
+
 const isInside = (parent, child) => {
   const rel = path.relative(parent, child);
   return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
@@ -72,6 +76,49 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     throw new ConfigError('WATCH_THRESHOLD_PERCENT must be a whole number from 1 to 100.');
   }
 
+  // AI drafting (plan 2026-12-09, Q1, Q10): off unless AI_ENABLED is true, so nothing is sent to OpenAI by default.
+  const aiEnabled = value('AI_ENABLED').toLowerCase();
+  if (!['', 'true', 'false'].includes(aiEnabled)) throw new ConfigError('AI_ENABLED must be true or false.');
+  let ai = null;
+  if (aiEnabled === 'true') {
+    if (!value('OPENAI_API_KEY')) throw new ConfigError('AI_ENABLED is true, so OPENAI_API_KEY is required too.');
+    const model = value('OPENAI_MODEL') || 'gpt-6-luna';
+    ai = { apiKey: value('OPENAI_API_KEY'), model, authoringModel: value('OPENAI_MODEL_AUTHORING') || model };
+  }
+
+  // The ask-the-coach chat (plan 2026-12-10, C1, C3): false (default) hides it, leads shows it to team leads and admins
+  // only (for the evaluation in spec section 9), true shows it to everyone. It also needs AI_ENABLED=true.
+  const coachText = value('AI_COACH_ENABLED').toLowerCase();
+  if (!['', 'false', 'leads', 'true'].includes(coachText)) throw new ConfigError('AI_COACH_ENABLED must be true, leads or false.');
+  const coachMode = { true: 'on', leads: 'leads' }[coachText] ?? 'off';
+  if (coachMode !== 'off' && !ai) console.warn('[config] AI_COACH_ENABLED is set but AI_ENABLED is not true, so the coach stays hidden.');
+  const dailyText = value('AI_DAILY_USER_LIMIT') || '50';
+  if (!/^\d+$/.test(dailyText) || Number(dailyText) < 1 || Number(dailyText) > 10000) {
+    throw new ConfigError('AI_DAILY_USER_LIMIT must be a whole number from 1 to 10000.');
+  }
+
+  // AI cost estimate and monthly budget (plan 2026-12-10, C6). Read even with AI off, so the AI usage screen can show
+  // past months. Defaults: gpt-6-luna standard prices, OpenAI pricing page, checked 10 December 2026.
+  const dollars = (name, fallback) => {
+    const text = value(name);
+    if (!text) return fallback;
+    if (!/^\d+(\.\d+)?$/.test(text)) throw new ConfigError(`${name} must be a number of US dollars, for example 0.5.`);
+    return Number(text);
+  };
+  // A price typo (500000 for 0.5) would make costs too large to record, so the budget would never stop.
+  const price = (name, fallback) => {
+    const amount = dollars(name, fallback);
+    if (amount > MAX_AI_PRICE) throw new ConfigError(`${name} must be at most ${MAX_AI_PRICE} US dollars per million tokens.`);
+    return amount;
+  };
+  const monthlyBudgetUsd = dollars('AI_MONTHLY_BUDGET_USD', null);
+  if (monthlyBudgetUsd !== null && monthlyBudgetUsd < 0.01) throw new ConfigError('AI_MONTHLY_BUDGET_USD must be at least 0.01 US dollars, or empty for no budget.');
+  const aiSpend = {
+    inputPerMTok: price('AI_PRICE_INPUT_PER_MTOK', DEFAULT_AI_PRICES.inputPerMTok),
+    outputPerMTok: price('AI_PRICE_OUTPUT_PER_MTOK', DEFAULT_AI_PRICES.outputPerMTok),
+    monthlyBudgetUsd,
+  };
+
   return {
     production,
     port: Number(value('PORT') || 3000),
@@ -104,5 +151,8 @@ export function loadConfig(env = process.env, appRoot = APP_ROOT) {
     mux,
     maxStoredVideos: Number(maxVideosText),
     watchThresholdPercent: Number(thresholdText),
+    ai,
+    aiSpend,
+    coach: { mode: coachMode, dailyLimit: Number(dailyText) },
   };
 }

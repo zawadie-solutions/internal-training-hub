@@ -5,6 +5,7 @@ import Analytics from './pages/Analytics.jsx';
 import Assignments from './pages/Assignments.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 import { NoAccess } from './components/States.jsx';
+import AiUsage from './pages/AiUsage.jsx';
 import AcceptInvite from './pages/auth/AcceptInvite.jsx';
 import ForgotPassword from './pages/auth/ForgotPassword.jsx';
 import Login from './pages/auth/Login.jsx';
@@ -17,6 +18,7 @@ import LearnLesson from './pages/LearnLesson.jsx';
 import LessonEditor from './pages/LessonEditor.jsx';
 import MediaHub from './pages/MediaHub.jsx';
 import People from './pages/People.jsx';
+import Questions from './pages/Questions.jsx';
 import Teams from './pages/Teams.jsx';
 import { takeHashToken } from './hashToken.js';
 
@@ -48,7 +50,9 @@ export default function App() {
         <Route path="manage/lessons/:lessonId" element={<LessonEditor />} />
         <Route path="assignments" element={<Assignments />} />
         <Route path="progress" element={<Analytics />} />
+        <Route path="questions" element={<Questions />} />
         <Route path="settings/people" element={<People />} />
+        <Route path="settings/ai-usage" element={<AiUsage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />

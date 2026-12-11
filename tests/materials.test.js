@@ -12,7 +12,7 @@ let t, w, leadA, leadB, learner, admin, versionA;
 beforeAll(async () => {
   t = await createTestApp();
   w = await seedWorld(t.db);
-  ({ versionId: versionA } = await createLesson(t.db, await createCourse(t.db, w.teamA.id)));
+  ({ versionId: versionA } = await createLesson(t.db, await createCourse(t.db, w.teamA.id), 'Verify the file', 'sop'));
   [admin, leadA, leadB, learner] = await Promise.all([w.admin, w.leadA, w.leadB, w.learner].map((u) => signedIn(t.app, u.email)));
 });
 afterAll(async () => { await t?.drop(); });
@@ -36,7 +36,6 @@ const filesIn = async (sub) => (await readdir(path.join(t.config.uploadDir, sub)
 describe('FR-DOC-01: SOP upload', () => {
   test.each([
     ['guide.pdf', () => makePdf('Step one'), 'application/pdf'],
-    ['guide.docx', () => makeDocx(['Step one']), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
     ['guide.txt', () => Buffer.from('Step one\n'), 'text/plain'],
     ['guide.md', () => Buffer.from('# Steps\nStep one\n'), 'text/markdown'],
   ])('accepts %s, stores it under a random name and queues text extraction', async (name, make, mime) => {
@@ -68,6 +67,7 @@ describe('FR-DOC-01: SOP upload', () => {
       ['latin1.txt', Buffer.alloc(9000, 0xe9)],                                   // I3: more than 8 KB that is not UTF-8
       ['blob.txt', Buffer.alloc(9000, 0xff)],                                     // I3: more than 8 KB of binary with no NUL
       ['trailingdot.txt.', Buffer.from('text')],                                  // M10: a trailing dot is no extension
+      ['guide.docx', await makeDocx(['Step one'])],                                // R2: Word files are refused, even real ones
       ['renamed.docx', await new JSZip().file('a.txt', 'hello').generateAsync({ type: 'nodebuffer' })], // M10: a ZIP that is not a Word document
     );
     const filesBefore = await filesIn('materials');
@@ -82,6 +82,7 @@ describe('FR-DOC-01: SOP upload', () => {
 
   test('I3: text of more than 8 KB is accepted when the 8192nd byte cuts a multi-byte character', async () => {
     for (const text of ['a'.repeat(8191) + 'é'.repeat(100), 'a'.repeat(8190) + '😀'.repeat(50)]) {
+      await t.db.query('DELETE FROM materials');                                   // an SOP lesson holds one document
       const res = await upload(leadA, versionA, { type: 'sop' }, sop('long.txt', Buffer.from(text)));
       expect(res.status).toBe(201);
     }
@@ -106,8 +107,9 @@ describe('FR-DOC-01: SOP upload', () => {
   });
 
   test('positions count up within a version and type', async () => {
-    const a = await upload(leadA, versionA, { type: 'sop' }, sop('a.txt', Buffer.from('a')));
-    const b = await upload(leadA, versionA, { type: 'sop' }, sop('b.txt', Buffer.from('b')));
+    const fields = { type: 'screenshot', caption: 'c', piiConfirmed: 'true' };
+    const a = await upload(leadA, versionA, fields, { name: 'a.png', data: PNG });
+    const b = await upload(leadA, versionA, fields, { name: 'b.png', data: PNG });
     expect([a.body.material.position, b.body.material.position]).toEqual([1, 2]);
   });
 });
@@ -394,9 +396,19 @@ describe('I2: parallel first uploads', () => {
   test('five parallel first uploads of one type all succeed with positions 1 to 5', async () => {
     const { versionId } = await createLesson(t.db, await createCourse(t.db, w.teamA.id));
     const tmpBefore = await filesIn('tmp');
-    const results = await Promise.all([1, 2, 3, 4, 5].map((i) => upload(leadA, versionId, { type: 'sop' }, sop(`p${i}.txt`, Buffer.from(`p${i}`)))));
+    const fields = { type: 'screenshot', caption: 'c', piiConfirmed: 'true' };
+    const results = await Promise.all([1, 2, 3, 4, 5].map(() => upload(leadA, versionId, fields, { name: 'p.png', data: PNG })));
     expect(results.map((r) => r.status)).toEqual([201, 201, 201, 201, 201]);
     expect(results.map((r) => r.body.material.position).sort()).toEqual([1, 2, 3, 4, 5]);
+    expect(await filesIn('tmp')).toEqual(tmpBefore);
+  });
+
+  test('five parallel first SOP uploads to an SOP lesson: one succeeds, four are refused, one row stays', async () => {
+    const { versionId } = await createLesson(t.db, await createCourse(t.db, w.teamA.id), 'SOP', 'sop');
+    const tmpBefore = await filesIn('tmp');
+    const results = await Promise.all([1, 2, 3, 4, 5].map((i) => upload(leadA, versionId, { type: 'sop' }, sop(`p${i}.txt`, Buffer.from(`p${i}`)))));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
+    expect(await t.db.query("SELECT 1 FROM materials WHERE lesson_version_id = ? AND type = 'sop'", [versionId])).toHaveLength(1);
     expect(await filesIn('tmp')).toEqual(tmpBefore);
   });
 });
