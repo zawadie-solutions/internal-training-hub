@@ -103,12 +103,12 @@ export function useCheckpoints(lessonId, { onRemaining } = {}) {
     if (!focus) setSaid(`The video paused for a question at ${formatClock(hit.seconds * 1000)}: ${hit.question}`);
   }, []);
 
-  // The video playing again (the person pressed play) takes the question away, and its result with it; a question with
-  // an answer being typed stays, only no longer "paused at" (the chip goes).
+  // The video playing again only means it is no longer "paused at" the checkpoint (the chip goes). The question stays
+  // until the person closes it (Continue) or the video moves on to another checkpoint: a player may report playing
+  // late (after a seek, say), and that must never take a question away.
   const resumed = useCallback(() => {
     if (!activeRef.current) return;
-    if (typing.current) setActive((old) => (old && !old.resumed ? { ...old, resumed: true } : old));
-    else { setActive(null); setResult(null); setProblem(null); }
+    setActive((old) => (old && !old.resumed ? { ...old, resumed: true } : old));
   }, []);
 
   const events = useMemo(() => ({
