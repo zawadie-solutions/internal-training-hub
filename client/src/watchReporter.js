@@ -75,7 +75,7 @@ export function createWatchStore(key, { storage = () => globalThis.sessionStorag
 const isSeeking = (player) => Boolean(player.seeking ?? player.media?.seeking);
 
 /**
- * `post(body, { keepalive })` sends one report. Returns `events` for the player and `report({ closing })`.
+ * `post(body, { keepalive })` sends one report. Returns `events` for the player, `report({ closing })` and `flush()`.
  * A range stays in the store until a report that carried it is accepted or finally refused, so overlapping sends
  * cannot lose it. Sending a range twice is harmless: the server merges them.
  */
@@ -84,6 +84,8 @@ export function createWatchReporter({ store, post, onSaved }) {
   let position = null;
   let inFlight = 0;
   let again = false;
+  // The send under way, settled either way, so that flush() can wait for it.
+  let sending = Promise.resolve();
 
   function keep() {
     const taken = tracker.take();
@@ -111,7 +113,9 @@ export function createWatchReporter({ store, post, onSaved }) {
     inFlight += 1;
     let result;
     try {
-      result = await post({ ranges: batch, position: round(position ?? saved.position) }, { keepalive: closing });
+      const sent = post({ ranges: batch, position: round(position ?? saved.position) }, { keepalive: closing });
+      sending = sent.then(() => {}, () => {});
+      result = await sent;
       forget(batch);
     } catch (err) {
       if (FINAL_REFUSALS.has(err?.status)) forget(batch);
@@ -147,5 +151,15 @@ export function createWatchReporter({ store, post, onSaved }) {
     onEnded: stop,
   };
 
-  return { events, report };
+  /**
+   * Sends what has been played and not yet sent, and resolves once that send (and one under way before it) has been
+   * answered or refused. The coach asks for this first, so that it answers from what was really watched (D2).
+   */
+  async function flush() {
+    if (inFlight) await sending;
+    report();
+    if (inFlight) await sending;
+  }
+
+  return { events, report, flush };
 }

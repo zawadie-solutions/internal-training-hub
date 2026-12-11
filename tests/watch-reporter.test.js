@@ -207,3 +207,49 @@ describe('ranges the server has not accepted yet (FR-PRG-01)', () => {
       expect(server.sent).toHaveLength(0);
     });
 });
+
+describe('flush before a coach question (D2, FR-AI-04)', () => {
+  test('sends what was played and resolves only once the server has answered', async () => {
+    const { server, store, reporter, play } = setup();
+    play(0, 8);
+    let done = false;
+    const flushing = reporter.flush().then(() => { done = true; });
+    expect(server.sent[0]).toMatchObject({ ranges: [[0, 8]] });
+    await settle();
+    expect(done).toBe(false);
+    server.sent[0].ok();
+    await flushing;
+    expect(store.read().ranges).toEqual([]);
+  });
+
+  test('waits for a send under way, then sends what was played since', async () => {
+    const { server, reporter, play } = setup();
+    play(0, 4);
+    reporter.report();
+    play(4, 9);
+    let done = false;
+    const flushing = reporter.flush().then(() => { done = true; });
+    server.sent[0].ok();
+    await settle();
+    await settle();
+    expect(server.sent[1]?.ranges).toEqual([[4, 9]]);
+    expect(done).toBe(false);
+    server.sent[1].ok();
+    await flushing;
+  });
+
+  test('resolves after a refusal too, keeping the seconds for later', async () => {
+    const { server, store, reporter, play } = setup();
+    play(0, 5);
+    const flushing = reporter.flush();
+    server.sent[0].fail(500);
+    await flushing;
+    expect(store.read().ranges).toEqual([[0, 5]]);
+  });
+
+  test('resolves at once with nothing to send', async () => {
+    const { server, reporter } = setup();
+    await reporter.flush();
+    expect(server.sent).toHaveLength(0);
+  });
+});

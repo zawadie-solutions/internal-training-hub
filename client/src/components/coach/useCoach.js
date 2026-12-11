@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api.js';
+import { flushWatched } from '../../useWatchReporting.js';
 
 /** What a learner is told when the answer is in a part of the video not watched yet (D2). */
 export const WATCH_MORE = 'This is covered later in the video. Keep watching, then ask again.';
@@ -62,6 +63,8 @@ export function useCoach(lessonId, { onRemaining } = {}) {
     setProblem(null);
     setSaid('Asking the coach…');
     try {
+      // The coach answers from what has been watched (D2): seconds played but not yet reported go first (at most 3 s).
+      await flushWatched(id);
       const data = await api(`/coach/lessons/${encodeURIComponent(id)}/ask`, { method: 'POST', body: { question: draft } });
       // The request was used whichever lesson is on screen now, so the shared count hears it first (as in useCheckpoints).
       remainingHeard.current?.(data.remaining);
