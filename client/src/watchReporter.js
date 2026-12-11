@@ -84,8 +84,9 @@ export function createWatchReporter({ store, post, onSaved }) {
   let position = null;
   let inFlight = 0;
   let again = false;
-  // The send under way, settled either way, so that flush() can wait for it.
-  let sending = Promise.resolve();
+  // The sends under way, each settled either way, so that flush() can wait for them; whether the last one failed.
+  const sends = new Set();
+  let lastFailed = false;
 
   function keep() {
     const taken = tracker.take();
@@ -114,10 +115,13 @@ export function createWatchReporter({ store, post, onSaved }) {
     let result;
     try {
       const sent = post({ ranges: batch, position: round(position ?? saved.position) }, { keepalive: closing });
-      sending = sent.then(() => {}, () => {});
+      const settled = sent.then(() => {}, () => {}).finally(() => sends.delete(settled));
+      sends.add(settled);
       result = await sent;
+      lastFailed = false;
       forget(batch);
     } catch (err) {
+      lastFailed = true;
       if (FINAL_REFUSALS.has(err?.status)) forget(batch);
       return;                          // kept ranges wait for the next report
     } finally {
@@ -156,9 +160,15 @@ export function createWatchReporter({ store, post, onSaved }) {
    * answered or refused. The coach asks for this first, so that it answers from what was really watched (D2).
    */
   async function flush() {
-    if (inFlight) await sending;
-    report();
-    if (inFlight) await sending;
+    // Until nothing is in flight and nothing is left to send. A failed send ends it (its seconds wait for a later
+    // report), and so do a few rounds at most; the caller bounds the time (flushWatched, 3 s).
+    for (let round = 0; round < 5; round += 1) {
+      while (sends.size) await Promise.all([...sends]);
+      keep();
+      if (!store.read().ranges.length || (round > 0 && lastFailed)) return;
+      report();
+      if (!sends.size) return;
+    }
   }
 
   return { events, report, flush };

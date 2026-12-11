@@ -247,6 +247,36 @@ describe('flush before a coach question (D2, FR-AI-04)', () => {
     expect(store.read().ranges).toEqual([[0, 5]]);
   });
 
+  test('keeps going until nothing is in flight: seconds played during its own send are sent too', async () => {
+    const { server, store, reporter, play } = setup();
+    play(0, 3);
+    let done = false;
+    const flushing = reporter.flush().then(() => { done = true; });
+    expect(server.sent).toHaveLength(1);
+    play(3, 7);
+    server.sent[0].ok();
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(server.sent[1]?.ranges).toEqual([[3, 7]]);
+    expect(done).toBe(false);
+    server.sent[1].ok();
+    await flushing;
+    expect(store.read().ranges).toEqual([]);
+  });
+
+  test('stops after its own send fails, rather than trying again and again', async () => {
+    const { server, reporter, play } = setup();
+    play(0, 3);
+    reporter.report();
+    play(3, 6);
+    const flushing = reporter.flush();
+    server.sent[0].fail(500);
+    for (let i = 0; i < 5; i += 1) await settle();
+    expect(server.sent).toHaveLength(2);
+    server.sent[1].fail(500);
+    await flushing;
+    expect(server.sent).toHaveLength(2);
+  });
+
   test('resolves at once with nothing to send', async () => {
     const { server, reporter } = setup();
     await reporter.flush();

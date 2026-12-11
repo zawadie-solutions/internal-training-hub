@@ -86,12 +86,12 @@ function Question({ checkpoint, takeFocus, cps, max, remaining, dailyLimit, onSo
           ))}
         </div>
       </div>
-      <p className="whitespace-pre-wrap break-words font-semibold">{checkpoint.question}</p>
+      <p id={`${ids}-question`} className="whitespace-pre-wrap break-words font-semibold">{checkpoint.question}</p>
 
       <form onSubmit={onSubmit} noValidate className="space-y-2">
         <label htmlFor={`${ids}-answer`} className="sr-only">Your answer</label>
         <textarea id={`${ids}-answer`} ref={box} rows={2} maxLength={max} value={draft} readOnly={sending || !!result}
-          placeholder="Type your answer here…" aria-describedby={`${ids}-help ${ids}-left`}
+          placeholder="Type your answer here…" aria-describedby={`${ids}-question ${ids}-help ${ids}-left`}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) onSubmit(e); }}
           className={`${inputClass} resize-y bg-surface-low read-only:text-ink-soft`} />

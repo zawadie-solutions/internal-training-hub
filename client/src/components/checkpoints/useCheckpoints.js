@@ -21,7 +21,7 @@ function focusIsFree() {
  */
 export function useCheckpoints(lessonId, { onRemaining } = {}) {
   const [state, setState] = useState({ phase: 'loading', lessonId });
-  // The question on screen: { id, reason: 'reached', wasPlaying, focus }.
+  // The question on screen: { id, reason: 'reached', wasPlaying, focus, resumed } (resumed: the video plays again).
   const [active, setActive] = useState(null);
   const [sending, setSending] = useState(false);
   // The result of the last answer to the open question: { checkpointId, verdict, feedback, sources }. Never stored.
@@ -103,8 +103,17 @@ export function useCheckpoints(lessonId, { onRemaining } = {}) {
     if (!focus) setSaid(`The video paused for a question at ${formatClock(hit.seconds * 1000)}: ${hit.question}`);
   }, []);
 
+  // The video playing again (the person pressed play) takes the question away, and its result with it; a question with
+  // an answer being typed stays, only no longer "paused at" (the chip goes).
+  const resumed = useCallback(() => {
+    if (!activeRef.current) return;
+    if (typing.current) setActive((old) => (old && !old.resumed ? { ...old, resumed: true } : old));
+    else { setActive(null); setResult(null); setProblem(null); }
+  }, []);
+
   const events = useMemo(() => ({
-    onPlaying: () => { played.current = true; },
+    onPlay: resumed,
+    onPlaying: () => { played.current = true; resumed(); },
     onTimeUpdate: (event) => {
       const player = event.target;
       if (player.seeking || player.paused || player.readyState < 1) return;
@@ -125,7 +134,7 @@ export function useCheckpoints(lessonId, { onRemaining } = {}) {
       cross(event.target, settled(), Infinity);
       last.current = event.target.currentTime;
     },
-  }), [cross]);
+  }), [cross, resumed]);
 
   /** Closes the question; its result goes with it (nothing is kept). */
   const close = useCallback(() => { setActive(null); setResult(null); setProblem(null); setSaid(''); typing.current = false; }, []);
@@ -160,8 +169,12 @@ export function useCheckpoints(lessonId, { onRemaining } = {}) {
       return true;
     } catch (err) {
       if (err.status === 429) remainingHeard.current?.(0);
+      // A billed answer that could not be used keeps its request: the body says what is left (D1).
+      const left = err.status === 502 && typeof err.data?.remaining === 'number' ? err.data.remaining : null;
+      if (left !== null) remainingHeard.current?.(left);
       if (lessonRef.current !== id) return false;
       setSaid('');
+      if (left !== null) setRemaining(left);
       if (err.status === 404) { setActive(null); setState({ phase: 'hidden', lessonId: id }); return false; }
       if (err.status === 429) {
         setRemaining(0);

@@ -272,8 +272,9 @@ export default function LearnLesson() {
     const { threshold, ready } = lesson.video;
     items.push({
       id: 'watch', icon: 'play_circle', label: `Watch ${threshold}% of the video`, done: watchedEnough || completed,
-      status: watchedEnough ? `${Math.min(watched, 100)}% watched` : ready ? `${watched}% watched` : 'Video not ready yet',
-      percent: ready && !watchedEnough ? watched : undefined,
+      // A lesson already completed (an earlier version, say) is done whatever this video's figure.
+      status: watchedEnough ? `${Math.min(watched, 100)}% watched` : completed ? 'Done' : ready ? `${watched}% watched` : 'Video not ready yet',
+      percent: ready && !watchedEnough && !completed ? watched : undefined,
     });
   }
   if (!isVideo && sops.length > 0) {
@@ -331,8 +332,8 @@ export default function LearnLesson() {
 
   const coachShown = coach.state.phase !== 'hidden' && coach.state.phase !== 'loading';
   const lessonLabel = at >= 0 ? `Lesson ${at + 1}` : undefined;
-  const coachPanel = coachShown && <CoachPanel coach={coach} onSource={goTo} sticky={desktop} lessonLabel={lessonLabel} />;
-  const paused = checkpoints.active && checkpoints.state.phase === 'ok' ? checkpoints.state.data.checkpoints.find((c) => c.id === checkpoints.active.id) : null;
+  const coachPanel = coachShown && <CoachPanel coach={coach} onSource={goTo} sticky={desktop} lessonLabel={lessonLabel} watchedPercent={lesson.video ? watched : undefined} />;
+  const paused = checkpoints.active && !checkpoints.active.resumed && checkpoints.state.phase === 'ok' ? checkpoints.state.data.checkpoints.find((c) => c.id === checkpoints.active.id) : null;
 
   const tabs = [{ id: 'learn-shots', label: `Screenshots (${screenshots.length})` }];
   if (isVideo && lesson.video) tabs.push({ id: 'learn-transcript', label: 'Transcript' });

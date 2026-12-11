@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import FormError from '../FormError.jsx';
 import Icon from '../Icon.jsx';
 import { ErrorState, Loading } from '../States.jsx';
-import { card, primaryButton, smallButton } from '../ui.js';
+import { card, smallButton, smallPrimaryButton } from '../ui.js';
 import { WATCH_MORE } from './useCoach.js';
 
 const SOURCE_ICONS = { video: 'play_circle', sop: 'description', screenshot: 'image' };
@@ -104,7 +104,7 @@ function Escalation({ message, onEscalate }) {
       {!confirming ? (
         <>
           <p className="text-sm">Your team lead can answer what the lesson does not cover.</p>
-          <button ref={askButton} type="button" className={`${primaryButton} px-3 py-1.5 text-sm`} onClick={() => setConfirming(true)}>
+          <button ref={askButton} type="button" className={smallPrimaryButton} onClick={() => setConfirming(true)}>
             <Icon name="support_agent" className="!text-base" />Ask my team lead
           </button>
         </>
@@ -115,7 +115,7 @@ function Escalation({ message, onEscalate }) {
           <p className="text-sm">Send this question and the coach&apos;s answer to your team lead? They will see your name and email.</p>
           <FormError>{error}</FormError>
           <div className="flex flex-wrap gap-2">
-            <button ref={sendButton} type="button" className={`${primaryButton} px-3 py-1.5 text-sm`} aria-disabled={sending || undefined} onClick={send}>
+            <button ref={sendButton} type="button" className={smallPrimaryButton} aria-disabled={sending || undefined} onClick={send}>
               {sending ? 'Sending…' : 'Send to team lead'}
             </button>
             <button type="button" className={smallButton} onClick={cancel}>Cancel</button>
@@ -163,8 +163,11 @@ function Message({ message, onSource, onEscalate }) {
   );
 }
 
-/** What the coach can answer from yet (D2), above the question box. */
-function ScopeHint({ scope }) {
+/**
+ * What the coach can answer from yet (D2), above the question box. `watchedPercent` is the page's own figure, which
+ * follows the player between loads of the coach; it is preferred to the one the coach was loaded with.
+ */
+function ScopeHint({ scope, watchedPercent }) {
   if (scope?.kind === 'sop' && !scope.read) {
     return (
       <p className="flex items-start gap-1.5 rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -174,10 +177,11 @@ function ScopeHint({ scope }) {
     );
   }
   if (scope?.kind === 'video') {
+    const percent = typeof watchedPercent === 'number' ? Math.max(watchedPercent, scope.watchedPercent ?? 0) : scope.watchedPercent;
     return (
       <p className="flex items-start gap-1.5 text-xs text-ink-soft">
         <Icon name="info" className="!text-sm mt-px shrink-0" />
-        The coach answers from the part of the video you have watched so far{typeof scope.watchedPercent === 'number' ? ` (${scope.watchedPercent}%)` : ''}, and the screenshots.
+        The coach answers from the part of the video you have watched so far{typeof percent === 'number' ? ` (${Math.min(percent, 100)}%)` : ''}, and the screenshots.
       </p>
     );
   }
@@ -188,9 +192,9 @@ function ScopeHint({ scope }) {
  * The lesson coach (C3, C4, D2; FR-AI-04, FR-AI-05): the person's own questions and answers on this lesson, what is
  * left of today's requests, and the question box at the bottom. `coach` is useCoach's result; `onSource(link)` goes to
  * a source on the page and returns what to tell the person when it is not there. `lessonLabel` names the lesson in the
- * header chip. Renders nothing while the coach is hidden.
+ * header chip; `watchedPercent` (video lessons) is how much the page knows has been watched. Renders nothing while the coach is hidden.
  */
-export default function CoachPanel({ coach, onSource, sticky = false, lessonLabel }) {
+export default function CoachPanel({ coach, onSource, sticky = false, lessonLabel, watchedPercent }) {
   const { state, reload, draft, setDraft, ask, asking, problem, said, escalate } = coach;
   const box = useRef(null);
   const history = useRef(null);
@@ -257,7 +261,7 @@ export default function CoachPanel({ coach, onSource, sticky = false, lessonLabe
       )}
 
       <form onSubmit={onSubmit} noValidate className="space-y-2 border-t border-line p-4">
-        <ScopeHint scope={settings.scope} />
+        <ScopeHint scope={settings.scope} watchedPercent={watchedPercent} />
         {problem?.kind === 'error' && <FormError>{problem.message}</FormError>}
         {problem && problem.kind !== 'error' && (
           <div role="alert" className={amberBox}>
