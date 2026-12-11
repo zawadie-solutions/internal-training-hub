@@ -135,8 +135,8 @@ function MonthCards({ months }) {
 }
 
 /**
- * AI usage for admins (FR-ADM-03, plan 2026-12-10 C6): this month against the budget, and this month and the 6 before
- * it by task. Usage is recorded without who asked, so no person appears.
+ * AI usage for admins (FR-ADM-03, plan 2026-12-10 C6): this month against the budget, and this month and the previous
+ * month by task (older usage is deleted, D3). Usage is recorded without who asked, so no person appears.
  */
 export default function AiUsage() {
   const { user } = useAuth();
@@ -187,7 +187,7 @@ export default function AiUsage() {
               <MonthCards months={data.months} />
             </>
           ) : (
-            <EmptyState title="No AI calls yet" text="Calls appear here once AI drafts quiz questions." />
+            <EmptyState title="No AI calls" text="No AI calls this month or last month." />
           )}
         </section>
         <p className="text-ink-soft">
@@ -201,7 +201,7 @@ export default function AiUsage() {
     <>
       <div className="mb-6 max-w-2xl">
         <h1 className="text-3xl font-bold tracking-tight">AI usage</h1>
-        <p className="mt-1 text-ink-soft">Calls to the AI service, tokens and estimated cost for this month and the 6 before it. Usage is recorded without who asked.</p>
+        <p className="mt-1 text-ink-soft">Calls to the AI service, tokens and estimated cost for this month and the previous month. Older usage is deleted. Usage is recorded without who asked.</p>
       </div>
       {body}
     </>
