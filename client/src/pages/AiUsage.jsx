@@ -170,7 +170,7 @@ export default function AiUsage() {
         )}
         {data.current.stopped && (
           <Notice title="The AI budget for this month is used up">
-            All AI work is stopped until the month ends (UTC): AI quiz drafts fail with the reason and leads write questions by hand. Videos, documents and quizzes keep working. To resume sooner, raise AI_MONTHLY_BUDGET_USD.
+            All AI work is stopped until the month ends (UTC): AI quiz and checkpoint drafts fail with the reason (leads write them by hand), the coach does not answer and checkpoint answers are not checked. Videos, documents and quizzes keep working. To resume sooner, raise AI_MONTHLY_BUDGET_USD.
           </Notice>
         )}
         {!data.current.stopped && data.current.percentUsed >= 80 && (
