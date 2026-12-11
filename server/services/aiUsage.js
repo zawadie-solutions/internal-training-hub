@@ -1,7 +1,7 @@
 import { COST_SQL, costParams, percentUsed, spendSettings, utcMonth } from '../ai/budget.js';
 
-/** This UTC month and the 6 before it (plan 2026-12-10, C6). */
-export const USAGE_MONTHS = 7;
+/** This UTC month and the previous one: all that the daily cleanup keeps (plan 2026-12-11, D3; was 7 months, C6). */
+export const USAGE_MONTHS = 2;
 
 const round6 = (value) => Math.round(Number(value) * 1_000_000) / 1_000_000;
 const empty = () => ({ calls: 0, failures: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 });

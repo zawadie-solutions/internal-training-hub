@@ -11,7 +11,7 @@ afterAll(async () => { await scratch?.drop(); });
 
 describe('migrations (spec sections 10 and 13)', () => {
   test('apply once and are safe to run again', async () => {
-    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql', '002_accounts.sql', '003_content.sql', '004_course_materials.sql', '005_review_notes.sql', '006_progress.sql', '007_assignments.sql', '008_app_locks.sql', '009_lesson_kind.sql', '010_quizzes.sql', '011_quiz_draft_notice.sql', '012_ai_cost.sql', '013_knowledge_base.sql', '014_coach.sql', '015_checkpoints.sql']);
+    expect(await migrate(scratch.db)).toEqual(['001_jobs.sql', '002_accounts.sql', '003_content.sql', '004_course_materials.sql', '005_review_notes.sql', '006_progress.sql', '007_assignments.sql', '008_app_locks.sql', '009_lesson_kind.sql', '010_quizzes.sql', '011_quiz_draft_notice.sql', '012_ai_cost.sql', '013_knowledge_base.sql', '014_coach.sql', '015_checkpoints.sql', '016_unrecorded_checkpoints.sql']);
     expect(await migrate(scratch.db)).toEqual([]);
   });
 
@@ -21,7 +21,7 @@ describe('migrations (spec sections 10 and 13)', () => {
        FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY TABLE_NAME`,
     );
     expect(rows.map((r) => r.table_name).sort()).toEqual([
-      'ai_budget_alerts', 'ai_usage', 'app_locks', 'assignments', 'audit_log', 'auth_tokens', 'bundle_courses', 'bundles', 'checkpoint_answers', 'checkpoint_drafts', 'checkpoints', 'coach_messages', 'coach_requests', 'courses', 'escalations', 'jobs', 'lesson_progress', 'lesson_versions',
+      'ai_budget_alerts', 'ai_usage', 'app_locks', 'assignments', 'audit_log', 'auth_tokens', 'bundle_courses', 'bundles', 'checkpoint_drafts', 'checkpoints', 'coach_messages', 'coach_requests', 'courses', 'escalations', 'jobs', 'lesson_progress', 'lesson_versions',
       'lessons', 'material_chunks', 'material_reads', 'materials', 'quiz_attempts', 'quiz_questions', 'quizzes', 'rate_limits', 'review_notes', 'schema_migrations', 'sessions',
       'team_members', 'teams', 'transcript_segments', 'user_bundles', 'users', 'video_progress', 'videos', 'webhook_events', 'worker_runs',
     ]);

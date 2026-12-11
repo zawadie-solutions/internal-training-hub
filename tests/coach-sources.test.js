@@ -4,7 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import {
-  KB_CHAR_BUDGET, KB_TOKEN_LIMIT, keepKnownSources, lessonKnowledge, publicSources, sourcesForPrompt,
+  KB_CHAR_BUDGET, KB_TOKEN_LIMIT, keepKnownSources, lessonKnowledge, publicSources, segmentWatched, sourcesForPrompt, WATCH_TOLERANCE_SECONDS,
 } from '../server/services/coachSources.js';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
@@ -57,6 +57,13 @@ const copyVersion = async (lessonId, no, status = 'draft') =>
   (await q('INSERT INTO lesson_versions (lesson_id, version_no, title, status) VALUES (?, ?, ?, ?)', [lessonId, no, `Version ${no}`, status])).insertId;
 
 const texts = (kb) => kb.sources.map((s) => s.text).join('\n');
+/** Everyone has watched the whole video of this version (D2; some test transcripts run past its 600 seconds). */
+const watchAll = (versionId) => q(
+  "INSERT INTO video_progress (user_id, mux_asset_id, watched_ranges, percent) SELECT id, ?, '[[0,3600]]', 100 FROM users ON DUPLICATE KEY UPDATE watched_ranges = '[[0,3600]]'",
+  [`as_${versionId}`]);
+const watch = (user, versionId, ranges, percent = 0) => q(
+  'INSERT INTO video_progress (user_id, mux_asset_id, watched_ranges, percent) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE watched_ranges = VALUES(watched_ranges), percent = VALUES(percent)',
+  [user.id, `as_${versionId}`, JSON.stringify(ranges), percent]);
 
 describe('FR-AI-01: the knowledge base holds only the published version', () => {
   test('a video lesson: labelled transcript passages with video times, and screenshots with caption and description', async () => {
@@ -64,6 +71,7 @@ describe('FR-AI-01: the knowledge base holds only the published version', () => 
     await addVideo(lesson.versionId, [[0, 'Open the closing screen.'], [65_000, 'Check the escrow figures.']]);
     const shot = await addMaterial(lesson.versionId, 'screenshot', { caption: 'The closing screen', description: 'The Save button is top right.' });
     await publish(t.db, lesson);
+    await watchAll(lesson.versionId);
 
     const kb = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, 'Where is Save?');
     expect(kb).toMatchObject({ lessonId: lesson.lessonId, versionId: lesson.versionId, kind: 'video', selected: false });
@@ -92,6 +100,7 @@ describe('FR-AI-01: the knowledge base holds only the published version', () => 
     await addVideo(lesson.versionId, [[0, 'Published words.']]);
     await addMaterial(lesson.versionId, 'screenshot', { caption: 'Published shot', description: 'Published description.' });
     await publish(t.db, lesson);
+    await watchAll(lesson.versionId);
     for (const [no, status] of [[2, 'draft'], [3, 'in_review'], [4, 'archived']]) {
       const v = await copyVersion(lesson.lessonId, no, status);
       await addVideo(v, [[0, `Secret ${status} transcript.`]]);
@@ -129,6 +138,7 @@ describe('FR-AI-01: the knowledge base holds only the published version', () => 
     const draftOnly = await createLesson(t.db, courseId, 'Draft only', 'video');
     await addVideo(draftOnly.versionId, [[0, 'Draft words.']]);
     await publish(t.db, lesson);
+    await watchAll(lesson.versionId);
 
     expect(await lessonKnowledge(t.db, asUser(outsiderUser), lesson.lessonId, 'x')).toBeNull();
     expect(await lessonKnowledge(t.db, asUser(teamlessUser), lesson.lessonId, 'x')).toBeNull();
@@ -190,6 +200,7 @@ describe('FR-AI-01: over the size limit, passages are chosen with full-text sear
     await addVideo(lesson.versionId, segments);
     await addMaterial(lesson.versionId, 'screenshot', { caption: 'Ledger screen', description: 'Ledger totals at the bottom.' });
     await publish(t.db, lesson);
+    await watchAll(lesson.versionId);
 
     const kb = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, 'How do I reconcile the escrow ledger?', { charBudget: 2000 });
     expect(kb.selected).toBe(true);
@@ -224,6 +235,7 @@ describe('FR-AI-01: over the size limit, passages are chosen with full-text sear
     segments.push([125_000, 'Then sign off.'.padEnd(1500, ' end')]);
     await addVideo(lesson.versionId, segments);
     await publish(t.db, lesson);
+    await watchAll(lesson.versionId);
     const question = words.join(' ');
     const all = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, question);
     expect(all.sources).toHaveLength(2);
@@ -250,6 +262,78 @@ describe('FR-AI-01: over the size limit, passages are chosen with full-text sear
     const few = await count(small.lessonId);
     expect(await count(big.lessonId)).toBe(few);
     expect(await count(big.lessonId, 100)).toBe(few);
+  });
+});
+
+describe('D2: what the person has covered (FR-AI-04)', () => {
+  test(`a transcript segment counts as watched when at least half of it, and all but ${WATCH_TOLERANCE_SECONDS} seconds of it, was watched`, () => {
+    expect(WATCH_TOLERANCE_SECONDS).toBe(2);
+    expect(segmentWatched(10_000, 14_000, [[0, 20]])).toBe(true);                    // inside
+    expect(segmentWatched(10_000, 14_000, [[0, 12.5]])).toBe(true);                  // 1.5 s missing at the end
+    expect(segmentWatched(10_000, 14_000, [[11.5, 20]])).toBe(true);                 // 1.5 s missing at the start
+    expect(segmentWatched(10_000, 14_000, [[0, 11.9]])).toBe(false);                 // 2.1 s missing
+    expect(segmentWatched(10_000, 14_000, [[0, 10]])).toBe(false);                   // stopped just before it
+    expect(segmentWatched(10_000, 11_000, [[0, 10.4]])).toBe(false);                 // a short one needs half of it
+    expect(segmentWatched(10_000, 11_000, [[0, 10.5]])).toBe(true);
+    expect(segmentWatched(10_000, 30_000, [[10, 19], [20, 30]])).toBe(true);        // a gap of a second in a long one
+    expect(segmentWatched(10_000, 30_000, [[10, 15], [25, 30]])).toBe(false);
+    expect(segmentWatched(10_000, 10_000, [[5, 12]])).toBe(true);                    // no length: its moment
+    expect(segmentWatched(10_000, 10_000, [[12, 20]])).toBe(false);
+    expect(segmentWatched(10_000, 14_000, [])).toBe(false);
+  });
+
+  test('video: watched passages are sources, the rest are "later", numbered together in lesson order, in separate blocks', async () => {
+    const lesson = await createLesson(t.db, courseId, 'Watch', 'video');
+    await addVideo(lesson.versionId, [[0, 'Open the file.'], [30_000, 'Check the escrow figures.'], [60_000, 'Press Save.']]);
+    const shot = await addMaterial(lesson.versionId, 'screenshot', { caption: 'The closing screen' });
+    await publish(t.db, lesson);
+    await watch(w.learner, lesson.versionId, [[0, 5], [58, 70]], 3);
+    const kb = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, 'escrow');
+    expect(kb.scope).toEqual({ kind: 'video', watchedPercent: 3 });
+    expect(kb.sources).toEqual([
+      { id: 'S1', type: 'video', label: 'Video 0:00', text: 'Open the file.', link: { type: 'video', seconds: 0 } },
+      { id: 'S3', type: 'video', label: 'Video 1:00', text: 'Press Save.', link: { type: 'video', seconds: 60 } },
+      { id: 'S4', type: 'screenshot', label: 'Screenshot 1: The closing screen', text: 'Caption: The closing screen', link: { type: 'screenshot', materialId: shot } },
+    ]);
+    expect(kb.later).toEqual([{ id: 'S2', type: 'video', label: 'Video 0:30', text: 'Check the escrow figures.', link: { type: 'video', seconds: 30 } }]);
+
+    // Someone else's progress is their own: nothing watched, everything later but the screenshot.
+    const admin = await lessonKnowledge(t.db, asUser(w.admin), lesson.lessonId, 'escrow');
+    expect(admin.scope).toEqual({ kind: 'video', watchedPercent: 0 });
+    expect(admin.sources.map((s) => s.type)).toEqual(['screenshot']);
+    expect(admin.later.map((s) => s.text)).toEqual(['Open the file. Check the escrow figures. Press Save.']);
+    expect(keepKnownSources(admin, ['S1', 'S2'])).toEqual(['S2']);                    // only what may be cited
+  });
+
+  test('over the limit, unwatched passages are chosen by the same full-text ranking', async () => {
+    const lesson = await createLesson(t.db, courseId, 'Watch', 'video');
+    const segments = [];
+    for (let i = 0; i < 40; i += 1) segments.push([i * 30_000, `Routine narration segment ${i} about the screen layout.`.padEnd(1600, ' filler')]);
+    segments[5] = [5 * 30_000, 'Watched part: open the ledger screen.'];
+    segments[30] = [30 * 30_000, 'Later part: reconcile the escrow ledger against the bank statement.'];
+    await addVideo(lesson.versionId, segments);
+    await publish(t.db, lesson);
+    await watch(w.learner, lesson.versionId, [[0, 600]], 50);
+    const kb = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, 'reconcile the escrow ledger', { charBudget: 2000 });
+    expect(kb.selected).toBe(true);
+    expect(kb.later.find((s) => s.text.includes('reconcile the escrow ledger'))).toMatchObject({ label: 'Video 15:00' });
+    expect(kb.sources.every((s) => s.link.seconds < 600)).toBe(true);
+    expect(kb.later.every((s) => s.link.seconds >= 600)).toBe(true);
+    expect(kb.usedChars).toBeLessThanOrEqual(2000);
+    expect([...kb.sources, ...kb.later].map((s) => Number(s.id.slice(1))).sort((a, b) => a - b)).toEqual([...kb.sources, ...kb.later].map((_, i) => i + 1));
+  });
+
+  test('SOP: the whole document, with whether the person has marked it read', async () => {
+    const lesson = await createLesson(t.db, courseId, 'Read the SOP', 'sop');
+    const doc = await addMaterial(lesson.versionId, 'sop', { chunks: [['Page 1', 'Intro text.']] });
+    await publish(t.db, lesson);
+    const before = await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, 'x');
+    expect(before).toMatchObject({ scope: { kind: 'sop', read: false }, later: [] });
+    expect(before.sources).toHaveLength(1);
+    const [{ stored_name: name }] = await q('SELECT stored_name FROM materials WHERE id = ?', [doc]);
+    await q('INSERT INTO material_reads (user_id, stored_name) VALUES (?, ?)', [w.learner.id, name]);
+    expect((await lessonKnowledge(t.db, asUser(w.learner), lesson.lessonId, 'x')).scope).toEqual({ kind: 'sop', read: true });
+    expect((await lessonKnowledge(t.db, asUser(w.admin), lesson.lessonId, 'x')).scope).toEqual({ kind: 'sop', read: false });
   });
 });
 

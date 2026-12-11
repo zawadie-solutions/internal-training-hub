@@ -8,7 +8,7 @@ import {
 import { coachOpenFor } from '../services/coach.js';
 
 const refuse = (err, res, next) => {
-  if (err instanceof CheckpointError) return res.status(err.status).json({ error: err.publicMessage });
+  if (err instanceof CheckpointError) return res.status(err.status).json(err.code ? { error: err.publicMessage, code: err.code } : { error: err.publicMessage });
   return next(err);
 };
 
@@ -50,7 +50,7 @@ export function checkpointsRouter({ db, ai }) {
 
 /**
  * Checkpoints for anyone who can open the lesson (the learner rule in learning.js). Shown with the coach (C1): while it
- * is switched off for this person every route answers 404. Only the person's own answers are ever sent.
+ * is switched off for this person every route answers 404. An answer is assessed and answered, never stored (D1).
  */
 export function learnCheckpointsRouter({ db, config, ai }) {
   const router = Router();
@@ -65,7 +65,7 @@ export function learnCheckpointsRouter({ db, config, ai }) {
     const { text, error } = cleanAnswer(req.body?.answer);
     if (error) return res.status(400).json({ error });
     try {
-      return res.status(201).json(await answerCheckpoint(db, { config, ai }, req.auth.user, req.params.id, text));
+      return res.json(await answerCheckpoint(db, { config, ai }, req.auth.user, req.params.id, text));
     } catch (err) { return refuse(err, res, next); }
   });
 
