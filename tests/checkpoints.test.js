@@ -662,12 +662,12 @@ describe('answering a checkpoint: shown, never recorded (FR-AI-03, plan 2026-12-
     ['invalid output', () => aiAnswer({ verdict: 'great', feedback: 'x', source_ids: [] })],
     ['a refusal', () => ({ status: 'completed', output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'no' }] }], usage: { input_tokens: 5, output_tokens: 1 } })],
     ['a cut-off answer', () => ({ status: 'incomplete', output: [], usage: { input_tokens: 5, output_tokens: 1 } })],
-  ])('a billed answer that cannot be used (%s): 502 NOT_ASSESSED, the request kept, nothing queued', async (_name, make) => {
+  ])('a billed answer that cannot be used (%s): 502 NOT_ASSESSED with the requests left, the request kept, nothing queued', async (_name, make) => {
     const id = await addCheckpoint(lesson.versionId);
     client.answerNext(make());
     const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'The figures.' });
     expect(res.status).toBe(502);
-    expect(res.body).toEqual({ error: NOT_ASSESSED, code: 'NOT_ASSESSED' });
+    expect(res.body).toEqual({ error: NOT_ASSESSED, code: 'NOT_ASSESSED', remaining: ON.dailyLimit - 1 });
     expect(await used()).toBe(1);
     expect(client.calls).toHaveLength(1);
     expect(await q('SELECT id FROM jobs')).toEqual([]);

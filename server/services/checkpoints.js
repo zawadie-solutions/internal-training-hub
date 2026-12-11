@@ -20,11 +20,12 @@ export { ANSWER_MAX_CHARS, CHECKPOINT_LIMITS, cleanAnswer, cleanCheckpoint };
  * Lock order: the version row, then checkpoint rows. Publishing takes the lesson row first, so there is no cycle.
  */
 export class CheckpointError extends Error {
-  constructor(status, publicMessage, code = null) {
+  constructor(status, publicMessage, code = null, extra = null) {
     super(publicMessage);
     this.status = status;
     this.publicMessage = publicMessage;
     this.code = code;
+    this.extra = extra;              // more fields for the answer body, such as the requests left
   }
 }
 
@@ -353,7 +354,8 @@ export async function answerCheckpoint(db, { config, ai, now = () => new Date() 
     if (err.outcome === 'budget') throw budgetError();
     if (err.outcome === 'quota') throw new CheckpointError(503, CHECKPOINT_ANSWER_SERVICE_DOWN, 'AI_UNAVAILABLE');
     if (nothingBilled(err.outcome)) throw new CheckpointError(503, CHECKPOINT_ANSWER_UNAVAILABLE, 'AI_UNAVAILABLE');
-    throw new CheckpointError(502, NOT_ASSESSED, 'NOT_ASSESSED');
+    // The request was used: the body says what is left, so the screen can keep the shared count right.
+    throw new CheckpointError(502, NOT_ASSESSED, 'NOT_ASSESSED', { remaining: await requestsLeft(db, user.id, limit, at) });
   }
   return { result, remaining: await requestsLeft(db, user.id, limit, at) };
 }

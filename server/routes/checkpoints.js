@@ -8,7 +8,7 @@ import {
 import { coachOpenFor } from '../services/coach.js';
 
 const refuse = (err, res, next) => {
-  if (err instanceof CheckpointError) return res.status(err.status).json(err.code ? { error: err.publicMessage, code: err.code } : { error: err.publicMessage });
+  if (err instanceof CheckpointError) return res.status(err.status).json({ error: err.publicMessage, ...(err.code && { code: err.code }), ...err.extra });
   return next(err);
 };
 
