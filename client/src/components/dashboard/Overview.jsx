@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useLearnPage } from '../../useLearnPage.js';
 import { dayText } from '../DueDate.jsx';
+import { Meter } from '../ProgressBar.jsx';
 import { ErrorState, Loading, NoAccess } from '../States.jsx';
 import { card, secondaryButton } from '../ui.js';
 
@@ -39,7 +40,7 @@ function Figures({ totals, teams, overdue, words }) {
                   <p className="break-words font-bold">{team.name}</p>
                   <p>{team.percent}% average progress, {team.overdue} overdue</p>
                   {/* It only illustrates the percentage above. */}
-                  <progress aria-hidden="true" value={team.percent} max="100" className="mt-1 block h-2 w-full" />
+                  <Meter value={team.percent} className="mt-1" />
                 </li>
               ))}
             </ul>

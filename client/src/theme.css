@@ -61,3 +61,13 @@ progress::-webkit-progress-value {
 progress::-moz-progress-bar {
   background: var(--color-primary);
 }
+/* From half way the filled part is green (`Meter` in ProgressBar.jsx). */
+progress.progress-good {
+  color: var(--color-success);
+}
+progress.progress-good::-webkit-progress-value {
+  background: var(--color-success);
+}
+progress.progress-good::-moz-progress-bar {
+  background: var(--color-success);
+}
