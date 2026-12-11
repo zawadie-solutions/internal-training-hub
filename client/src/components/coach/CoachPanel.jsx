@@ -35,15 +35,17 @@ function Sources({ sources, onSource }) {
 
 /** The team lead's reply to an escalated question, as a card of its own. */
 function LeadReply({ escalation }) {
-  const name = escalation.repliedBy || 'Your team lead';
+  // repliedBy is { name } once a named person has replied (D5); otherwise the card says "Your team lead".
+  const lead = typeof escalation.repliedBy?.name === 'string' && escalation.repliedBy.name.trim() ? escalation.repliedBy.name.trim() : null;
+  const name = lead ?? 'Your team lead';
   return (
     <div className="w-full space-y-1 rounded-md border border-line bg-surface-low p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex min-w-0 items-center gap-2 text-sm font-semibold">
           <span aria-hidden="true" className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-[11px] font-bold text-white">
-            {escalation.repliedBy ? initials(escalation.repliedBy) : <Icon name="person" className="!text-sm" />}
+            {lead ? initials(lead) : <Icon name="person" className="!text-sm" />}
           </span>
-          <span className="min-w-0 break-words">{name}{escalation.repliedBy ? ' · Team lead' : ''}</span>
+          <span className="min-w-0 break-words">{name}{lead ? ' · Team lead' : ''}</span>
         </p>
         {escalation.repliedAt && <p className="text-xs text-ink-soft"><span className="sr-only">Replied </span><time dateTime={escalation.repliedAt}>{when(escalation.repliedAt)}</time></p>}
       </div>

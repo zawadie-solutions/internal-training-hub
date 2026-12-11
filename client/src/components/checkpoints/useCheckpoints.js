@@ -10,14 +10,6 @@ function focusIsFree() {
   return !at || at === document.body || !!at.closest?.('#lesson-video');
 }
 
-/** The result in an answer, from the current API ({ result }) or, until the server has it, the older one ({ answer }). */
-function resultOf(data) {
-  if (data?.result) return data.result;
-  const a = data?.answer;
-  if (a?.status === 'assessed') return { verdict: a.verdict, feedback: a.feedback, sources: a.sources ?? [] };
-  return null;
-}
-
 /**
  * The video checkpoints of one lesson for the person watching it (C5, D1; FR-AI-03). Kept by the page, like the coach.
  * Nothing is recorded: the player pauses at every checkpoint each time it plays over one, and a result is shown until
@@ -162,12 +154,7 @@ export function useCheckpoints(lessonId, { onRemaining } = {}) {
         if (lessonRef.current === id) setRemaining(data.remaining);
       }
       if (!stillHere()) return false;
-      const got = resultOf(data);
-      if (!got) {
-        setProblem({ kind: 'unavailable', message: 'Your answer could not be assessed right now. Try again later.' });
-        setSaid('');
-        return false;
-      }
+      const got = data.result;
       setResult({ checkpointId, ...got });
       setSaid(`Result: ${VERDICT_WORDS[got.verdict] ?? got.verdict}.${got.feedback ? ` ${got.feedback}` : ''}`);
       return true;

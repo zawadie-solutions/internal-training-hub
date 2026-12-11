@@ -130,7 +130,9 @@ function CourseLessons({ lessons, lessonId, completed }) {
                       {current && <span className={`${pill} border border-line bg-surface text-ink-soft`}>Current</span>}
                     </span>
                     <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
-                      <KindWord kind={l.kind} /><span aria-hidden="true">·</span><span className={isDone ? 'font-semibold text-success' : ''}>{STATUS_WORDS[status] ?? STATUS_WORDS.not_started}</span>
+                      <KindWord kind={l.kind} />
+                      {l.durationSeconds != null && <><span aria-hidden="true">·</span><span><span className="sr-only">Length </span>{formatClock(l.durationSeconds * 1000)}</span></>}
+                      <span aria-hidden="true">·</span><span className={isDone ? 'font-semibold text-success' : ''}>{STATUS_WORDS[status] ?? STATUS_WORDS.not_started}</span>
                     </span>
                   </span>
                 </span>
