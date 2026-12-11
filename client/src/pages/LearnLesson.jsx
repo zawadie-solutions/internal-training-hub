@@ -119,8 +119,8 @@ function CourseLessons({ lessons, lessonId, completed }) {
           return (
             <li key={l.id}>
               <Link to={`/lessons/${l.id}`} aria-current={current ? 'page' : undefined}
-                className={`flex items-center justify-between gap-3 rounded-md border p-3 ${current ? 'border-ink-soft bg-surface-low' : 'border-transparent bg-surface-low/60 hover:bg-surface-low'}`}>
-                <span className="flex min-w-0 items-center gap-3">
+                className={`flex items-center justify-between gap-2 rounded-md border p-2 sm:gap-3 sm:p-3 ${current ? 'border-ink-soft bg-surface-low' : 'border-transparent bg-surface-low/60 hover:bg-surface-low'}`}>
+                <span className="flex min-w-0 items-center gap-2 sm:gap-3">
                   <span aria-hidden="true" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${isDone ? 'bg-success-soft text-success' : current ? 'bg-primary-fill text-white' : 'bg-surface-high text-ink'}`}>
                     {isDone ? <Icon name="check" className="!text-lg" /> : i + 1}
                   </span>

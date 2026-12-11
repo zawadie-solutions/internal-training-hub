@@ -32,7 +32,7 @@ export default function LearnerTranscript({ path, shown }) {
 
   return (
     <div>
-      {(state.phase === 'loading' || state.phase === 'idle') && <p role="status" className="text-ink-soft">Loading the transcript…</p>}
+      {state.phase === 'loading' && <p role="status" className="text-ink-soft">Loading the transcript…</p>}
       {state.phase === 'error' && (
         <div role="alert" className="space-y-2">
           <p className="text-danger">{state.message}</p>
