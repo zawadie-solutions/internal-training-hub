@@ -60,6 +60,30 @@ export function cleanupHandler({ uploadDir }) {
     await sweep('coachRequests', 'DELETE FROM coach_requests WHERE day < DATE(UTC_TIMESTAMP(3) - INTERVAL 12 MONTH)');
     await sweep('answers', "DELETE FROM checkpoint_answers WHERE status <> 'pending' AND created_at < UTC_TIMESTAMP(3) - INTERVAL 12 MONTH");
 
+    // Retention (spec section 15, decided 11 December 2026): a person's quiz attempts on every lesson of a course go 3
+    // months after they fully completed it. Fully completed means every required lesson whose published version exists
+    // (what judgeCourse counts) has a stored completion; the moment is the latest of those completions. A course that is
+    // not complete now (a required lesson added since, or never finished) keeps its attempts. Completions stay, so the
+    // course stays complete; reports then show its quizzes as "Completed earlier". One statement, whatever the numbers.
+    await sweep('quizAttempts', `DELETE qa FROM quiz_attempts qa
+      JOIN lesson_versions av ON av.id = qa.lesson_version_id
+      JOIN lessons al ON al.id = av.lesson_id
+      JOIN (
+        SELECT p.user_id, l.course_id, COUNT(DISTINCT l.id) AS done, MAX(p.completed_at) AS finished
+        FROM lesson_progress p
+        JOIN lessons l ON l.id = p.lesson_id AND l.is_required = 1
+        JOIN lesson_versions v ON v.id = l.published_version_id AND v.lesson_id = l.id AND v.status = 'published'
+        GROUP BY p.user_id, l.course_id
+      ) c ON c.user_id = qa.user_id AND c.course_id = al.course_id
+      JOIN (
+        SELECT l.course_id, COUNT(*) AS required
+        FROM lessons l
+        JOIN lesson_versions v ON v.id = l.published_version_id AND v.lesson_id = l.id AND v.status = 'published'
+        WHERE l.is_required = 1
+        GROUP BY l.course_id
+      ) r ON r.course_id = c.course_id
+      WHERE c.done = r.required AND c.finished < UTC_TIMESTAMP(3) - INTERVAL 3 MONTH`);
+
     // A checkpoint answer left pending for over a day with no assess_checkpoint job waiting or running for it (the
     // worker gave up, or the job was lost) fails, frees its checkpoint and gives its coach request back.
     const stuck = await db.query(

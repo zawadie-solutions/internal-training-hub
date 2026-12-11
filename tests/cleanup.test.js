@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanupHandler } from '../server/handlers/cleanup.js';
+import { courseStates } from '../server/services/progress.js';
+import { report, reportCsv } from '../server/services/reports.js';
 import { materialsDir, uploadTmpDir } from '../server/storage.js';
 import { createUser } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
-import { createCourse, createLesson, seedWorld } from './helpers/content.js';
+import { approveQuiz, createCourse, createLesson, seedWorld } from './helpers/content.js';
 
 const hooks = vi.hoisted(() => ({ unlink: null, lstat: null }));
 vi.mock('node:fs/promises', async (orig) => {
@@ -152,6 +154,105 @@ describe('cleanup job: 12-month retention of coach chat and checkpoint answers (
     await pair(ago(13));
     await clean();
     expect(log.mock.calls.at(-1).join(' ')).toMatch(/coachMessages 2.*escalations 0.*coachRequests 0.*answers 0.*stuckAnswers 0/);
+  });
+});
+
+describe('cleanup job: quiz attempts 3 months after the course was fully completed (spec section 15, FR-PRG-02, FR-PRG-04)', () => {
+  const ago = (months, extraDays = 0) => `UTC_TIMESTAMP(3) - INTERVAL ${months} MONTH - INTERVAL ${extraDays} DAY`;
+  /** A published lesson whose published version has an approved quiz. */
+  const published = async (courseId, { required = true } = {}) => {
+    const lesson = await createLesson(t.db, courseId);
+    await q("UPDATE lesson_versions SET status = 'published', published_at = UTC_TIMESTAMP(3) WHERE id = ?", [lesson.versionId]);
+    await q('UPDATE lessons SET published_version_id = ?, is_required = ? WHERE id = ?', [lesson.versionId, required ? 1 : 0, lesson.lessonId]);
+    await approveQuiz(t.db, lesson.versionId);
+    return lesson;
+  };
+  const attempt = async (userId, lesson, score = 100) => (await q(
+    `INSERT INTO quiz_attempts (user_id, lesson_version_id, score_percent, passed, answers, created_at) VALUES (?, ?, ?, ?, '[]', ${ago(6)})`,
+    [userId, lesson.versionId, score, score >= 80 ? 1 : 0])).insertId;
+  const complete = (userId, lesson, when) =>
+    q(`INSERT INTO lesson_progress (user_id, lesson_id, lesson_version_id, completed_at) VALUES (?, ?, ?, ${when})`, [userId, lesson.lessonId, lesson.versionId]);
+  const attemptsOf = async (userId) => (await q('SELECT id FROM quiz_attempts WHERE user_id = ? ORDER BY id', [userId])).map((r) => r.id);
+
+  beforeEach(async () => {
+    await q('DELETE FROM quiz_attempts');
+    await q('DELETE FROM lesson_progress');
+  });
+
+  test('deletes every quiz attempt on the course 3 months after it was fully completed; completions stay, so the course stays complete', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const course = await createCourse(t.db, w.teamA.id, 'Done long ago');
+    const [one, two, extra] = [await published(course), await published(course), await published(course, { required: false })];
+    await createLesson(t.db, course, 'Still a draft');               // a lesson with no published version is not asked for
+    for (const lesson of [one, two, extra]) await attempt(w.learner.id, lesson);
+    await attempt(w.learner.id, one, 40);                            // a failed try first, then a pass
+    await complete(w.learner.id, one, ago(5));
+    await complete(w.learner.id, two, ago(3, 1));                    // the course was fully complete from here
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toEqual([]);
+    expect((await q('SELECT COUNT(*) AS n FROM lesson_progress WHERE user_id = ?', [w.learner.id]))[0].n).toBe(2);
+    const after = await courseStates(t.db, w.learner.id, course, 90);
+    expect(after.progress).toEqual({ completed: 2, total: 2, percent: 100 });
+    expect(after.lessons.get(one.lessonId)).toMatchObject({ completed: true, recorded: true, quizBest: null, quizAttempts: 0 });
+    expect(log.mock.calls.at(-1).join(' ')).toMatch(/quizAttempts 4\b/);
+  });
+
+  test('keeps the attempts while the full completion is less than 3 months old (the latest required lesson counts)', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Done recently');
+    const [one, two] = [await published(course), await published(course)];
+    await attempt(w.learner.id, one); await attempt(w.learner.id, two);
+    await complete(w.learner.id, one, ago(8));
+    await complete(w.learner.id, two, ago(2));
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(2);
+  });
+
+  test('keeps the attempts while a required lesson is not complete, however old the rest are', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Half done');
+    const [one, two] = [await published(course), await published(course)];
+    await attempt(w.learner.id, one); await attempt(w.learner.id, two, 50);
+    await complete(w.learner.id, one, ago(10));
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(2);
+  });
+
+  test('keeps the attempts when a required lesson added later took the full completion away', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Grew');
+    const one = await published(course);
+    await attempt(w.learner.id, one);
+    await complete(w.learner.id, one, ago(6));
+    await published(course);                                         // new required lesson, not done yet
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toHaveLength(1);
+  });
+
+  test("only the person who completed the course loses attempts, and only on that course", async () => {
+    const done = await createCourse(t.db, w.teamA.id, 'Done');
+    const other = await createCourse(t.db, w.teamA.id, 'Other');
+    const lesson = await published(done);
+    const otherLesson = await published(other);
+    await complete(w.learner.id, lesson, ago(4));
+    await attempt(w.learner.id, lesson);
+    const keptOtherCourse = await attempt(w.learner.id, otherLesson);   // other course, not complete
+    const keptOtherPerson = await attempt(w.leadA.id, lesson, 60);      // another person, course not complete for them
+    await clean();
+    expect(await attemptsOf(w.learner.id)).toEqual([keptOtherCourse]);
+    expect(await attemptsOf(w.leadA.id)).toEqual([keptOtherPerson]);
+  });
+
+  test('after the purge the report counts the lesson as completed earlier, without failing', async () => {
+    const course = await createCourse(t.db, w.teamA.id, 'Reported');
+    const lesson = await published(course);
+    await attempt(w.learner.id, lesson, 90);
+    await complete(w.learner.id, lesson, ago(4));
+    await clean();
+    const admin = { id: w.admin.id, role: 'admin' };
+    const { people } = await report(t.db, admin, { courseId: course }, 90);
+    const row = people.find((p) => p.id === w.learner.id).courses[0];
+    expect(row).toMatchObject({ status: 'completed', progress: { completed: 1, total: 1, percent: 100 }, quiz: { passed: 0, required: 0, average: null } });
+    expect(row.quiz.lessons[0]).toMatchObject({ result: 'not_needed', best: null, attempts: 0 });
+    const csv = await reportCsv(t.db, admin, { courseId: course }, 90);
+    expect(csv.split('\r\n').find((line) => line.includes('"Reported"'))).toMatch(/"Completed","","0","0",""$/);
   });
 });
 
