@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api.js';
+import { flushWatched } from '../../useWatchReporting.js';
+
+/** What a learner is told when the answer is in a part of the video not watched yet (D2). */
+export const WATCH_MORE = 'This is covered later in the video. Keep watching, then ask again.';
 
 /**
  * The lesson coach's state for one lesson (C3, C4; FR-AI-04, FR-AI-05). Kept by the page, not by the panel, so that
  * moving the panel between the columns (at 1024 px) loses nothing.
  * state.phase: loading, hidden (the server answers 404: the coach is off for this person or the lesson cannot be
  * opened), error (with message), ok (with coach and messages).
+ * The coach answers only from what the person has covered (D2): coach.scope says how far that is.
  * `onRemaining(n)` (optional) hears what an ask leaves of today's requests, which checkpoint answers share.
  */
 export function useCoach(lessonId, { onRemaining } = {}) {
@@ -58,6 +63,8 @@ export function useCoach(lessonId, { onRemaining } = {}) {
     setProblem(null);
     setSaid('Asking the coach…');
     try {
+      // The coach answers from what has been watched (D2): seconds played but not yet reported go first (at most 3 s).
+      await flushWatched(id);
       const data = await api(`/coach/lessons/${encodeURIComponent(id)}/ask`, { method: 'POST', body: { question: draft } });
       // The request was used whichever lesson is on screen now, so the shared count hears it first (as in useCheckpoints).
       remainingHeard.current?.(data.remaining);
@@ -67,7 +74,7 @@ export function useCoach(lessonId, { onRemaining } = {}) {
         : old));
       if (generation.current !== mine) return false;
       setDraft('');
-      setSaid(`The coach answered: ${data.answer.text}`);
+      setSaid(data.answer.reason === 'watch_more' ? `The coach answered: ${WATCH_MORE}` : `The coach answered: ${data.answer.text}`);
       return true;
     } catch (err) {
       if (err.status === 429) remainingHeard.current?.(0);
@@ -77,6 +84,8 @@ export function useCoach(lessonId, { onRemaining } = {}) {
         setProblem({ kind: 'limit', message: err.message });
         setState((old) => (old.lessonId === id && old.phase === 'ok' ? { ...old, coach: { ...old.coach, remaining: 0 } } : old));
       } else if (err.status === 503) setProblem({ kind: 'unavailable', message: err.message });
+      // An SOP lesson not marked as read yet (D2): no request was used.
+      else if (err.status === 409 && err.data?.code === 'read_first') setProblem({ kind: 'read_first', message: err.message });
       else if (err.status === 404) setState({ phase: 'hidden', lessonId: id });
       else setProblem({ kind: 'error', message: err.message });
       setSaid('');

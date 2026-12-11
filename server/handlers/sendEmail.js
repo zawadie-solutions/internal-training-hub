@@ -69,7 +69,7 @@ async function sendBudgetAlert({ mailer, config }, payload, db) {
   const used = payload.level >= 100;
   const monthName = now.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const next = used
-    ? 'All AI work is stopped until the month ends: AI quiz and checkpoint drafts fail with the reason, and leads write them by hand; the coach is unavailable; checkpoint answers wait as pending and are assessed when AI work resumes. Videos, documents and quizzes keep working. To resume sooner, raise AI_MONTHLY_BUDGET_USD in the app settings.'
+    ? 'All AI work is stopped until the month ends: AI quiz and checkpoint drafts fail with the reason, and leads write them by hand; the coach is unavailable; checkpoint answers cannot be checked, and learners are told to try again later. Videos, documents and quizzes keep working. To resume sooner, raise AI_MONTHLY_BUDGET_USD in the app settings.'
     : 'When it reaches 100%, all AI work stops until the month ends (AI drafts, the coach and checkpoint feedback). Videos, documents and quizzes keep working.';
   await mailer.send({
     to: user.email,

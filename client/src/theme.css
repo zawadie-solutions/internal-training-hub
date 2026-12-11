@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
 @theme {
-  --color-page: #fff8f7;
+  --color-page: #f8fafc;
   --color-surface: #ffffff;
-  --color-surface-low: #fff0f1;
-  --color-surface-high: #ffe1e3;
-  --color-line: #e4bdc1;
+  --color-surface-low: #f1f5f9;
+  --color-surface-high: #e2e8f0;
+  --color-line: #cbd5e1;
   --color-ink: #281719;
   --color-ink-soft: #5c3f43;
   --color-primary: #bb0045;

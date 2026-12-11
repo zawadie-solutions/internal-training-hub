@@ -5,11 +5,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { createAi } from '../server/ai/provider.js';
 import { ASSESS_INSTRUCTIONS, CHECKPOINT_DRAFT_INSTRUCTIONS } from '../server/ai/checkpoints.js';
 import { createApp } from '../server/app.js';
-import { assessCheckpointHandler } from '../server/handlers/assessCheckpoint.js';
 import { draftCheckpointsHandler } from '../server/handlers/draftCheckpoints.js';
 import { MIGRATIONS_DIR } from '../server/migrate.js';
 import { AI_DRAFTS_PER_DAY } from '../server/services/quizzes.js';
-import { ANSWER_MAX_CHARS, CHECKPOINT_BUDGET_USED, CHECKPOINT_LIMITS } from '../server/services/checkpoints.js';
+import {
+  ANSWER_MAX_CHARS, CHECKPOINT_ANSWER_BUDGET_USED, CHECKPOINT_ANSWER_SERVICE_DOWN, CHECKPOINT_ANSWER_UNAVAILABLE, CHECKPOINT_BUDGET_USED, CHECKPOINT_LIMITS, NOT_ASSESSED,
+} from '../server/services/checkpoints.js';
+import { retiredJob, runWorker } from '../server/worker.js';
+import { AuthenticationError } from 'openai';
 import { addMember, createUser, signedIn } from './helpers/accounts.js';
 import { createTestApp } from './helpers/app.js';
 import { testConfig } from './helpers/config.js';
@@ -56,8 +59,6 @@ const assessed = (over = {}) => aiAnswer({ verdict: 'correct', feedback: 'Well d
 const drafted = (items) => aiAnswer({ checkpoints: items });
 const draftItem = (over = {}) => ({ question: 'Why check the escrow figures?', expected_answer: 'They must match the statement.', source_ids: ['S1'], video_seconds: 70, ...over });
 const runDraft = (versionId = lesson.versionId, attempt = 1, payload = {}) => draftCheckpointsHandler({ ai })({ versionId, ...payload }, { db: t.db, attempt });
-const runAssess = (answerId, attempt = 1, withAi = ai, coach = ON) =>
-  assessCheckpointHandler({ ai: withAi, config: testConfig({ coach }) })({ answerId }, { db: t.db, attempt });
 const jobs = (type) => q('SELECT payload, status, run_after > UTC_TIMESTAMP(3) + INTERVAL 1 HOUR AS later FROM jobs WHERE type = ? ORDER BY id', [type]);
 
 beforeAll(async () => {
@@ -93,6 +94,8 @@ beforeEach(async () => {
   courseA = await createCourse(t.db, w.teamA.id, 'Closing desk');
   await assign(t.db, holder.id, courseA);
   lesson = await videoLesson(courseA);
+  // Everyone has watched the whole video, unless a test says otherwise (assessments use watched parts only).
+  await q("INSERT IGNORE INTO video_progress (user_id, mux_asset_id, watched_ranges, percent) SELECT id, ?, '[[0,600]]', 100 FROM users", [`as_${lesson.versionId}`]);
   sopLesson = await createLesson(t.db, courseA, 'Read the SOP', 'sop');
   otherCourseLesson = await videoLesson(await createCourse(t.db, w.teamB.id, 'Team B course'));
 });
@@ -186,11 +189,9 @@ describe('lead changes, also on the published version (spec section 10)', () => 
     expect(edited.status).toBe(200);
     expect(edited.body.checkpoints[0]).toMatchObject({ seconds: 130, question: 'What must match?', approved: false, approvedBy: null });
 
-    const answerId = (await q("INSERT INTO checkpoint_answers (checkpoint_id, user_id, answer, status) VALUES (?, ?, 'x', 'assessed')", [made.id, w.learner.id])).insertId;
     const removed = await a.delete(`${leadUrl()}/${made.id}`);
     expect(removed.status).toBe(200);
     expect(removed.body.checkpoints).toEqual([]);
-    expect(await q('SELECT id FROM checkpoint_answers WHERE id = ?', [answerId])).toEqual([]);
 
     const actions = (await q("SELECT action, target_type, target_id FROM audit_log WHERE action LIKE 'checkpoint.%' ORDER BY id")).map((r) => [r.action, r.target_type, r.target_id]);
     expect(actions).toEqual([
@@ -250,9 +251,8 @@ describe('lead changes, also on the published version (spec section 10)', () => 
     expect((await a.post(`${leadUrl(sopLesson.versionId)}/draft`, {})).status).toBe(422);
   });
 
-  test('a new draft copies the checkpoints unapproved, without answers; deleting a version deletes its own', async () => {
+  test('a new draft copies the checkpoints unapproved; deleting a version deletes its own', async () => {
     const id = await addCheckpoint(lesson.versionId, { seconds: 70, ai: true });
-    await q("INSERT INTO checkpoint_answers (checkpoint_id, user_id, answer, status, verdict) VALUES (?, ?, 'x', 'assessed', 'correct')", [id, w.learner.id]);
     const a = await as(w.leadA);
     const made = await a.post(`/api/lessons/${lesson.lessonId}/versions`, {});
     expect(made.status).toBe(201);
@@ -260,8 +260,7 @@ describe('lead changes, also on the published version (spec section 10)', () => 
     const copied = await q('SELECT * FROM checkpoints WHERE lesson_version_id = ?', [draftId]);
     expect(copied).toHaveLength(1);
     expect(copied[0]).toMatchObject({ video_seconds: 70, question: 'What do you check before saving?', expected_answer: GUIDANCE, ai_drafted: 1, status: 'draft', approved_by: null, approved_at: null });
-    expect(await q('SELECT id FROM checkpoint_answers WHERE checkpoint_id = ?', [copied[0].id])).toEqual([]);
-    // The published version keeps its approved checkpoint and its answers.
+    // The published version keeps its approved checkpoint.
     expect((await q('SELECT status FROM checkpoints WHERE id = ?', [id]))[0].status).toBe('approved');
 
     expect((await a.delete(`/api/lessons/${lesson.lessonId}/versions/${draftId}`, { confirm: true })).status).toBe(204);
@@ -474,7 +473,7 @@ describe('learner checkpoints: who may see them (C1, the learner rule)', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ lessonId: lesson.lessonId, answerMaxChars: ANSWER_MAX_CHARS, dailyLimit: 50, remaining: 50 });
     expect(res.body.checkpoints.map((c) => [c.seconds, c.question])).toEqual([[60, 'First?'], [300, 'Second?']]);
-    expect(res.body.checkpoints[0]).toEqual({ id: expect.any(Number), seconds: 60, question: 'First?', answered: false, best: null, attempts: 0, latest: null });
+    expect(res.body.checkpoints[0]).toEqual({ id: expect.any(Number), seconds: 60, question: 'First?' });
     expect(res.text).not.toContain('Secret guidance');
     expect(res.text).not.toContain('Video 1:00');
     expect((await (await as(w.learner)).post(answerUrl(unapproved), { answer: 'x' })).status).toBe(404);
@@ -489,47 +488,64 @@ describe('learner checkpoints: who may see them (C1, the learner rule)', () => {
   });
 });
 
-describe('answering a checkpoint (FR-AI-03)', () => {
-  test('assessed at once: verdict, feedback and video links; a request used; an assess_checkpoint usage row', async () => {
+describe('answering a checkpoint: shown, never recorded (FR-AI-03, plan 2026-12-11 D1)', () => {
+  const used = async (userId = w.learner.id) => Number((await q('SELECT COALESCE(SUM(used), 0) AS n FROM coach_requests WHERE user_id = ?', [userId]))[0].n);
+  const answersTable = () => q("SELECT TABLE_NAME FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'checkpoint_answers'");
+
+  test('assessed at once: 200 with verdict, feedback and video links; a request used; an assess_checkpoint usage row; nothing stored', async () => {
     const id = await addCheckpoint(lesson.versionId);
     const res = await (await as(w.learner)).post(answerUrl(id), { answer: '  The escrow figures. ' });
-    expect(res.status).toBe(201);
-    expect(res.body.answer).toMatchObject({
-      status: 'assessed', answer: 'The escrow figures.', verdict: 'correct', feedback: 'Well done: you named the escrow figures.',
-      sources: [{ id: 'S2', type: 'video', label: 'Video 1:00', link: { type: 'video', seconds: 60 } }], error: null,
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      result: {
+        verdict: 'correct', feedback: 'Well done: you named the escrow figures.',
+        sources: [{ id: 'S2', type: 'video', label: 'Video 1:00', link: { type: 'video', seconds: 60 } }],
+      },
+      remaining: 49,
     });
-    expect(res.body.checkpoint).toMatchObject({ id, answered: true, best: 'correct', attempts: 1 });
-    expect(res.body.remaining).toBe(49);
     expect(res.text).not.toContain('Secret guidance');
     expect(await q('SELECT task, outcome FROM ai_usage')).toEqual([{ task: 'assess_checkpoint', outcome: 'ok' }]);
-    expect((await q('SELECT used FROM coach_requests WHERE user_id = ?', [w.learner.id]))[0].used).toBe(1);
+    expect(await used()).toBe(1);
     const [call] = client.calls;
     expect(call.body).toMatchObject({ model: 'test-model', store: false, instructions: ASSESS_INSTRUCTIONS });
     expect(call.body.input).toContain(GUIDANCE);
+    expect(call.body.input).toContain('The escrow figures.');
     // Only the transcript up to about the checkpoint's time is sent (90 s: the cues at 0 and 60 s, not 120 s).
     expect(call.body.input).toContain('Check the escrow figures.');
     expect(call.body.input).not.toContain('Press Save.');
+    // Nothing is kept: no answers table, no answered mark, no job.
+    expect(await answersTable()).toEqual([]);
+    expect(await q('SELECT id FROM jobs')).toEqual([]);
+    const list = await (await as(w.learner)).get(listUrl());
+    expect(list.body.checkpoints).toEqual([{ id, seconds: 90, question: 'What do you check before saving?' }]);
+    expect(list.text).not.toContain('The escrow figures.');
+    expect(list.body.remaining).toBe(49);
   });
 
-  test('retries are free; the best verdict counts; invented source ids are dropped', async () => {
+  test('every answer is assessed again; invented source ids are dropped, once each', async () => {
     const id = await addCheckpoint(lesson.versionId);
     const a = await as(w.learner);
     client.answerNext(assessed({ verdict: 'partial', feedback: 'Nearly.', source_ids: ['S9', 'S1', 'S1'] }));
     const first = await a.post(answerUrl(id), { answer: 'Figures.' });
-    expect(first.body.answer).toMatchObject({ verdict: 'partial', sources: [{ id: 'S1', type: 'video', label: 'Video 0:00', link: { type: 'video', seconds: 0 } }] });
+    expect(first.body.result).toEqual({ verdict: 'partial', feedback: 'Nearly.', sources: [{ id: 'S1', type: 'video', label: 'Video 0:00', link: { type: 'video', seconds: 0 } }] });
     client.answerNext(assessed({ verdict: 'incorrect', feedback: 'Watch again from 1:00.', source_ids: [] }));
     const second = await a.post(answerUrl(id), { answer: 'Nothing.' });
-    expect(second.body.checkpoint).toMatchObject({ best: 'partial', attempts: 2, latest: { verdict: 'incorrect' } });
-    const list = await a.get(listUrl());
-    expect(list.body.checkpoints[0]).toMatchObject({ answered: true, best: 'partial', attempts: 2, latest: { answer: 'Nothing.', verdict: 'incorrect' } });
+    expect(second.body).toEqual({ result: { verdict: 'incorrect', feedback: 'Watch again from 1:00.', sources: [] }, remaining: 48 });
   });
 
-  test('other people never see an answer: the same-team learner, the lead and the admin see none', async () => {
+  test('"correct" with no valid source becomes partial (spec section 9)', async () => {
+    const id = await addCheckpoint(lesson.versionId);
+    client.answerNext(assessed({ verdict: 'correct', source_ids: ['S9'] }));
+    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(res.body.result).toMatchObject({ verdict: 'partial', sources: [] });
+  });
+
+  test('other people see nothing of an answer: the list is the same for everyone', async () => {
     const id = await addCheckpoint(lesson.versionId);
     await (await as(w.learner)).post(answerUrl(id), { answer: 'My private answer.' });
     for (const user of [learner2, w.leadA, w.admin]) {
       const res = await (await as(user)).get(listUrl());
-      expect(res.body.checkpoints[0]).toMatchObject({ answered: false, attempts: 0, latest: null });
+      expect(res.body.checkpoints).toEqual([{ id, seconds: 90, question: 'What do you check before saving?' }]);
       expect(res.text).not.toContain('My private answer.');
     }
   });
@@ -539,13 +555,13 @@ describe('answering a checkpoint (FR-AI-03)', () => {
     ['   ', /Write an answer/],
     [42, /Write an answer/],
     ['x'.repeat(ANSWER_MAX_CHARS + 1), /at most/],
-  ])('400 for answer %j, nothing stored and no request used', async (answer, message) => {
+  ])('400 for answer %j, no request used and no AI call', async (answer, message) => {
     const id = await addCheckpoint(lesson.versionId);
     const res = await (await as(w.learner)).post(answerUrl(id), { answer });
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(message);
-    expect(await q('SELECT id FROM checkpoint_answers')).toEqual([]);
     expect(await q('SELECT used FROM coach_requests')).toEqual([]);
+    expect(client.calls).toHaveLength(0);
   });
 
   test('the learner\'s answer is data: escaped in the request, and the instructions say so', async () => {
@@ -558,293 +574,179 @@ describe('answering a checkpoint (FR-AI-03)', () => {
     expect(input).not.toMatch(/example\.com|Test User/);
   });
 
-  test('feedback entities copied from the escaped input are turned back into text', async () => {
+  test('feedback entities copied from the escaped input are turned back into text; markup is sent as plain JSON text', async () => {
     const id = await addCheckpoint(lesson.versionId);
     client.answerNext(assessed({ feedback: 'R&amp;D &amp;lt;b&amp;gt; is text.' }));
     const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
-    expect(res.body.answer.feedback).toBe('R&D &lt;b&gt; is text.');
+    expect(res.body.result.feedback).toBe('R&D &lt;b&gt; is text.');
+    client.answerNext(assessed({ feedback: '<b>Bold</b> <script>alert(1)</script> **stars**' }));
+    const raw = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(raw.body.result.feedback).toBe('<b>Bold</b> <script>alert(1)</script> **stars**');
+    expect(raw.headers['content-type']).toMatch(/application\/json/);
   });
 
-  test('budget used up: saved as pending with no AI call, assessed later by the queued job', async () => {
+  test('budget used up: 503 BUDGET_USED telling the learner to try again later, no AI call, no request used', async () => {
     const id = await addCheckpoint(lesson.versionId);
     spend.monthlyBudgetUsd = 0.01;
     await q("INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome) VALUES ('coach_answer', 'm', 1, 1, 1, 1, 'ok')");
-    const a = await as(w.learner);
-    const res = await a.post(answerUrl(id), { answer: 'The escrow figures.' });
-    expect(res.status).toBe(201);
-    expect(res.body.answer).toMatchObject({ status: 'pending', verdict: null, feedback: null });
-    expect(res.body.checkpoint).toMatchObject({ answered: true, best: null, attempts: 1 });
+    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'The escrow figures.' });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: CHECKPOINT_ANSWER_BUDGET_USED, code: 'BUDGET_USED' });
+    expect(res.body.error).toMatch(/[Tt]ry again later/);
     expect(client.calls).toHaveLength(0);
-    const [job] = await jobs('assess_checkpoint');
-    expect(JSON.parse(job.payload)).toEqual({ answerId: res.body.answer.id });
-
-    // While the budget is still used up, the job waits hours before looking again.
-    await runAssess(res.body.answer.id);
-    expect(client.calls).toHaveLength(0);
-    const waiting = await jobs('assess_checkpoint');
-    expect(waiting).toHaveLength(2);
-    expect(waiting[1].later).toBe(1);
-
-    spend.monthlyBudgetUsd = null;
-    await runAssess(res.body.answer.id);
-    const list = await a.get(listUrl());
-    expect(list.body.checkpoints[0]).toMatchObject({ best: 'correct', latest: { status: 'assessed', verdict: 'correct' } });
-    expect((await q('SELECT used FROM coach_requests WHERE user_id = ?', [w.learner.id]))[0].used).toBe(1);   // one request, not two
-    expect((await q('SELECT pending_key FROM checkpoint_answers'))[0].pending_key).toBeNull();
+    expect(await used()).toBe(0);
+    expect(await q('SELECT id FROM jobs')).toEqual([]);
   });
 
-  test('the AI failing (busy twice) saves it pending; the job retries, then assesses', async () => {
+  test.each([
+    ['busy twice', () => [errors.server(), errors.server()]],
+    ['a timeout twice', () => [errors.timeout(), errors.timeout()]],
+    ['OpenAI refusing the request itself (401)', () => [new AuthenticationError(401, { message: 'bad key' }, 'Unauthorized', new Headers())]],
+  ])('nothing billed (%s): 503 AI_UNAVAILABLE, the request given back, nothing queued', async (_name, make) => {
     const id = await addCheckpoint(lesson.versionId);
-    client.answerNext(errors.server(), errors.server());
+    client.answerNext(...make());
     const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'The figures.' });
-    expect(res.status).toBe(201);
-    expect(res.body.answer.status).toBe('pending');
-    client.answerNext(errors.server(), errors.server());
-    await expect(runAssess(res.body.answer.id, 1)).rejects.toThrow(/not assessed yet/);
-    await runAssess(res.body.answer.id, 2);
-    expect((await q('SELECT status, verdict FROM checkpoint_answers'))[0]).toEqual({ status: 'assessed', verdict: 'correct' });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: CHECKPOINT_ANSWER_UNAVAILABLE, code: 'AI_UNAVAILABLE' });
+    expect(res.body.error).toMatch(/[Tt]ry again later/);
+    expect(await used()).toBe(0);
+    expect(await q('SELECT id FROM jobs')).toEqual([]);
   });
 
-  test('the job gives up after its last run and says so; AI turned off fails it; a deleted answer is skipped', async () => {
+  test('the OpenAI account quota reached: 503 AI_UNAVAILABLE saying the AI service is not available (not our budget), the request given back', async () => {
     const id = await addCheckpoint(lesson.versionId);
-    client.answerNext(errors.server(), errors.server());
-    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'The figures.' });
-    client.answerNext(errors.server(), errors.server());
-    await runAssess(res.body.answer.id, 3);
-    const [row] = await q('SELECT status, error, pending_key FROM checkpoint_answers');
-    expect(row).toMatchObject({ status: 'failed', error: expect.stringMatching(/could not be assessed/), pending_key: null });
-    expect((await q('SELECT used FROM coach_requests WHERE user_id = ?', [w.learner.id]))[0].used).toBe(0);   // nothing billed: given back
-    const list = await (await as(w.learner)).get(listUrl());
-    expect(list.body.checkpoints[0].latest).toMatchObject({ status: 'failed', error: expect.stringMatching(/Answer again/) });
-
-    const second = await (await as(w.learner)).post(answerUrl(id), { answer: 'Again.' });   // a failed one does not block
-    expect(second.status).toBe(201);
-    await q("UPDATE checkpoint_answers SET status = 'pending', pending_key = checkpoint_id, verdict = NULL WHERE id = ?", [second.body.answer.id]);
-    await runAssess(second.body.answer.id, 1, createAi({ ai: null }));
-    expect((await q('SELECT status FROM checkpoint_answers WHERE id = ?', [second.body.answer.id]))[0].status).toBe('failed');
-    const calls = client.calls.length;
-    await runAssess(999999);
-    expect(client.calls).toHaveLength(calls);
+    client.answerNext(errors.quota());
+    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: CHECKPOINT_ANSWER_SERVICE_DOWN, code: 'AI_UNAVAILABLE' });
+    expect(res.body.error).toMatch(/AI service is not available right now\. Try again later/);
+    expect(res.body.error).not.toMatch(/budget/i);
+    expect(await used()).toBe(0);
   });
 
-  test('one pending answer per checkpoint: another waits (409)', async () => {
+  test('only the parts of the transcript the person has watched up to the checkpoint are sent (D2)', async () => {
+    const id = await addCheckpoint(lesson.versionId);                   // at 90 s: cues at 0 and 60 s before it
+    const progress = (ranges) => q('UPDATE video_progress SET watched_ranges = ? WHERE user_id = ? AND mux_asset_id = ?',
+      [JSON.stringify(ranges), w.learner.id, `as_${lesson.versionId}`]);
+    await progress([[0, 10]]);
+    await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(client.calls.at(-1).body.input).toContain('Open the file.');
+    expect(client.calls.at(-1).body.input).not.toContain('Check the escrow figures.');
+    await progress([[58, 95]]);                                         // skipped the start
+    await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(client.calls.at(-1).body.input).toContain('Check the escrow figures.');
+    expect(client.calls.at(-1).body.input).not.toContain('Open the file.');
+    await q('DELETE FROM video_progress WHERE user_id = ?', [w.learner.id]);   // nothing watched: no transcript at all
+    client.answerNext(assessed({ verdict: 'correct', source_ids: ['S1'] }));
+    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+    expect(client.calls.at(-1).body.input).not.toMatch(/Open the file|escrow figures\./);
+    expect(res.body.result).toMatchObject({ verdict: 'partial', sources: [] });
+  });
+
+  test('the budget running out during the call: 503 BUDGET_USED and the request given back', async () => {
     const id = await addCheckpoint(lesson.versionId);
-    client.answerNext(errors.server(), errors.server());
-    const a = await as(w.learner);
-    expect((await a.post(answerUrl(id), { answer: 'One.' })).body.answer.status).toBe('pending');
-    const again = await a.post(answerUrl(id), { answer: 'Two.' });
-    expect(again.status).toBe(409);
-    expect(again.body.error).toMatch(/still being assessed/);
-    expect(await q('SELECT id FROM checkpoint_answers')).toHaveLength(1);
-  });
-
-  test('assessments share the coach\'s daily limit (AI_DAILY_USER_LIMIT): 429 with nothing stored', async () => {
-    const id = await addCheckpoint(lesson.versionId);
-    const a = await as(w.learner, apps.two);
-    expect((await a.post(answerUrl(id), { answer: 'One.' })).status).toBe(201);
-    expect((await a.post(answerUrl(id), { answer: 'Two.' })).status).toBe(201);
-    const third = await a.post(answerUrl(id), { answer: 'Three.' });
-    expect(third.status).toBe(429);
-    expect(third.body.error).toMatch(/2 coach requests/);
-    expect(await q('SELECT id FROM checkpoint_answers')).toHaveLength(2);
-    expect((await a.get(listUrl())).body.remaining).toBe(0);
-    // Another person has their own.
-    expect((await (await as(learner2, apps.two)).post(answerUrl(id), { answer: 'Mine.' })).status).toBe(201);
-  });
-
-  test('checkpoints do not count toward completion', async () => {
-    const id = await addCheckpoint(lesson.versionId);
-    await q("INSERT INTO video_progress (user_id, mux_asset_id, watched_ranges, percent) VALUES (?, ?, '[]', 95)", [w.learner.id, `as_${lesson.versionId}`]);
-    const before = (await (await as(w.learner)).get(`/api/learn/lessons/${lesson.lessonId}`)).body.lesson.completed;
-    client.answerNext(assessed({ verdict: 'incorrect' }));
-    await (await as(w.learner)).post(answerUrl(id), { answer: 'Wrong.' });
-    const after = (await (await as(w.learner)).get(`/api/learn/lessons/${lesson.lessonId}`)).body.lesson.completed;
-    expect(before).toBe(true);
-    expect(after).toBe(true);
-  });
-});
-
-describe('review fixes: edits, requests given back, access re-checked', () => {
-  const used = async (userId = w.learner.id) => Number((await q('SELECT COALESCE(SUM(used), 0) AS n FROM coach_requests WHERE user_id = ?', [userId]))[0].n);
-  const pendingAnswer = async (id) => {
-    client.answerNext(errors.server(), errors.server());
-    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'The figures.' });
-    expect(res.body.answer.status).toBe('pending');
-    return res.body.answer.id;
-  };
-
-  test('a lead edit makes an AI checkpoint the lead\'s own, so a later AI draft keeps it and its answers', async () => {
-    const id = await addCheckpoint(lesson.versionId, { ai: true, approved: false });
-    const a = await as(w.leadA);
-    const edited = await a.put(`${leadUrl()}/${id}`, { seconds: 95, question: 'What must match, exactly?', expectedAnswer: 'The figures.' });
-    expect(edited.body.checkpoints[0]).toMatchObject({ id, aiDrafted: false });
-    await a.post(`${leadUrl()}/${id}/approve`, {});
-    const answerId = (await q("INSERT INTO checkpoint_answers (checkpoint_id, user_id, answer, status, verdict) VALUES (?, ?, 'x', 'assessed', 'correct')", [id, w.learner.id])).insertId;
-    await q("UPDATE checkpoints SET status = 'draft' WHERE id = ?", [id]);            // unapproved again, as after a second edit
-    await a.post(`${leadUrl()}/draft`, {});
-    client.answerNext(drafted([draftItem()]));
-    await runDraft(lesson.versionId, 1, JSON.parse((await jobs('draft_checkpoints'))[0].payload));
-    expect(await q('SELECT id FROM checkpoints WHERE id = ?', [id])).toHaveLength(1);
-    expect(await q('SELECT id FROM checkpoint_answers WHERE id = ?', [answerId])).toHaveLength(1);
+    spend.monthlyBudgetUsd = 0.01;
+    // The route's own check passes once, the provider's check before the attempt stops it.
+    const realBudgetUsed = ai.budgetUsed;
+    ai.budgetUsed = async () => false;
+    try {
+      await q("INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome) VALUES ('coach_answer', 'm', 1, 1, 1, 1, 'ok')");
+      const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe('BUDGET_USED');
+      expect(await used()).toBe(0);
+    } finally { ai.budgetUsed = realBudgetUsed; }
   });
 
   test.each([
     ['invalid output', () => aiAnswer({ verdict: 'great', feedback: 'x', source_ids: [] })],
     ['a refusal', () => ({ status: 'completed', output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'no' }] }], usage: { input_tokens: 5, output_tokens: 1 } })],
     ['a cut-off answer', () => ({ status: 'incomplete', output: [], usage: { input_tokens: 5, output_tokens: 1 } })],
-  ])('a billed answer that cannot be used (%s) fails at once, keeps the request and queues nothing', async (_name, make) => {
+  ])('a billed answer that cannot be used (%s): 502 NOT_ASSESSED with the requests left, the request kept, nothing queued', async (_name, make) => {
     const id = await addCheckpoint(lesson.versionId);
     client.answerNext(make());
     const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'The figures.' });
-    expect(res.status).toBe(201);
-    expect(res.body.answer).toMatchObject({ status: 'failed', error: expect.stringMatching(/could not be assessed/) });
-    expect(await jobs('assess_checkpoint')).toEqual([]);
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ error: NOT_ASSESSED, code: 'NOT_ASSESSED', remaining: ON.dailyLimit - 1 });
     expect(await used()).toBe(1);
     expect(client.calls).toHaveLength(1);
+    expect(await q('SELECT id FROM jobs')).toEqual([]);
   });
 
-  test('a pending answer that ends failed with nothing billed gives the request back for the answer\'s day', async () => {
+  test('assessments share the coach\'s daily limit (AI_DAILY_USER_LIMIT): 429 with no AI call and nothing used', async () => {
     const id = await addCheckpoint(lesson.versionId);
-    // Busy for every run.
-    const busy = await pendingAnswer(id);
-    expect(await used()).toBe(1);
-    client.answerNext(errors.server(), errors.server());
-    await runAssess(busy, 3);
-    expect(await used()).toBe(0);
-    // AI turned off. The answer was given yesterday: yesterday's request comes back, today's stays.
-    const off = await pendingAnswer(id);
-    await q('UPDATE checkpoint_answers SET created_at = created_at - INTERVAL 1 DAY WHERE id = ?', [off]);
-    await q('UPDATE coach_requests SET day = day - INTERVAL 1 DAY WHERE user_id = ?', [w.learner.id]);
-    await q('INSERT INTO coach_requests (user_id, day, used) VALUES (?, UTC_DATE(), 3)', [w.learner.id]);
-    await runAssess(off, 1, createAi({ ai: null }));
-    expect((await q('SELECT status FROM checkpoint_answers WHERE id = ?', [off]))[0].status).toBe('failed');
-    expect((await q('SELECT used FROM coach_requests WHERE user_id = ? AND day = UTC_DATE()', [w.learner.id]))[0].used).toBe(3);
-    expect((await q('SELECT used FROM coach_requests WHERE user_id = ? AND day = UTC_DATE() - INTERVAL 1 DAY', [w.learner.id]))[0].used).toBe(0);
-    // Running the job again gives nothing back twice.
-    await runAssess(off, 1, createAi({ ai: null }));
-    expect(await used()).toBe(3);
-  });
-
-  test('a billed failure in the job keeps the request; a quota stop waits like the budget', async () => {
-    const id = await addCheckpoint(lesson.versionId);
-    const answerId = await pendingAnswer(id);
-    client.answerNext(aiAnswer({ verdict: 'great', feedback: 'x', source_ids: [] }));
-    await runAssess(answerId, 1);
-    expect((await q('SELECT status FROM checkpoint_answers WHERE id = ?', [answerId]))[0].status).toBe('failed');
-    expect(await used()).toBe(1);
-
-    const second = await pendingAnswer(id);
-    client.answerNext(errors.quota());
-    await runAssess(second, 1);
-    expect((await q('SELECT status FROM checkpoint_answers WHERE id = ?', [second]))[0].status).toBe('pending');
-    expect((await jobs('assess_checkpoint')).at(-1).later).toBe(1);
-  });
-
-  test.each([
-    ['the checkpoint was unapproved', () => q("UPDATE checkpoints SET status = 'draft'")],
-    ['a new version was published', async () => {
-      const next = await createLesson(t.db, courseA, 'Other', 'video');
-      await q('UPDATE lesson_versions SET lesson_id = ?, version_no = 2 WHERE id = ?', [lesson.lessonId, next.versionId]);
-      await q("UPDATE lesson_versions SET status = 'archived' WHERE id = ?", [lesson.versionId]);
-      await publish(t.db, { lessonId: lesson.lessonId, versionId: next.versionId });
-    }],
-    ['the learner was deactivated', () => q("UPDATE users SET status = 'deactivated' WHERE id = ?", [w.learner.id])],
-    ['the learner left the team', () => q('DELETE FROM team_members WHERE user_id = ? AND team_id = ?', [w.learner.id, w.teamA.id])],
-  ])('the job re-checks access before calling the AI: %s fails the answer and gives the request back', async (_name, change) => {
-    const id = await addCheckpoint(lesson.versionId);
-    const answerId = await pendingAnswer(id);
+    const a = await as(w.learner, apps.two);
+    expect((await a.post(answerUrl(id), { answer: 'One.' })).status).toBe(200);
+    expect((await a.post(answerUrl(id), { answer: 'Two.' })).status).toBe(200);
     const calls = client.calls.length;
-    await change();
-    try {
-      await runAssess(answerId, 1);
-      expect(client.calls).toHaveLength(calls);
-      expect((await q('SELECT status, pending_key FROM checkpoint_answers WHERE id = ?', [answerId]))[0]).toEqual({ status: 'failed', pending_key: null });
-      expect(await used()).toBe(0);
-    } finally {
-      await q("UPDATE users SET status = 'active' WHERE id = ?", [w.learner.id]);
-      await q('INSERT IGNORE INTO team_members (team_id, user_id, is_lead) VALUES (?, ?, 0)', [w.teamA.id, w.learner.id]);
-    }
-  });
-
-  test.each([
-    ['the coach was switched off (AI_COACH_ENABLED=false)', { mode: 'off', dailyLimit: 50 }],
-    ['the coach is for leads only and the author is a learner', { mode: 'leads', dailyLimit: 50 }],
-  ])('the job re-checks AI_COACH_ENABLED: %s fails the answer, frees it and gives the request back', async (_name, coach) => {
-    const id = await addCheckpoint(lesson.versionId);
-    const answerId = await pendingAnswer(id);
-    const calls = client.calls.length;
-    await runAssess(answerId, 1, ai, coach);
+    const third = await a.post(answerUrl(id), { answer: 'Three.' });
+    expect(third.status).toBe(429);
+    expect(third.body.error).toMatch(/2 coach requests/);
     expect(client.calls).toHaveLength(calls);
-    expect((await q('SELECT status, pending_key FROM checkpoint_answers WHERE id = ?', [answerId]))[0]).toEqual({ status: 'failed', pending_key: null });
+    expect(await used()).toBe(2);
+    expect((await a.get(listUrl())).body.remaining).toBe(0);
+    // Another person has their own.
+    expect((await (await as(learner2, apps.two)).post(answerUrl(id), { answer: 'Mine.' })).status).toBe(200);
+  });
+
+  test('a checkpoint unapproved, deleted or replaced by a new published version is 404 with nothing used', async () => {
+    const id = await addCheckpoint(lesson.versionId);
+    await q("UPDATE checkpoints SET status = 'draft' WHERE id = ?", [id]);
+    expect((await (await as(w.learner)).post(answerUrl(id), { answer: 'x' })).status).toBe(404);
+    await q('DELETE FROM checkpoints WHERE id = ?', [id]);
+    expect((await (await as(w.learner)).post(answerUrl(id), { answer: 'x' })).status).toBe(404);
     expect(await used()).toBe(0);
-    expect((await (await as(w.learner)).post(answerUrl(id), { answer: 'Again.' })).status).toBe(201);   // not blocked
-  });
-
-  test('with the coach for leads only, a lead\'s pending answer is still assessed', async () => {
-    const id = await addCheckpoint(lesson.versionId);
-    client.answerNext(errors.server(), errors.server());
-    const res = await (await as(w.leadA)).post(answerUrl(id), { answer: 'The figures.' });
-    expect(res.body.answer.status).toBe('pending');
-    await runAssess(res.body.answer.id, 1, ai, { mode: 'leads', dailyLimit: 50 });
-    expect((await q('SELECT status FROM checkpoint_answers WHERE id = ?', [res.body.answer.id]))[0].status).toBe('assessed');
-  });
-
-  test('access is re-checked after a budget wait too', async () => {
-    const id = await addCheckpoint(lesson.versionId);
-    spend.monthlyBudgetUsd = 0.01;
-    await q("INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome) VALUES ('coach_answer', 'm', 1, 1, 1, 1, 'ok')");
-    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
-    await runAssess(res.body.answer.id);                                               // waits
-    spend.monthlyBudgetUsd = null;
-    await q('DELETE FROM checkpoint_answers WHERE id < 0');
-    await q('UPDATE assignments SET revoked_at = UTC_TIMESTAMP(3)');
-    await q("UPDATE checkpoints SET status = 'draft'");
-    await runAssess(res.body.answer.id);
     expect(client.calls).toHaveLength(0);
-    expect((await q('SELECT status FROM checkpoint_answers'))[0].status).toBe('failed');
   });
 
-  test('"correct" with no valid source is stored as partial (spec section 9)', async () => {
+  test('checkpoints do not count toward completion', async () => {
     const id = await addCheckpoint(lesson.versionId);
-    client.answerNext(assessed({ verdict: 'correct', source_ids: ['S9'] }));
-    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
-    expect(res.body.answer).toMatchObject({ status: 'assessed', verdict: 'partial', sources: [] });
-    expect(res.body.checkpoint.best).toBe('partial');
+    await q("UPDATE video_progress SET percent = 95 WHERE user_id = ? AND mux_asset_id = ?", [w.learner.id, `as_${lesson.versionId}`]);
+    const before = (await (await as(w.learner)).get(`/api/learn/lessons/${lesson.lessonId}`)).body.lesson.completed;
+    client.answerNext(assessed({ verdict: 'incorrect' }));
+    await (await as(w.learner)).post(answerUrl(id), { answer: 'Wrong.' });
+    const after = (await (await as(w.learner)).get(`/api/learn/lessons/${lesson.lessonId}`)).body.lesson.completed;
+    expect(before).toBe(true);
+    expect(after).toBe(true);
+    await q('DELETE FROM video_progress WHERE user_id = ?', [w.learner.id]);
   });
 
-  test('feedback is stored and sent as plain text, markup untouched', async () => {
-    const id = await addCheckpoint(lesson.versionId);
-    client.answerNext(assessed({ feedback: '<b>Bold</b> <script>alert(1)</script> **stars**' }));
-    const res = await (await as(w.learner)).post(answerUrl(id), { answer: 'x' });
-    expect(res.body.answer.feedback).toBe('<b>Bold</b> <script>alert(1)</script> **stars**');
-    expect(res.headers['content-type']).toMatch(/application\/json/);
-  });
-
-  test('a checkpoint deleted between opening and saving the answer is 404', async () => {
-    const id = await addCheckpoint(lesson.versionId);
-    const { answerCheckpoint } = await import('../server/services/checkpoints.js');
-    const racing = { ...t.db, query: async (sql, params) => {
-      if (/^INSERT INTO checkpoint_answers/.test(sql)) await t.db.query('DELETE FROM checkpoints WHERE id = ?', [id]);
-      return t.db.query(sql, params);
-    } };
-    const user = (await q('SELECT id, role, status FROM users WHERE id = ?', [w.learner.id]))[0];
-    await expect(answerCheckpoint(racing, { config: testConfig({ coach: ON }), ai }, user, id, 'x')).rejects.toMatchObject({ status: 404 });
+  test('a lead edit makes an AI checkpoint the lead\'s own, so a later AI draft keeps it', async () => {
+    const id = await addCheckpoint(lesson.versionId, { ai: true, approved: false });
+    const a = await as(w.leadA);
+    const edited = await a.put(`${leadUrl()}/${id}`, { seconds: 95, question: 'What must match, exactly?', expectedAnswer: 'The figures.' });
+    expect(edited.body.checkpoints[0]).toMatchObject({ id, aiDrafted: false });
+    await a.post(`${leadUrl()}/draft`, {});
+    client.answerNext(drafted([draftItem()]));
+    await runDraft(lesson.versionId, 1, JSON.parse((await jobs('draft_checkpoints'))[0].payload));
+    expect(await q('SELECT id FROM checkpoints WHERE id = ?', [id])).toHaveLength(1);
   });
 });
 
 describe('worker', () => {
-  test('has both checkpoint handlers registered', async () => {
+  test('has the draft handler; old queued assess_checkpoint jobs end as done without doing anything (D1)', async () => {
     const source = await readFile(new URL('../scripts/worker.js', import.meta.url), 'utf8');
     expect(source).toMatch(/draft_checkpoints: draftCheckpointsHandler\(\{ ai: createAi\(config\) \}\)/);
-    expect(source).toMatch(/assess_checkpoint: assessCheckpointHandler\(\{ ai: createAi\(config\), config \}\)/);
+    expect(source).toMatch(/assess_checkpoint: retiredJob\b/);
+    expect(source).not.toMatch(/assessCheckpoint/);
+    await q("INSERT INTO jobs (type, payload) VALUES ('assess_checkpoint', ?)", [JSON.stringify({ answerId: 12 })]);
+    const result = await runWorker({ db: t.db, handlers: { assess_checkpoint: retiredJob } });
+    expect(result).toEqual({ done: 1, failed: 0 });
+    expect((await q("SELECT status FROM jobs WHERE type = 'assess_checkpoint'"))[0].status).toBe('done');
+    expect(client.calls).toHaveLength(0);
   });
 });
 
-describe('migration 015', () => {
-  test('is safe to run again', async () => {
+describe('migrations 015 and 016', () => {
+  test('are safe to run again: checkpoints stay, the answers table stays gone, coach_messages has its reason', async () => {
     const id = await addCheckpoint(lesson.versionId);
-    const sql = await readFile(path.join(MIGRATIONS_DIR, '015_checkpoints.sql'), 'utf8');
-    for (const statement of sql.split(/;\s*(?:\r?\n|$)/).map((x) => x.trim()).filter(Boolean)) await t.db.pool.query(statement);
+    for (const file of ['015_checkpoints.sql', '016_unrecorded_checkpoints.sql', '016_unrecorded_checkpoints.sql']) {
+      const sql = await readFile(path.join(MIGRATIONS_DIR, file), 'utf8');
+      for (const statement of sql.split(/;\s*(?:\r?\n|$)/).map((x) => x.trim()).filter(Boolean)) await t.db.pool.query(statement);
+    }
     expect(await q('SELECT id FROM checkpoints WHERE id = ?', [id])).toHaveLength(1);
+    expect(await q("SELECT TABLE_NAME FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'checkpoint_answers'")).toEqual([]);
+    expect(await q("SELECT COLUMN_TYPE AS type FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'coach_messages' AND column_name = 'reason'"))
+      .toEqual([{ type: "enum('not_covered','watch_more')" }]);
   });
 });

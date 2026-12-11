@@ -1,6 +1,5 @@
 import { lstat, readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { abandonAnswer } from '../services/checkpoints.js';
 import { STORED_NAME } from '../storage.js';
 
 const DAY_MS = 86_400_000;
@@ -45,10 +44,10 @@ export function cleanupHandler({ uploadDir }) {
     await sweep('jobsFailed', "DELETE FROM jobs WHERE status = 'failed' AND created_at < UTC_TIMESTAMP(3) - INTERVAL 30 DAY");
     await sweep('events', 'DELETE FROM webhook_events WHERE received_at < UTC_TIMESTAMP(3) - INTERVAL 30 DAY');
 
-    // Retention (spec section 15): coach chat, handled escalations, daily request counts and finished checkpoint
-    // answers are kept 12 months. A learner message is never younger than its coach answer, and deleting it would delete
-    // the answer anyway (question_id cascades); an escalation keeps its own copy of the question and answer (message_id becomes NULL). Open escalations and pending
-    // answers stay.
+    // Retention (spec section 15): coach chat, handled escalations and daily request counts are kept 12 months. A
+    // learner message is never younger than its coach answer, and deleting it would delete the answer anyway
+    // (question_id cascades); an escalation keeps its own copy of the question and answer (message_id becomes NULL).
+    // Open escalations stay. Checkpoint answers are not recorded at all (plan 2026-12-11, D1).
     // Coach answers first, so the count is not hidden by the cascade (affectedRows leaves cascaded rows out).
     counts.coachMessages = 0;
     for (const role of ['coach', 'learner']) {
@@ -58,7 +57,13 @@ export function cleanupHandler({ uploadDir }) {
     await sweep('escalations', `DELETE FROM escalations WHERE (status = 'closed' AND closed_at < UTC_TIMESTAMP(3) - INTERVAL 12 MONTH)
       OR (status = 'answered' AND replied_at < UTC_TIMESTAMP(3) - INTERVAL 12 MONTH)`);
     await sweep('coachRequests', 'DELETE FROM coach_requests WHERE day < DATE(UTC_TIMESTAMP(3) - INTERVAL 12 MONTH)');
-    await sweep('answers', "DELETE FROM checkpoint_answers WHERE status <> 'pending' AND created_at < UTC_TIMESTAMP(3) - INTERVAL 12 MONTH");
+
+    // Retention (spec section 15, decided 11 December 2026, D3): AI usage rows and budget email marks are kept for this
+    // UTC calendar month and the previous one (what the AI usage screen shows); the audit log is kept 12 months.
+    const previousMonth = "DATE_FORMAT(UTC_TIMESTAMP(3) - INTERVAL 1 MONTH, '%Y-%m')";
+    await sweep('aiUsage', `DELETE FROM ai_usage WHERE created_at < CONCAT(${previousMonth}, '-01')`);
+    await sweep('aiBudgetAlerts', `DELETE FROM ai_budget_alerts WHERE month < ${previousMonth}`);
+    await sweep('audit', 'DELETE FROM audit_log WHERE created_at < UTC_TIMESTAMP(3) - INTERVAL 12 MONTH');
 
     // Retention (spec section 15, decided 11 December 2026): a person's quiz attempts on every lesson of a course go 3
     // months after they fully completed it. Fully completed means every required lesson whose published version exists
@@ -84,14 +89,6 @@ export function cleanupHandler({ uploadDir }) {
       ) r ON r.course_id = c.course_id
       WHERE c.done = r.required AND c.finished < UTC_TIMESTAMP(3) - INTERVAL 3 MONTH`);
 
-    // A checkpoint answer left pending for over a day with no assess_checkpoint job waiting or running for it (the
-    // worker gave up, or the job was lost) fails, frees its checkpoint and gives its coach request back.
-    const stuck = await db.query(
-      `SELECT a.id FROM checkpoint_answers a WHERE a.status = 'pending' AND a.created_at < UTC_TIMESTAMP(3) - INTERVAL 1 DAY
-       AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.type = 'assess_checkpoint' AND j.status IN ('queued', 'running')
-         AND JSON_EXTRACT(j.payload, '$.answerId') = a.id)`);
-    for (const { id } of stuck) await abandonAnswer(db, id);
-    counts.stuckAnswers = stuck.length;
     counts.failed = 0;
 
     // A file counts as unused only when no material row names it. One day's grace covers an upload that is mid-way.

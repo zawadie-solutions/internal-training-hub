@@ -286,7 +286,7 @@ describe('the budget email (send_email kind ai_budget)', () => {
     expect(mailer.sent[1].text).toMatch(/All AI work is stopped until the month ends/);
     expect(mailer.sent[1].text).toMatch(/AI quiz and checkpoint drafts fail/);
     expect(mailer.sent[1].text).toMatch(/the coach is unavailable/);
-    expect(mailer.sent[1].text).toMatch(/checkpoint answers wait as pending/);
+    expect(mailer.sent[1].text).toMatch(/checkpoint answers cannot be checked, and learners are told to try again later/);
   });
 
   test('skipped for a deactivated admin, a past month, or a budget raised or removed since', async () => {
@@ -311,9 +311,9 @@ describe('GET /api/admin/ai-usage (FR-ADM-03)', () => {
     expect((await admin.get('/api/admin/ai-usage')).status).toBe(200);
   });
 
-  test('with no use: this month and the 6 before it, all zero, newest first', async () => {
+  test('with no use: this month and the previous one only (D3), all zero, newest first', async () => {
     const { body } = await admin.get('/api/admin/ai-usage');
-    expect(body.months).toHaveLength(7);
+    expect(body.months).toHaveLength(2);
     expect(body.months[0]).toEqual({ month: utcMonth().month, calls: 0, failures: 0, tokensIn: 0, tokensOut: 0, costUsd: 0, tasks: [] });
     expect(body.months.map((m) => m.month)).toEqual([...body.months.map((m) => m.month)].sort().reverse());
     expect(body).toMatchObject({ budgetUsd: 10, prices: PRICES, current: { spentUsd: 0, percentUsed: 0, stopped: false } });
@@ -322,12 +322,12 @@ describe('GET /api/admin/ai-usage (FR-ADM-03)', () => {
   test('calls, failures, tokens and estimated cost by month and task, the budget used, and no person anywhere', async () => {
     const now = new Date();
     const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 10));
-    const sevenBack = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 7, 10));
+    const twoBack = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 10));
     await spent(2, { tokensIn: 1000, tokensOut: 100 });
     await spent(1.5, { tokensIn: 500, tokensOut: 50, outcome: 'timeout' });
     await spent(0.25, { task: 'coach_answer', tokensIn: 10, tokensOut: 5 });
     await spent(null, { at: lastMonth, tokensIn: 1_000_000, tokensOut: 0 });     // estimated: 2 dollars
-    await spent(99, { at: sevenBack });                                            // older than the screen shows
+    await spent(99, { at: twoBack });                                              // older than the screen shows (and kept by cleanup)
     const { body } = await admin.get('/api/admin/ai-usage');
     expect(body.months[0]).toMatchObject({ calls: 3, failures: 1, tokensIn: 1510, tokensOut: 155, costUsd: 3.75 });
     expect(body.months[0].tasks).toEqual([

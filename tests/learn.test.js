@@ -107,7 +107,7 @@ describe('who can open a course (S5)', () => {
     // A lesson with neither video nor SOP counts as complete (G6).
     expect(list.body.courses).toEqual([expect.objectContaining({ id: courseId, title: 'Pre-Setup basics', teamId: w.teamA.id, lessonCount: 1, progress: { completed: 1, total: 1, percent: 100 }, dueDate: null, overdue: false })]);
     const course = await learner.get(url.course());
-    expect(course.body.lessons).toEqual([{ id: published.lessonId, kind: 'video', title: 'Published lesson', isRequired: true, status: 'completed' }]);
+    expect(course.body.lessons).toEqual([{ id: published.lessonId, kind: 'video', title: 'Published lesson', isRequired: true, status: 'completed', durationSeconds: null }]);
     expect(course.text).not.toContain('Secret draft');
   });
 
@@ -203,6 +203,20 @@ describe('who can open a course (S5)', () => {
 });
 
 describe('the lesson (FR-LRN-01, FR-PUB-01)', () => {
+  test('each listed lesson has its video length once the video is ready, null otherwise (D5)', async () => {
+    const second = await createLesson(t.db, courseId, 'Second lesson');
+    await publish(second);
+    const third = await createLesson(t.db, courseId, 'Third lesson');
+    await publish(third);
+    await video(published.versionId, 'pb_d');
+    await q("INSERT INTO videos (lesson_version_id, mux_asset_id, mux_playback_id, status, duration_seconds) VALUES (?, 'as_wait', NULL, 'processing', 90)", [second.versionId]);
+    const { lessonId: sopId } = await sopLesson('d.txt');
+    const durations = (body) => body.lessons.map((l) => [l.id, l.durationSeconds]);
+    const expected = [[published.lessonId, 60], [second.lessonId, null], [third.lessonId, null], [sopId, null]];
+    expect(durations((await learner.get(url.lesson())).body)).toEqual(expected);
+    expect(durations((await learner.get(url.course())).body)).toEqual(expected);
+  });
+
   test('shows the published version with its kind, screenshots and own documents, never the draft', async () => {
     const lessonSop = await material('lesson_version_id', published.versionId, { name: 'old.txt' });
     const shot = await material('lesson_version_id', published.versionId, { type: 'screenshot', name: 's.png', ext: 'png' });

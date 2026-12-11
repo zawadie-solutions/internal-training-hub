@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { claim, complete, fail, recoverStale } from './jobs.js';
 
+/**
+ * The handler for a job type that is no longer used (assess_checkpoint since plan 2026-12-11, D1): jobs already queued
+ * end as done without doing anything, so the worker never fails or retries them.
+ */
+export const retiredJob = async () => {};
+
 export async function runWorker({ db, handlers, budgetMs = 4 * 60_000, now = Date.now }) {
   const workerId = randomUUID();
   const deadline = now() + budgetMs;

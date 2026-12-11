@@ -1,7 +1,6 @@
 import { createAi } from '../server/ai/provider.js';
 import { loadConfig } from '../server/config.js';
 import { createDb } from '../server/db.js';
-import { assessCheckpointHandler } from '../server/handlers/assessCheckpoint.js';
 import { cleanupHandler } from '../server/handlers/cleanup.js';
 import { draftCheckpointsHandler } from '../server/handlers/draftCheckpoints.js';
 import { draftQuestionsHandler } from '../server/handlers/draftQuestions.js';
@@ -12,7 +11,7 @@ import { sendEmailHandler } from '../server/handlers/sendEmail.js';
 import { ensureRecurring, recurringRules } from '../server/recurring.js';
 import { createMailer } from '../server/services/mail.js';
 import { createMuxVideo } from '../server/video/mux.js';
-import { runWorker } from '../server/worker.js';
+import { retiredJob, runWorker } from '../server/worker.js';
 
 let db;
 try {
@@ -28,7 +27,8 @@ try {
     cleanup: cleanupHandler({ uploadDir: config.uploadDir }),
     draft_questions: draftQuestionsHandler({ ai: createAi(config) }),
     draft_checkpoints: draftCheckpointsHandler({ ai: createAi(config) }),
-    assess_checkpoint: assessCheckpointHandler({ ai: createAi(config), config }),
+    // Checkpoint answers are no longer recorded or assessed later (D1): jobs still queued end as done.
+    assess_checkpoint: retiredJob,
   };
   // A failure here must not stop the worker from sending the emails that are waiting.
   // One rule at a time: a failing rule must not keep the others from being queued.

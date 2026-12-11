@@ -38,7 +38,7 @@ beforeEach(async () => {
   await t.db.query('DELETE FROM webhook_events');
   await t.db.query('DELETE FROM rate_limits');
   await t.db.query('DELETE FROM auth_tokens');
-  for (const table of ['escalations', 'coach_messages', 'coach_requests', 'checkpoint_answers', 'checkpoints']) await t.db.query(`DELETE FROM ${table}`);
+  for (const table of ['escalations', 'coach_messages', 'coach_requests', 'checkpoints', 'ai_usage', 'ai_budget_alerts', 'audit_log']) await t.db.query(`DELETE FROM ${table}`);
 });
 
 const q = (sql, params) => t.db.query(sql, params);
@@ -94,17 +94,12 @@ describe('cleanup job: database rows', () => {
   });
 });
 
-describe('cleanup job: 12-month retention of coach chat and checkpoint answers (spec section 15)', () => {
+describe('cleanup job: 12-month retention of coach chat (spec section 15)', () => {
   const ago = (months, extraDays = 0) => `UTC_TIMESTAMP(3) - INTERVAL ${months} MONTH - INTERVAL ${extraDays} DAY`;
   const message = async (role, when, questionId = null) => (await q(
     `INSERT INTO coach_messages (user_id, lesson_id, lesson_version_id, role, question_id, content, created_at) VALUES (?, ?, ?, ?, ?, 'x', ${when})`,
     [w.learner.id, lessonId, versionId, role, questionId])).insertId;
   const pair = async (when) => { const asked = await message('learner', when); return { asked, answered: await message('coach', when, asked) }; };
-  const checkpoint = async () => (await q(
-    "INSERT INTO checkpoints (lesson_version_id, video_seconds, question, expected_answer, source_refs, status) VALUES (?, 60, 'Q?', 'A.', '[]', 'approved')", [versionId])).insertId;
-  const answer = async (checkpointId, status, when, userId = w.learner.id) => (await q(
-    `INSERT INTO checkpoint_answers (checkpoint_id, user_id, answer, status, pending_key, created_at) VALUES (?, ?, 'x', ?, ?, ${when})`,
-    [checkpointId, userId, status, status === 'pending' ? checkpointId : null])).insertId;
 
   test('deletes coach messages older than 12 months, both turns of a pair; an escalation keeps its own copy', async () => {
     const old = await pair(ago(12, 1));
@@ -137,23 +132,12 @@ describe('cleanup job: 12-month retention of coach chat and checkpoint answers (
     expect((await q('SELECT used FROM coach_requests ORDER BY used')).map((r) => r.used)).toEqual([1, 2]);
   });
 
-  test('deletes assessed and failed checkpoint answers older than 12 months; newer ones and pending ones stay', async () => {
-    const c1 = await checkpoint();
-    const c2 = await checkpoint();
-    await answer(c1, 'assessed', ago(12, 1));
-    await answer(c1, 'failed', ago(12, 1));
-    const recent = await answer(c1, 'assessed', ago(11));
-    const pending = await answer(c2, 'pending', ago(12, 1));
-    await q("INSERT INTO jobs (type, payload) VALUES ('assess_checkpoint', ?)", [JSON.stringify({ answerId: pending })]);   // still being looked at
-    await clean();
-    expect((await q('SELECT id FROM checkpoint_answers ORDER BY id')).map((r) => r.id)).toEqual([recent, pending]);
-  });
-
   test('counts each purge in the log line', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     await pair(ago(13));
     await clean();
-    expect(log.mock.calls.at(-1).join(' ')).toMatch(/coachMessages 2.*escalations 0.*coachRequests 0.*answers 0.*stuckAnswers 0/);
+    expect(log.mock.calls.at(-1).join(' ')).toMatch(/coachMessages 2.*escalations 0.*coachRequests 0.*aiUsage 0.*aiBudgetAlerts 0.*audit 0/);
+    expect(log.mock.calls.at(-1).join(' ')).not.toMatch(/answers/i);
   });
 });
 
@@ -327,36 +311,47 @@ describe('cleanup job: quiz attempts 3 months after the course was fully complet
   });
 });
 
-describe('cleanup job: checkpoint answers stuck as pending (C5)', () => {
-  const checkpoint = async () => (await q(
-    "INSERT INTO checkpoints (lesson_version_id, video_seconds, question, expected_answer, source_refs, status) VALUES (?, 60, 'Q?', 'A.', '[]', 'approved')", [versionId])).insertId;
-  const pending = async (checkpointId, hoursAgo) => (await q(
-    "INSERT INTO checkpoint_answers (checkpoint_id, user_id, answer, status, pending_key, created_at) VALUES (?, ?, 'x', 'pending', ?, UTC_TIMESTAMP(3) - INTERVAL ? HOUR)",
-    [checkpointId, w.learner.id, checkpointId, hoursAgo])).insertId;
-  const job = (answerId, status, type = 'assess_checkpoint') => q('INSERT INTO jobs (type, status, payload) VALUES (?, ?, ?)', [type, status, JSON.stringify({ answerId })]);
-  const row = async (id) => (await q('SELECT status, pending_key FROM checkpoint_answers WHERE id = ?', [id]))[0];
+describe('cleanup job: AI usage kept for this month and the previous one, the audit log 12 months (D3, FR-ADM-03)', () => {
+  // The first instant of the month `back` months before this UTC month, as SQL.
+  const monthStart = (back) => `STR_TO_DATE(CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3) - INTERVAL ${back} MONTH, '%Y-%m'), '-01'), '%Y-%m-%d')`;
+  const usage = (task, when) => q(`INSERT INTO ai_usage (task, model, tokens_in, tokens_out, cost_usd, latency_ms, outcome, created_at) VALUES (?, 'm', 1, 1, 0.01, 1, 'ok', ${when})`, [task]);
+  const monthKey = (back) => `DATE_FORMAT(UTC_TIMESTAMP(3) - INTERVAL ${back} MONTH, '%Y-%m')`;
 
-  test('an answer pending more than a day with no waiting or running job fails, frees its checkpoint and gives the request back', async () => {
-    const [c1, c2, c3, c4, c5] = [await checkpoint(), await checkpoint(), await checkpoint(), await checkpoint(), await checkpoint()];
-    const given = await pending(c1, 30);
-    await job(given, 'failed');                                 // the worker gave up on it
-    const orphan = await pending(c2, 30);                       // no job at all
-    const waiting = await pending(c3, 30);
-    await job(waiting, 'queued');                               // waiting for the budget: kept
-    const running = await pending(c4, 30);
-    await job(running, 'running');
-    const young = await pending(c5, 2);                         // less than a day: kept
-    await job(young, 'failed');
-    await job(orphan, 'queued', 'draft_checkpoints');           // another type naming the same id does not count
-    // The answers' day had 5 requests used; the two abandoned answers give back 2, leaving 3.
-    await q('INSERT INTO coach_requests (user_id, day, used) VALUES (?, DATE(UTC_TIMESTAMP(3) - INTERVAL 30 HOUR), 5)', [w.learner.id]);
+  test('deletes ai_usage rows from before the previous UTC calendar month; this month and the previous one stay', async () => {
+    await usage('two_months_back', `${monthStart(2)} + INTERVAL 3 DAY`);
+    await usage('last_moment_before', `${monthStart(1)} - INTERVAL 1 SECOND`);
+    await usage('previous_first_moment', monthStart(1));
+    await usage('previous_month', `${monthStart(1)} + INTERVAL 10 DAY`);
+    await usage('this_month', 'UTC_TIMESTAMP(3)');
     await clean();
-    expect(await row(given)).toEqual({ status: 'failed', pending_key: null });
-    expect(await row(orphan)).toEqual({ status: 'failed', pending_key: null });
-    for (const id of [waiting, running, young]) expect((await row(id)).status).toBe('pending');
-    expect((await q('SELECT used FROM coach_requests WHERE user_id = ?', [w.learner.id]))[0].used).toBe(3);
-    await clean();                                              // nothing given back twice
-    expect((await q('SELECT used FROM coach_requests WHERE user_id = ?', [w.learner.id]))[0].used).toBe(3);
+    expect((await q('SELECT task FROM ai_usage ORDER BY id')).map((r) => r.task)).toEqual(['previous_first_moment', 'previous_month', 'this_month']);
+    await clean();
+    expect(await q('SELECT task FROM ai_usage')).toHaveLength(3);
+  });
+
+  test('deletes budget email marks of months before the previous one', async () => {
+    await q(`INSERT INTO ai_budget_alerts (month, level) VALUES (${monthKey(2)}, 80), (${monthKey(2)}, 100), (${monthKey(1)}, 80), (${monthKey(0)}, 80), (${monthKey(0)}, 100)`);
+    await clean();
+    const kept = await q(`SELECT month = ${monthKey(0)} AS current, level FROM ai_budget_alerts ORDER BY month, level`);
+    expect(kept.map((r) => [r.current, r.level])).toEqual([[0, 80], [1, 80], [1, 100]]);
+  });
+
+  test('deletes audit_log rows older than 12 months; newer ones stay', async () => {
+    const entry = (action, when) => q(`INSERT INTO audit_log (actor_id, action, target_type, target_id, created_at) VALUES (?, ?, 'user', 1, ${when})`, [w.admin.id, action]);
+    await entry('old', 'UTC_TIMESTAMP(3) - INTERVAL 12 MONTH - INTERVAL 1 DAY');
+    await entry('nearly', 'UTC_TIMESTAMP(3) - INTERVAL 12 MONTH + INTERVAL 1 DAY');
+    await entry('new', 'UTC_TIMESTAMP(3)');
+    await clean();
+    expect((await q('SELECT action FROM audit_log ORDER BY id')).map((r) => r.action)).toEqual(['nearly', 'new']);
+  });
+
+  test('counts each purge in the log line', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await usage('old', `${monthStart(3)}`);
+    await q(`INSERT INTO ai_budget_alerts (month, level) VALUES (${monthKey(4)}, 80)`);
+    await q("INSERT INTO audit_log (actor_id, action, target_type, created_at) VALUES (NULL, 'x', 'user', UTC_TIMESTAMP(3) - INTERVAL 13 MONTH)");
+    await clean();
+    expect(log.mock.calls.at(-1).join(' ')).toMatch(/aiUsage 1, aiBudgetAlerts 1, audit 1/);
   });
 });
 

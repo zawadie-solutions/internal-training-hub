@@ -104,9 +104,19 @@ async function openCourse(db, user, courseId) {
   return row ? courseJson(row) : null;
 }
 
+/**
+ * A course's published lessons in order. durationSeconds is the whole seconds of the published version's video once it
+ * is ready to play (the "Course lessons" list, plan 2026-12-11 D5), otherwise null.
+ */
 const publishedLessons = async (db, courseId) => (await db.query(
-  `SELECT pl.id, pl.kind, pl.is_required, pv.title FROM ${PUBLISHED_LESSONS} WHERE pl.course_id = ? ORDER BY pl.position, pl.id`, [courseId]))
-  .map((row) => ({ id: row.id, kind: row.kind, title: row.title, isRequired: Boolean(row.is_required) }));
+  `SELECT pl.id, pl.kind, pl.is_required, pv.title,
+     CASE WHEN vd.status = 'ready' AND vd.mux_playback_id IS NOT NULL THEN vd.duration_seconds END AS duration_seconds
+   FROM ${PUBLISHED_LESSONS} LEFT JOIN videos vd ON vd.lesson_version_id = pv.id
+   WHERE pl.course_id = ? ORDER BY pl.position, pl.id`, [courseId]))
+  .map((row) => ({
+    id: row.id, kind: row.kind, title: row.title, isRequired: Boolean(row.is_required),
+    durationSeconds: row.duration_seconds === null || row.duration_seconds === undefined ? null : Math.round(Number(row.duration_seconds)),
+  }));
 
 /**
  * All a learner is told about a file, and for an SOP whether they have read it. Never the lead's details
