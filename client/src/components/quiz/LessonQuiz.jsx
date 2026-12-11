@@ -48,9 +48,10 @@ function WrongAnswers({ questions, answers, results }) {
  * the score and, for wrong answers, the person's answer with the explanation (never the right option). Render it only when `lesson.hasQuiz`; key it
  * by lesson. `unlockKey` changes when the watch or read condition may have just been met, which fetches the quiz again.
  * `onPassed()` hears of a pass, so that the page can show the completion and update course progress.
- * `next` and `courseId` say where to go on after a pass.
+ * `next` and `courseId` say where to go on after a pass. `onStanding({ passed, completed, bestScore, passPercent })`
+ * (optional) hears the person's standing whenever it is known or changes, for the completion checklist.
  */
-export default function LessonQuiz({ lessonId, unlockKey, onPassed, next, courseId }) {
+export default function LessonQuiz({ lessonId, unlockKey, onPassed, onStanding, next, courseId }) {
   const path = `/learn/lessons/${encodeURIComponent(lessonId)}/quiz`;
   const [state, setState] = useState({ phase: 'loading' });
   const [answers, setAnswers] = useState({});
@@ -96,6 +97,15 @@ export default function LessonQuiz({ lessonId, unlockKey, onPassed, next, course
     if (first.current) { first.current = false; return; }
     load({ silent: true });
   }, [unlockKey, load]);
+
+  const standing = state.phase === 'ok' ? state.data : null;
+  const standingHeard = useRef(onStanding);
+  standingHeard.current = onStanding;
+  const standingKey = standing ? `${standing.passed}:${standing.completed}:${standing.bestScore}:${standing.passPercent}` : '';
+  useEffect(() => {
+    if (!standing) return;
+    standingHeard.current?.({ passed: standing.passed, completed: standing.completed, bestScore: standing.bestScore, passPercent: standing.passPercent });
+  }, [standingKey]);
 
   useEffect(() => {
     if (focusWhat === 'questions') form.current?.querySelector('input[type="radio"]')?.focus();

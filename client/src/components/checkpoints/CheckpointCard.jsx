@@ -2,37 +2,33 @@ import { useEffect, useId, useRef, useState } from 'react';
 import FormError from '../FormError.jsx';
 import Icon from '../Icon.jsx';
 import { formatClock } from '../lesson/format.js';
-import { card, inputClass, primaryButton, secondaryButton, smallButton } from '../ui.js';
+import { inputClass, primaryButton, secondaryButton, smallButton } from '../ui.js';
 import { VERDICT_WORDS } from './useCheckpoints.js';
 
 const clock = (seconds) => formatClock(seconds * 1000);
-const amberBox = 'rounded-sm border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800';
+const amberBox = 'rounded-md border border-amber-200 bg-amber-50 p-4 text-amber-800';
+const chip = 'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold';
+const VERDICTS = ['correct', 'partial', 'incorrect'];
+// Chips and the feedback panel: the verdict is always said in words too.
 const VERDICT_STYLE = {
-  correct: { icon: 'check_circle', className: 'border-success bg-success-soft text-success' },
-  partial: { icon: 'adjust', className: 'border-amber-200 bg-amber-50 text-amber-800' },
-  incorrect: { icon: 'cancel', className: 'border-danger bg-danger-soft text-danger' },
+  correct: { icon: 'check_circle', chip: 'border-success bg-success-soft text-success', box: 'border-success bg-success-soft/40', title: 'text-success', iconClass: 'text-success' },
+  partial: { icon: 'info', chip: 'border-amber-200 bg-amber-50 text-amber-800', box: 'border-amber-200 bg-amber-50', title: 'text-amber-900', iconClass: 'text-amber-600' },
+  incorrect: { icon: 'cancel', chip: 'border-danger bg-danger-soft text-danger', box: 'border-danger bg-danger-soft/50', title: 'text-danger', iconClass: 'text-danger' },
 };
+const SOURCE_ICONS = { video: 'play_circle', sop: 'description', screenshot: 'image' };
 
-/** Where a checkpoint stands for this person, in words. */
-function standing(c) {
-  if (c.latest?.status === 'pending') return 'Answer waiting to be assessed';
-  if (c.best) return `Best result: ${VERDICT_WORDS[c.best]}`;
-  if (c.latest?.status === 'failed') return 'Answer could not be assessed';
-  return 'Not answered';
-}
-
-/** Video times the feedback cites. Each one moves the player there. */
+/** Where the feedback came from. Each one goes there (for a checkpoint, a time in the video). */
 function Sources({ sources, onSource }) {
   const [note, setNote] = useState('');
   if (!sources?.length) return null;
   return (
     <div className="mt-2">
-      <p className="text-xs font-bold text-ink-soft">Sources</p>
-      <ul className="mt-1 flex flex-wrap gap-2">
-        {sources.map((s) => (
-          <li key={s.id} className="min-w-0 max-w-full">
-            <button type="button" className={`${smallButton} max-w-full text-left`} onClick={() => setNote(onSource(s.link) ?? '')}>
-              <Icon name="play_circle" className="!text-base shrink-0" />
+      <p className="sr-only">Sources</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {sources.map((s, i) => (
+          <li key={s.id ?? i} className="min-w-0 max-w-full">
+            <button type="button" className={`${smallButton} max-w-full px-2 py-1 text-left text-xs`} onClick={() => setNote(onSource(s.link) ?? '')}>
+              <Icon name={SOURCE_ICONS[s.type ?? s.link?.type] ?? 'play_circle'} className="!text-sm shrink-0 text-primary" />
               <span className="min-w-0 break-words">{s.label}</span>
             </button>
           </li>
@@ -43,198 +39,155 @@ function Sources({ sources, onSource }) {
   );
 }
 
-/** The person's last answer to the question on screen and what became of it. */
-function LastAnswer({ answer, onSource }) {
-  if (answer.status === 'pending') {
-    return (
-      <div className="rounded-sm border border-line bg-surface-low p-3">
-        <p className="flex items-center gap-2 font-semibold"><Icon name="hourglass_top" className="text-ink-soft" />Your answer is waiting to be assessed</p>
-        <p className="mt-1 text-ink-soft">It is saved. You can keep watching; the feedback appears here when it is ready.</p>
-        <p className="mt-2 whitespace-pre-wrap break-words">{answer.answer}</p>
-      </div>
-    );
-  }
-  if (answer.status === 'failed') {
-    return (
-      <div role="alert" className={amberBox}>
-        <p className="font-bold text-amber-900">Your answer could not be assessed</p>
-        <p className="break-words">{answer.error ?? 'Answer again.'}</p>
-      </div>
-    );
-  }
-  const style = VERDICT_STYLE[answer.verdict] ?? VERDICT_STYLE.partial;
-  return (
-    <div className="space-y-2">
-      <p className={`inline-flex items-center gap-2 rounded-sm border px-2 py-1 font-bold ${style.className}`}>
-        <Icon name={style.icon} />Result: {VERDICT_WORDS[answer.verdict] ?? answer.verdict}
-      </p>
-      <div>
-        <p className="text-xs font-bold text-ink-soft">Your answer</p>
-        <p className="whitespace-pre-wrap break-words">{answer.answer}</p>
-      </div>
-      {answer.feedback && (
-        <div>
-          <p className="text-xs font-bold text-ink-soft">Feedback</p>
-          {/* Plain text: React escapes it. */}
-          <p className="whitespace-pre-wrap break-words">{answer.feedback}</p>
-        </div>
-      )}
-      <Sources sources={answer.sources} onSource={onSource} />
-    </div>
-  );
-}
-
-/** The question the video stopped at (or the person chose), with the answer box and the result. */
-function Question({ checkpoint, reason, takeFocus, cps, max, remaining, dailyLimit, onSource, onContinue }) {
-  const { answer, sending, problem, noteTyping } = cps;
-  const latest = checkpoint.latest;
-  const [again, setAgain] = useState(false);
-  const [draft, setDraft] = useState(latest?.status === 'failed' ? latest.answer : '');
-  const heading = useRef(null);
+/** The question the video stopped at, with the answer box and, once assessed, the result (shown, never kept). */
+function Question({ checkpoint, takeFocus, cps, max, remaining, dailyLimit, onSource, onContinue, titleId }) {
+  const { answer, sending, result, clearResult, problem, noteTyping } = cps;
+  const [draft, setDraft] = useState('');
   const box = useRef(null);
+  const resultBox = useRef(null);
   const ids = useId();
   const used = remaining <= 0;
-  const showBox = !latest || latest.status === 'failed' || (again && latest.status !== 'pending');
 
-  // Focus comes here when the person chose the question or was at the video; otherwise the hook announced it.
+  // Focus comes to the answer box when the person was at the video; otherwise the hook announced the question.
   const focusOnOpen = useRef(takeFocus);
-  useEffect(() => { if (focusOnOpen.current) heading.current?.focus(); }, []);
+  useEffect(() => { if (focusOnOpen.current) box.current?.focus({ preventScroll: true }); }, []);
   // An answer being typed keeps this question on screen when the video passes another checkpoint.
-  const typed = showBox && draft.trim() !== '';
+  const typed = !result && draft.trim() !== '';
   useEffect(() => { noteTyping(typed); }, [typed, noteTyping]);
   useEffect(() => () => noteTyping(false), [noteTyping]);
-  // A failed answer (at once or after waiting) comes back to the box so that it can be sent again.
-  const failedId = latest?.status === 'failed' ? latest.id : null;
-  const failedText = failedId ? latest.answer : '';
-  useEffect(() => { if (failedId) setDraft((d) => d || failedText); }, [failedId, failedText]);
 
   async function onSubmit(event) {
     event.preventDefault();
-    if (sending || used) return;
-    if (await answer(checkpoint.id, draft)) {
-      setAgain(false);
-      setDraft('');
-      heading.current?.focus();
-    } else box.current?.focus();
+    if (sending || used || result) return;
+    if (await answer(checkpoint.id, draft)) setTimeout(() => resultBox.current?.focus());
+    else box.current?.focus();
   }
 
+  function again() {
+    clearResult();
+    setTimeout(() => box.current?.focus());
+  }
+
+  const style = result ? VERDICT_STYLE[result.verdict] ?? VERDICT_STYLE.partial : null;
   return (
-    <div className="space-y-3">
-      <h3 ref={heading} tabIndex={-1} className="font-bold focus:outline-none">
-        Question at {clock(checkpoint.seconds)}
-      </h3>
-      <p className="text-sm text-ink-soft">
-        {reason === 'reached' ? 'The video paused for this question. Answering is optional and does not affect completing the lesson.' : 'Answering is optional and does not affect completing the lesson.'}
-      </p>
-      <p className="whitespace-pre-wrap break-words text-lg font-semibold">{checkpoint.question}</p>
-
-      {latest && <LastAnswer answer={latest} onSource={onSource} />}
-      {checkpoint.attempts > 1 && checkpoint.best && <p className="text-sm text-ink-soft">Answers given: {checkpoint.attempts}. Best result: {VERDICT_WORDS[checkpoint.best]}.</p>}
-
-      {showBox ? (
-        <form onSubmit={onSubmit} noValidate className="space-y-2">
-          <label htmlFor={`${ids}-answer`} className="block font-semibold">{latest ? 'Your new answer' : 'Your answer'}</label>
-          <textarea id={`${ids}-answer`} ref={box} rows={3} maxLength={max} value={draft} readOnly={sending}
-            aria-describedby={`${ids}-help ${ids}-left`}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) onSubmit(e); }}
-            className={`${inputClass} resize-y`} />
-          <p id={`${ids}-help`} className="text-sm text-ink-soft">
-            Up to {max.toLocaleString('en-GB')} characters ({draft.length.toLocaleString('en-GB')} used). Ctrl+Enter sends.
-          </p>
-          {problem?.kind === 'error' && <FormError>{problem.message}</FormError>}
-          {problem?.kind === 'limit' && (
-            <div role="alert" className={amberBox}>
-              <p className="font-bold text-amber-900">No requests left today</p>
-              <p className="break-words">{problem.message} Your answer is still in the box.</p>
-            </div>
-          )}
-          <p id={`${ids}-left`} className="text-sm font-semibold">
-            {used
-              ? `You have used today's ${dailyLimit} coach requests. You can answer again after midnight (UTC).`
-              : `${remaining} of ${dailyLimit} coach requests left today. Each answer uses one, as each coach question does.`}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="submit" aria-disabled={sending || used || undefined} className={`${primaryButton} aria-disabled:cursor-not-allowed aria-disabled:opacity-70`}>
-              {sending ? <><Icon name="progress_activity" className="animate-spin" />Sending…</> : <><Icon name="send" />Send answer</>}
-            </button>
-            <button type="button" onClick={onContinue} className={secondaryButton}><Icon name="play_arrow" />Continue watching</button>
-          </div>
-        </form>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {latest?.status === 'assessed' && (
-            <button type="button" onClick={() => { setAgain(true); setTimeout(() => box.current?.focus()); }} className={secondaryButton}>
-              <Icon name="refresh" />Answer again
-            </button>
-          )}
-          <button type="button" onClick={onContinue} className={primaryButton}><Icon name="play_arrow" />Continue watching</button>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-sm bg-surface-low text-primary">
+            <Icon name="quiz" className="!text-lg" />
+          </span>
+          <h2 id={titleId} className="font-bold">Checkpoint question</h2>
+          <span className={`${chip} border-line bg-surface-low text-ink-soft`}><span className="sr-only">at </span>{clock(checkpoint.seconds)}</span>
         </div>
-      )}
+        {/* The verdict is said in words in the feedback below; the chips only show it at a glance. */}
+        <div aria-hidden="true" className="flex flex-wrap items-center gap-1.5">
+          {VERDICTS.map((v) => (
+            <span key={v} className={`${chip} ${result?.verdict === v ? VERDICT_STYLE[v].chip : 'border-line bg-surface text-ink-soft'}`}>{VERDICT_WORDS[v]}</span>
+          ))}
+        </div>
+      </div>
+      <p className="whitespace-pre-wrap break-words font-semibold">{checkpoint.question}</p>
+
+      <form onSubmit={onSubmit} noValidate className="space-y-2">
+        <label htmlFor={`${ids}-answer`} className="sr-only">Your answer</label>
+        <textarea id={`${ids}-answer`} ref={box} rows={2} maxLength={max} value={draft} readOnly={sending || !!result}
+          placeholder="Type your answer here…" aria-describedby={`${ids}-help ${ids}-left`}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) onSubmit(e); }}
+          className={`${inputClass} resize-y bg-surface-low read-only:text-ink-soft`} />
+        <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-ink-soft">
+          <p id={`${ids}-help`}>Optional: it does not affect completing the lesson. Up to {max.toLocaleString('en-GB')} characters ({draft.length.toLocaleString('en-GB')} used). Ctrl+Enter sends.</p>
+          <p id={`${ids}-left`} className="font-semibold text-ink">
+            {used ? `No coach requests left today (${dailyLimit} a day). You can answer again after midnight (UTC).` : `${remaining} of ${dailyLimit} coach requests left today`}
+          </p>
+        </div>
+
+        {problem?.kind === 'error' && <FormError>{problem.message}</FormError>}
+        {problem && problem.kind !== 'error' && (
+          <div role="alert" className={amberBox}>
+            <p className="font-bold text-amber-900">{problem.kind === 'limit' ? 'No requests left today' : 'Try again later'}</p>
+            <p className="break-words">{problem.message} Your answer is still in the box.</p>
+          </div>
+        )}
+
+        {result && (
+          <div ref={resultBox} tabIndex={-1} className={`flex items-start gap-2 rounded-md border p-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${style.box}`}>
+            <Icon name={style.icon} className={`mt-0.5 shrink-0 ${style.iconClass}`} />
+            <div className="min-w-0">
+              <p className={`font-bold ${style.title}`}>{VERDICT_WORDS[result.verdict] ?? result.verdict}</p>
+              {/* Plain text: React escapes it. */}
+              {result.feedback && <p className="mt-0.5 whitespace-pre-wrap break-words text-ink">{result.feedback}</p>}
+              <Sources sources={result.sources} onSource={onSource} />
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {result ? (
+            <>
+              <button type="button" onClick={again} className={secondaryButton}><Icon name="refresh" />Try again</button>
+              <button type="button" onClick={onContinue} className={primaryButton}>Continue watching<Icon name="arrow_forward" /></button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onContinue} className={secondaryButton}>Continue without answering</button>
+              <button type="submit" aria-disabled={sending || used || undefined} className={`${primaryButton} aria-disabled:cursor-not-allowed aria-disabled:opacity-70`}>
+                {sending ? <><Icon name="progress_activity" className="animate-spin" />Checking…</> : <>Submit answer<Icon name="arrow_forward" /></>}
+              </button>
+            </>
+          )}
+        </div>
+      </form>
     </div>
   );
 }
 
 /**
- * Video checkpoints for the learner (C5, FR-AI-03): the question the video paused at, with feedback in words, and the
- * list of the video's checkpoints. `cps` is useCheckpoints's result; `onSource(link)` moves the player; `onContinue()`
- * closes the question and goes back to the player. Renders nothing while checkpoints are hidden or there are none.
+ * Video checkpoints for the learner (C5, D1; FR-AI-03), shown under the video: the question the video paused at, with
+ * the answer box and the result in words. `cps` is useCheckpoints's result; `onSource(link)` moves the player;
+ * `onContinue()` closes the question and goes back to the player. Renders only a short note while no question is open,
+ * and nothing while checkpoints are hidden or there are none.
  */
 export default function CheckpointCard({ cps, onSource, onContinue }) {
-  const { said } = cps;
   return (
     <>
       <CardBody cps={cps} onSource={onSource} onContinue={onContinue} />
       {/* One region, always in the page, so that screen readers hear results and questions whatever the card shows. */}
-      <p role="status" className="sr-only">{said}</p>
+      <p role="status" className="sr-only">{cps.said}</p>
     </>
   );
 }
 
 function CardBody({ cps, onSource, onContinue }) {
-  const { state, active, choose, reload } = cps;
+  const { state, active, reload } = cps;
   const ids = useId();
   if (state.phase === 'hidden' || state.phase === 'loading') return null;
   if (state.phase === 'error') {
     return (
-      <div role="alert" className={`${amberBox} flex flex-wrap items-center justify-between gap-2`}>
-        <p className="break-words">The video&apos;s checkpoint questions could not be loaded ({state.message}). The video still plays.</p>
-        <button type="button" onClick={reload} className={smallButton}>Try again</button>
+      <div className="border-t border-line p-4">
+        <div role="alert" className={`${amberBox} flex flex-wrap items-center justify-between gap-2`}>
+          <p className="break-words">The video&apos;s checkpoint questions could not be loaded ({state.message}). The video still plays.</p>
+          <button type="button" onClick={reload} className={smallButton}>Try again</button>
+        </div>
       </div>
     );
   }
   const { checkpoints, answerMaxChars, remaining, dailyLimit } = state.data;
   if (!checkpoints.length) return null;
   const current = active && checkpoints.find((c) => c.id === active.id);
-
+  if (!current) {
+    const n = checkpoints.length;
+    return (
+      <p className="flex items-center gap-2 border-t border-line px-5 py-3 text-sm text-ink-soft">
+        <Icon name="quiz" className="!text-lg text-primary" />
+        {n === 1 ? 'This video pauses once for a checkpoint question.' : `This video pauses for ${n} checkpoint questions.`} Answering is optional and does not affect completing the lesson.
+      </p>
+    );
+  }
   return (
-    <section aria-labelledby={`${ids}-title`} className={`${card} space-y-4 ${current ? 'border-primary' : ''}`}>
-      <div className="flex items-center gap-2">
-        <Icon name="quiz" className="text-primary" />
-        <h2 id={`${ids}-title`} className="text-lg font-bold">Checkpoint questions</h2>
-      </div>
-      {current ? (
-        <Question key={current.id} checkpoint={current} reason={active.reason} takeFocus={active.focus !== false} cps={cps} max={answerMaxChars} remaining={remaining} dailyLimit={dailyLimit}
-          onSource={onSource} onContinue={onContinue} />
-      ) : (
-        <p className="text-ink-soft">The video pauses at each question you have not answered yet. Answering is optional and does not affect completing the lesson.</p>
-      )}
-      <details className="border-t border-line pt-3" open={!current}>
-        <summary className="cursor-pointer font-semibold">All questions in this video ({checkpoints.length})</summary>
-        <ol className="mt-2 space-y-2">
-          {checkpoints.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-line px-3 py-2">
-              <span className="min-w-0 break-words">
-                <span className="font-semibold">{clock(c.seconds)}</span> · {standing(c)}
-              </span>
-              <button type="button" onClick={() => choose(c.id)} disabled={current?.id === c.id} className={smallButton}
-                aria-label={`${c.answered ? 'Open' : 'Answer'} the question at ${clock(c.seconds)}`}>
-                {current?.id === c.id ? 'Shown above' : c.answered ? 'Open' : 'Answer'}
-              </button>
-            </li>
-          ))}
-        </ol>
-      </details>
+    <section aria-labelledby={`${ids}-title`} className="border-t border-line p-5">
+      <Question key={current.id} checkpoint={current} takeFocus={active.focus !== false} cps={cps} max={answerMaxChars ?? 1000}
+        remaining={remaining ?? 0} dailyLimit={dailyLimit ?? 0} onSource={onSource} onContinue={onContinue} titleId={`${ids}-title`} />
     </section>
   );
 }
