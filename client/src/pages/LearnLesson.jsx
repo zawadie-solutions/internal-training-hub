@@ -154,7 +154,7 @@ function CourseLessons({ lessons, lessonId, completed }) {
                 <span aria-hidden="true" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${isDone ? 'bg-success-soft text-success' : current ? 'bg-primary-fill text-white' : 'bg-surface-high text-ink'}`}>
                   {isDone ? <Icon name="check" className="!text-lg" /> : i + 1}
                 </span>
-                {/* Marks wrap under the title, so that the list fits the narrow left column from 1280 px. */}
+                {/* Marks wrap under the title, so that the list fits the narrow left column from 1440 px. */}
                 <span className="min-w-0 flex-1">
                   <span className="block break-words font-semibold">{i + 1}. {l.title}</span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-soft">
@@ -180,10 +180,10 @@ function CourseLessons({ lessons, lessonId, completed }) {
 
 /**
  * The published version of a lesson (FR-LRN-01, FR-PUB-01, D5, D6): first the course with where the person stands on it
- * and the way back; then the course's lessons, the video with its checkpoint question under it (or the SOP reader),
- * the title with the completion checklist, the screenshots and transcript, the quiz and the way back and on, and the
- * coach (C3) where it is open. Three columns from 1280 px, two (lessons under the lesson) from 1024 px, one below
- * (video or reader, coach, the rest, lessons).
+ * and the way back; then the video with its checkpoint question under it (or the SOP reader), the coach (C3) where it
+ * is open, the title with the completion checklist, the screenshots and transcript, the quiz and the way back and on,
+ * and the course's lessons. Three columns from 1440 px (lessons | lesson | coach), two (lessons under the lesson) from
+ * 1024 px, one below in that order.
  */
 export default function LearnLesson() {
   const { lessonId } = useParams();
@@ -365,44 +365,39 @@ export default function LearnLesson() {
   const lessonLabel = at >= 0 ? `Lesson ${at + 1}` : undefined;
   const paused = checkpoints.active && !checkpoints.active.resumed && checkpoints.state.phase === 'ok' ? checkpoints.state.data.checkpoints.find((c) => c.id === checkpoints.active.id) : null;
 
+  // The header follows a completion that happens on this page before (or without) the refresh, as the lessons list does.
+  const here = lessons.find((l) => l.id === lesson.id);
+  const justCompleted = completed && here && here.status !== 'completed';
+  const lessonsNow = justCompleted ? lessons.map((l) => (l.id === lesson.id ? { ...l, status: 'completed' } : l)) : lessons;
+  const { completed: done, total } = course.progress;
+  const courseNow = justCompleted && here.isRequired !== false && done < total
+    ? { ...course, progress: { ...course.progress, completed: done + 1, percent: Math.floor(((done + 1) * 100) / total) } }
+    : course;
+
   const tabs = [{ id: 'learn-shots', label: `Screenshots (${screenshots.length})` }];
   if (isVideo && lesson.video) tabs.push({ id: 'learn-transcript', label: 'Transcript' });
 
-  // The lesson itself, for the skip link: the lessons list comes before it in reading order.
-  const toLesson = (event) => {
-    event.preventDefault();
-    const start = document.getElementById('lesson-start');
-    if (start) show(start);
-  };
-
   // One structure at every width and whether or not the coach is shown, so that nothing remounts when the coach
-  // arrives or the window crosses a breakpoint: the four parts are always the same children, in reading order
-  // (lessons, the video or reader, the rest of the lesson, the coach), and CSS places them.
-  // Below 1024 px, one column: video or reader, coach, rest, lessons (by `order`).
-  // From 1024 px, two columns: video or reader, rest and lessons on the left, the coach on the right.
-  // From 1280 px, three columns: lessons, the lesson, the coach. Without the coach, the lesson takes its space.
+  // arrives or the window crosses a breakpoint: the four parts are always the same children, and CSS grid lines place
+  // them. Their order in the page (video or reader, coach, the rest of the lesson, lessons) is the reading order of
+  // the screen: below 1024 px one column in that order; from 1024 px the coach is beside the video in the right column
+  // and the lessons come under the lesson; from 1440 px the lessons take a left column (the one part read out of
+  // place: after the lesson, as a list of where to go next). Without the coach, the lesson takes its space.
   // The last row is flexible, so that a tall coach or lessons list never pushes the rest of the lesson down.
   const grid = `grid grid-cols-1 items-start gap-6 lg:grid-rows-[auto_auto_1fr] ${coachShown
-    ? 'lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[15rem_minmax(0,1fr)_20rem]'
-    : 'lg:grid-cols-[minmax(0,1fr)] xl:grid-cols-[15rem_minmax(0,1fr)]'}`;
+    ? 'lg:grid-cols-[minmax(0,1fr)_20rem] min-[90rem]:grid-cols-[15rem_minmax(0,1fr)_20rem]'
+    : 'lg:grid-cols-[minmax(0,1fr)] min-[90rem]:grid-cols-[15rem_minmax(0,1fr)]'}`;
 
   return (
     <div className="space-y-6">
-      <CourseHeader course={course} lessons={lessons} />
+      <CourseHeader course={courseNow} lessons={lessonsNow} />
       {state.refreshError && (
         <RefreshProblem message={state.refreshError} saved={markedLesson === lesson.id ? 'Your mark was saved.' : undefined} onRetry={async () => { if (await refresh()) heading.current?.focus(); }} />
       )}
-      <a href="#lesson-start" onClick={toLesson} className="sr-only rounded-sm bg-surface px-4 py-2 font-semibold text-primary focus:not-sr-only focus:inline-block">
-        Skip to the lesson
-      </a>
       <div className={grid}>
-        <div className="order-4 min-w-0 lg:col-start-1 lg:row-start-3 xl:row-[1/-1]">
-          <CourseLessons lessons={lessons} lessonId={lesson.id} completed={completed} />
-        </div>
-
         {/* The video (keyed by lesson, so a player, its tokens and its record are never carried over to another lesson)
             or the SOP reader. */}
-        <div id="lesson-start" tabIndex={-1} className="order-1 min-w-0 scroll-mt-20 space-y-6 empty:hidden focus:outline-none lg:col-start-1 lg:row-start-1 xl:col-start-2">
+        <div className="min-w-0 space-y-6 empty:hidden lg:col-start-1 lg:row-start-1 min-[90rem]:col-start-2">
           {isVideo && lesson.video && (
             <section aria-label="Video" className="overflow-hidden rounded-md border border-line bg-surface">
               <div id="lesson-video" tabIndex={-1} className="relative scroll-mt-20 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
@@ -419,7 +414,12 @@ export default function LearnLesson() {
           {!isVideo && <SopLesson key={`sop-${lesson.id}`} sops={sops} onRead={onRead} completed={completed} next={next} courseId={course.id} />}
         </div>
 
-        <div className="order-3 min-w-0 space-y-6 lg:col-start-1 lg:row-start-2 xl:col-start-2">
+        {/* Always in the page (empty while the coach is loading or hidden), so that it never moves the lesson. */}
+        <div className={`min-w-0 self-stretch lg:col-start-2 lg:row-[1/-1] min-[90rem]:col-start-3 ${coachShown ? '' : 'hidden'}`}>
+          {coachShown && <CoachPanel coach={coach} onSource={goTo} sticky={desktop} lessonLabel={lessonLabel} watchedPercent={lesson.video ? watched : undefined} />}
+        </div>
+
+        <div className="min-w-0 space-y-6 lg:col-start-1 lg:row-start-2 min-[90rem]:col-start-2">
           <section aria-labelledby="lesson-title" className={`${card} space-y-4`}>
             <h1 id="lesson-title" ref={heading} tabIndex={-1} className="break-words text-2xl font-bold tracking-tight focus:outline-none sm:text-3xl">
               {at >= 0 ? `${at + 1}. ` : ''}{lesson.title}
@@ -471,9 +471,8 @@ export default function LearnLesson() {
           </nav>
         </div>
 
-        {/* Always in the page (empty while the coach is loading or hidden), so that it never moves the lesson. */}
-        <div className={`order-2 min-w-0 self-stretch lg:col-start-2 lg:row-[1/-1] xl:col-start-3 ${coachShown ? '' : 'hidden'}`}>
-          {coachShown && <CoachPanel coach={coach} onSource={goTo} sticky={desktop} lessonLabel={lessonLabel} watchedPercent={lesson.video ? watched : undefined} />}
+        <div className="min-w-0 lg:col-start-1 lg:row-start-3 min-[90rem]:row-[1/-1]">
+          <CourseLessons lessons={lessons} lessonId={lesson.id} completed={completed} />
         </div>
       </div>
     </div>

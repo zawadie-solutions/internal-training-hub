@@ -210,7 +210,7 @@ export default function CoachPanel({ coach, onSource, sticky = false, lessonLabe
 
   const frame = `${card} flex min-w-0 flex-col overflow-hidden !p-0 ${sticky ? 'lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)]' : ''}`;
   const heading = (
-    <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3">
       <div className="flex items-center gap-2">
         <span aria-hidden="true" className="flex h-8 w-8 items-center justify-center rounded-sm bg-primary-fill text-white">
           <Icon name="smart_toy" className="!text-lg" />
@@ -243,7 +243,7 @@ export default function CoachPanel({ coach, onSource, sticky = false, lessonLabe
   return (
     <section aria-labelledby={`${ids}-title`} className={frame}>
       {heading}
-      <div className="space-y-1 px-4 pt-3 text-xs text-ink-soft">
+      <div className="shrink-0 space-y-1 border-b border-line px-4 py-3 text-xs text-ink-soft">
         <p>Answers come only from this lesson&apos;s material. Only you can see this conversation, unless you send a question to your team lead.</p>
         {settings.mode === 'leads' && <p>Trial: the coach is open to team leads and admins only for now.</p>}
       </div>

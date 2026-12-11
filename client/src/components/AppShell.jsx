@@ -23,7 +23,7 @@ export default function AppShell() {
   const sidebar = useRef(null);
   const leadOrAdmin = user.role === 'admin' || user.role === 'team_lead';
   const questions = useOpenQuestions();
-  // The learner lesson page has three columns from 1280 px, so it may use more of a wide screen.
+  // The learner lesson page has three columns from 1440 px, so it may use more of a wide screen.
   const wide = useMatch('/lessons/:lessonId');
 
   // The Questions entry and its open count (C4), shown only once the server has let this person see the list.
