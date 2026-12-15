@@ -12,6 +12,8 @@
     "build": "vite build",
     "migrate": "node --env-file=.env scripts/migrate.js",
     "worker": "node --env-file=.env scripts/worker.js",
+    "check:ai": "node --env-file=.env scripts/check-ai.js",
+    "check:mail": "node --env-file=.env scripts/check-mail.js",
     "test": "vitest run"
   },
   "dependencies": {

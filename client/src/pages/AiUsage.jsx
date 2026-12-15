@@ -11,6 +11,7 @@ const TASK_WORDS = {
   coach_answer: 'Coach answers',
   draft_checkpoints: 'Checkpoint drafts',
   assess_checkpoint: 'Checkpoint answers',
+  connection_check: 'Connection checks',
 };
 const taskWord = (task) => TASK_WORDS[task] ?? task;
 const count = (n) => n.toLocaleString('en-GB');
