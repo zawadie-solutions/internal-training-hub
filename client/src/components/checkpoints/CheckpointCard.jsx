@@ -145,8 +145,7 @@ function Question({ checkpoint, takeFocus, cps, max, remaining, dailyLimit, onSo
 /**
  * Video checkpoints for the learner (C5, D1; FR-AI-03), shown under the video: the question the video paused at, with
  * the answer box and the result in words. `cps` is useCheckpoints's result; `onSource(link)` moves the player;
- * `onContinue()` closes the question and goes back to the player. Renders only a short note while no question is open,
- * and nothing while checkpoints are hidden or there are none.
+ * `onContinue()` closes the question and goes back to the player. Renders nothing while no question is open.
  */
 export default function CheckpointCard({ cps, onSource, onContinue }) {
   return (
@@ -175,15 +174,8 @@ function CardBody({ cps, onSource, onContinue }) {
   const { checkpoints, answerMaxChars, remaining, dailyLimit } = state.data;
   if (!checkpoints.length) return null;
   const current = active && checkpoints.find((c) => c.id === active.id);
-  if (!current) {
-    const n = checkpoints.length;
-    return (
-      <p className="flex items-center gap-2 border-t border-line px-5 py-3 text-sm text-ink-soft">
-        <Icon name="quiz" className="!text-lg text-primary" />
-        {n === 1 ? 'This video pauses once for a checkpoint question.' : `This video pauses for ${n} checkpoint questions.`} Answering is optional and does not affect completing the lesson.
-      </p>
-    );
-  }
+  // Nothing announces the checkpoints beforehand: the question shows when the video reaches it.
+  if (!current) return null;
   return (
     <section aria-labelledby={`${ids}-title`} className="border-t border-line p-5">
       <Question key={current.id} checkpoint={current} takeFocus={active.focus !== false} cps={cps} max={answerMaxChars ?? 1000}
